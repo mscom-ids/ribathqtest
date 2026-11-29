@@ -26,13 +26,35 @@ mockModule('../backend/src/config/db', {
     db: {
         async query(sql, params = []) {
             queries.push({ sql, params });
+            if (sql.includes('FROM attendance_schedules a')) {
+                assert.match(sql, /AND a\.academic_year_id = \$\d+/);
+                assert.equal(params.at(-1), academicYearId);
+                const sessions = [
+                    { id: 'recitation', name: 'Hifz Class 1', class_type: 'Hifz', standards: [] },
+                    { id: 'revision', name: 'Hifz Class 2', class_type: 'Hifz', standards: ['Hifz'] },
+                    { id: 'school', name: 'School', class_type: 'school', standards: ['7th'] },
+                ];
+                return { rows: sessions.filter(session => !Array.isArray(params[2]) || params[2].includes(session.class_type.toLowerCase()))
+                    .map(session => ({ ...session, day_of_week: 0, group_ids: [] })) };
+            }
+            if (sql.includes('FROM attendance_group_students')) {
+                assert.equal(params[1], academicYearId);
+                return { rows: [] };
+            }
+            if (sql.includes('FROM student_attendance_marks')) {
+                const [startDate, endDate, studentIds] = params;
+                const dates = ['2026-11-01', '2026-11-08', '2026-11-15', '2026-11-22', '2026-11-29'];
+                return { rows: studentIds.flatMap(studentId => dates
+                    .filter(date => date >= startDate && date <= endDate && (studentId === 'PARENT-B' || date === dates[0]))
+                    .map(date => ({ student_id: studentId, schedule_id: 'recitation', date, status: 'Present' }))) };
+            }
             if (sql.includes('FROM exam_results er')) return { rows: examRows };
             if (sql.includes('FROM hifz_logs')) return { rows: [] };
             if (sql.includes('FROM students s')) {
                 if (sql.includes('s.dob')) {
                     assert(sql.includes('COALESCE(sys.hifz_mentor_id, s.hifz_mentor_id)'));
                     assert.deepEqual(params, ['PARENT-Z', academicYearId]);
-                    return { rows: [{ ...roster[0], hifz_mentor_id: mentorId, hifz_mentor: 'Snapshot Mentor' }] };
+                    return { rows: [{ ...roster[0], hifz_standard: 'Hifz', hifz_mentor_id: mentorId, hifz_mentor: 'Snapshot Mentor' }] };
                 }
                 if (mentorId) assert.deepEqual(params, [academicYearId, mentorId]);
                 return { rows: roster };
@@ -47,18 +69,6 @@ mockModule('../backend/src/config/db', {
 mockModule('../backend/src/utils/academic-year', {
     getAcademicYearContext: async () => ({ academicYearId }),
 });
-mockModule('../backend/src/utils/attendance-report', {
-    getStudentAttendanceSummaries: async (_db, students, _start, _end, _classType, yearId) => {
-        assert.equal(yearId, academicYearId, 'Parent attendance must stay within the current academic year');
-        return new Map(students.map(student => [student.adm_no, {
-            plannedClasses: 10, effectiveClasses: 10, pointClassDays: 10,
-            attendedClasses: student.adm_no === 'PARENT-B' ? 10 : 5,
-            weightedAttendedClasses: student.adm_no === 'PARENT-B' ? 10 : 5,
-            sessions: [],
-        }]));
-    },
-});
-
 process.env.JWT_SECRET = 'parent-dashboard-regression-only';
 const { getParentDashboard } = require('../backend/src/controllers/parent.controller');
 const { calculateBulkMonthlyReport } = require('../backend/src/controllers/hifz.controller');
@@ -85,6 +95,12 @@ async function main() {
     mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-15T23:59:59+05:30') });
     try {
         const hidden = await dashboard();
+        const scheduleReads = queries.filter(({ sql }) => sql.includes('FROM attendance_schedules a'));
+        assert.deepEqual(scheduleReads.map(({ params }) => params[1]).sort(), ['2026-11-15', '2026-11-30']);
+        assert.deepEqual(hidden.attendance.sessions.map(({ session }) => session).sort(), ['Hifz Class 1', 'School']);
+        assert.deepEqual(hidden.hifz_attendance.sessions.map(({ session }) => session).sort(), ['Hifz Class 1', 'Hifz Class 2']);
+        assert.equal(hidden.hifz_attendance.totalClasses, 6, 'Displayed attendance only counts elapsed classes');
+        assert.equal(hidden.hifz_report.summary.points.totalClassDays, 3.75, 'Hifz points use the full-month target');
         assert.equal(hidden.hifz_report.grade_visible, false);
         assert.equal(hidden.hifz_report.grade_available_on, '2026-11-16');
         assert.equal(hidden.hifz_report.summary.grade, null);

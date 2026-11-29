@@ -1,0 +1,2123 @@
+{
+  "exam": {
+    "id": "0d268d5b-29ea-43e1-9ddb-6334f4750df1",
+    "title": "HALF YEARLY HIFZ EXAMINATION NOV 26",
+    "portal_slug": "half-yearly-hifz-nov26"
+  },
+  "exportedAt": "2026-11-26T19:19:39.483Z",
+  "source": "https://ribathulquran.in/admin/hifz/exams/0d268d5b-29ea-43e1-9ddb-6334f4750df1/portal",
+  "students": [
+    {
+      "id": "R101",
+      "name": "MUHAMMED ALI",
+      "standard": "Plus Two",
+      "center": "A",
+      "marks": {
+        "evaluation": 21.75,
+        "murajaa": 0,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R092",
+      "name": "AHMADUL KABEER FS",
+      "standard": "Plus One",
+      "center": "A",
+      "marks": {
+        "evaluation": 33,
+        "murajaa": 25,
+        "portion": 17.25
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R211",
+      "name": "MUHAMMED SHAFEEN",
+      "standard": "Plus One",
+      "center": "A",
+      "marks": {
+        "evaluation": 41,
+        "murajaa": 100,
+        "portion": 14.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R240",
+      "name": "ABDUL MUHAIMIN CV",
+      "standard": "10th",
+      "center": "A",
+      "marks": {
+        "evaluation": 37.75,
+        "murajaa": 50,
+        "portion": 14.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R151",
+      "name": "MUHAMMED ASHFAQ",
+      "standard": "10th",
+      "center": "A",
+      "marks": {
+        "evaluation": 29.75,
+        "murajaa": 0,
+        "portion": 17.25
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R148",
+      "name": "MUHAMMED SINAN PT",
+      "standard": "10th",
+      "center": "A",
+      "marks": {
+        "evaluation": 30.5,
+        "murajaa": 0,
+        "portion": 11.25
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R321",
+      "name": "AHMED IYAS.TV",
+      "standard": "7th",
+      "center": "A",
+      "marks": {
+        "evaluation": 45.75,
+        "murajaa": 20,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R395",
+      "name": "MOHAMMED SHAHIR TM",
+      "standard": "7th",
+      "center": "A",
+      "marks": {
+        "evaluation": 41.75,
+        "murajaa": 60,
+        "portion": 17
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R372",
+      "name": "MUHAMMED AZAN VK",
+      "standard": "7th",
+      "center": "A",
+      "marks": {
+        "evaluation": 76,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R406",
+      "name": "MUHAMMED NAFITH",
+      "standard": "6th",
+      "center": "A",
+      "marks": {
+        "evaluation": 67.25,
+        "murajaa": 83.25,
+        "portion": 16.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R402",
+      "name": "MUHAMMED SHAHEER M",
+      "standard": "6th",
+      "center": "A",
+      "marks": {
+        "evaluation": 76,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R367",
+      "name": "JINAN T",
+      "standard": "6th",
+      "center": "A",
+      "marks": {
+        "evaluation": 45,
+        "murajaa": 30,
+        "portion": 5
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R438",
+      "name": "RAAHIL SARFARAZ KHAN",
+      "standard": "5th",
+      "center": "A",
+      "marks": {
+        "evaluation": 41.75,
+        "murajaa": 33.25,
+        "portion": 6.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R131",
+      "name": "MUHAMMED SHIBLI CK",
+      "standard": "Plus Two",
+      "center": "B",
+      "marks": {
+        "evaluation": 32,
+        "murajaa": 10,
+        "portion": 4.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R184",
+      "name": "HAMDAN MAHROOF HUSSAIN P",
+      "standard": "Plus One",
+      "center": "B",
+      "marks": {
+        "evaluation": 36.5,
+        "murajaa": 5,
+        "portion": 18.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R207",
+      "name": "MUHAMMED SHAHAN MV",
+      "standard": "Plus One",
+      "center": "B",
+      "marks": {
+        "evaluation": null,
+        "murajaa": 0,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "pending",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R366",
+      "name": "AMEER PH",
+      "standard": "10th",
+      "center": "B",
+      "marks": {
+        "evaluation": 48,
+        "murajaa": 40,
+        "portion": 16.5
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R157",
+      "name": "MUHAMMED FAYYAD KT",
+      "standard": "10th",
+      "center": "B",
+      "marks": {
+        "evaluation": 53.25,
+        "murajaa": 30,
+        "portion": 16
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R227",
+      "name": "MUHAMMED SUFIYAN S",
+      "standard": "10th",
+      "center": "B",
+      "marks": {
+        "evaluation": 24.5,
+        "murajaa": 35,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R419",
+      "name": "AMADIR MUHAMMED JASSIR",
+      "standard": "7th",
+      "center": "B",
+      "marks": {
+        "evaluation": 45.25,
+        "murajaa": 50,
+        "portion": 10
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R416",
+      "name": "HAMAD SAEED",
+      "standard": "7th",
+      "center": "B",
+      "marks": {
+        "evaluation": 44.5,
+        "murajaa": 50,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R432",
+      "name": "MUHAMMED ADIL P",
+      "standard": "7th",
+      "center": "B",
+      "marks": {
+        "evaluation": 41,
+        "murajaa": 50,
+        "portion": 10
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R434",
+      "name": "MOHAMMED RAZAL",
+      "standard": "6th",
+      "center": "B",
+      "marks": {
+        "evaluation": 57.25,
+        "murajaa": 83.25,
+        "portion": 16.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R422",
+      "name": "MUHAMMED SALEEL",
+      "standard": "6th",
+      "center": "B",
+      "marks": {
+        "evaluation": 78,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R377",
+      "name": "MUHAMMED RANAN",
+      "standard": "6th",
+      "center": "B",
+      "marks": {
+        "evaluation": 27.25,
+        "murajaa": 10,
+        "portion": 3.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R414",
+      "name": "MUHAMMED SHAN T",
+      "standard": "5th",
+      "center": "B",
+      "marks": {
+        "evaluation": 30.5,
+        "murajaa": 33.25,
+        "portion": 6.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R114",
+      "name": "RAFEED",
+      "standard": "Plus Two",
+      "center": "C",
+      "marks": {
+        "evaluation": 61,
+        "murajaa": 50,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R098",
+      "name": "MOHAMMED ASHMIL V",
+      "standard": "Plus One",
+      "center": "C",
+      "marks": {
+        "evaluation": 29.25,
+        "murajaa": 5,
+        "portion": 12.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R241",
+      "name": "MUHAMMED SHAMIL TE",
+      "standard": "Plus One",
+      "center": "C",
+      "marks": {
+        "evaluation": 32.5,
+        "murajaa": 30,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R242",
+      "name": "FAAZ MUHAMMED CP",
+      "standard": "10th",
+      "center": "C",
+      "marks": {
+        "evaluation": 43.5,
+        "murajaa": 25,
+        "portion": 14.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R239",
+      "name": "MUHAMMED IJLAL KP",
+      "standard": "10th",
+      "center": "C",
+      "marks": {
+        "evaluation": 21,
+        "murajaa": 20,
+        "portion": 6.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R155",
+      "name": "MUHAMMED SUHAIL KP",
+      "standard": "10th",
+      "center": "C",
+      "marks": {
+        "evaluation": 58.25,
+        "murajaa": 50,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R314",
+      "name": "MOHAMMED ASHAD T",
+      "standard": "7th",
+      "center": "C",
+      "marks": {
+        "evaluation": 16.5,
+        "murajaa": 0,
+        "portion": 8.25
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R375",
+      "name": "MUHAMMED ASHIQ KT",
+      "standard": "7th",
+      "center": "C",
+      "marks": {
+        "evaluation": 41.75,
+        "murajaa": 30,
+        "portion": 12.5
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R388",
+      "name": "MUHAMMED SHIMIL",
+      "standard": "7th",
+      "center": "C",
+      "marks": {
+        "evaluation": 50,
+        "murajaa": 50,
+        "portion": 17.5
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R409",
+      "name": "MUHAMMAD SINAN V",
+      "standard": "6th",
+      "center": "C",
+      "marks": {
+        "evaluation": 78.75,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R431",
+      "name": "MUHAMMED FAIZAN T",
+      "standard": "6th",
+      "center": "C",
+      "marks": {
+        "evaluation": 71,
+        "murajaa": 83.25,
+        "portion": 16.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R385",
+      "name": "MUHAMMED THAMEEM ALI P",
+      "standard": "6th",
+      "center": "C",
+      "marks": {
+        "evaluation": 57.75,
+        "murajaa": 40,
+        "portion": 8.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R424",
+      "name": "MUHAMMED ASEEL MM",
+      "standard": "5th",
+      "center": "C",
+      "marks": {
+        "evaluation": 42.5,
+        "murajaa": 33.25,
+        "portion": 6.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R033",
+      "name": "SHABEEB ABOOBACKER",
+      "standard": "Plus Two",
+      "center": "D",
+      "marks": {
+        "evaluation": 55.25,
+        "murajaa": 40,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R250",
+      "name": "MOHAMMED AZAN T",
+      "standard": "Plus One",
+      "center": "D",
+      "marks": {
+        "evaluation": 25.25,
+        "murajaa": 20,
+        "portion": 4.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R169",
+      "name": "MUHAMMED UMAIR TK",
+      "standard": "Plus One",
+      "center": "D",
+      "marks": {
+        "evaluation": 22,
+        "murajaa": 20,
+        "portion": 14.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R231",
+      "name": "FAISAL SHAD M",
+      "standard": "10th",
+      "center": "D",
+      "marks": {
+        "evaluation": 15.25,
+        "murajaa": 5,
+        "portion": 11.25
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R265",
+      "name": "MUHAMMED MIHAL",
+      "standard": "10th",
+      "center": "D",
+      "marks": {
+        "evaluation": 76.25,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R386",
+      "name": "S MUHAMMED YUSUF",
+      "standard": "10th",
+      "center": "D",
+      "marks": {
+        "evaluation": 16,
+        "murajaa": 0,
+        "portion": 12.5
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R381",
+      "name": "AHAMMED IMDATH",
+      "standard": "7th",
+      "center": "D",
+      "marks": {
+        "evaluation": 30.25,
+        "murajaa": 30,
+        "portion": 10
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R369",
+      "name": "MUHAMMED HAMDAN",
+      "standard": "7th",
+      "center": "D",
+      "marks": {
+        "evaluation": 71,
+        "murajaa": 70,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R411",
+      "name": "MUHAMMED SULTAN T",
+      "standard": "7th",
+      "center": "D",
+      "marks": {
+        "evaluation": 74.5,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R433",
+      "name": "MUHAMMED AMIR P",
+      "standard": "6th",
+      "center": "D",
+      "marks": {
+        "evaluation": 70,
+        "murajaa": 66.75,
+        "portion": 13.25
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R399",
+      "name": "MUHAMMED SABEEH",
+      "standard": "6th",
+      "center": "D",
+      "marks": {
+        "evaluation": 79.5,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R373",
+      "name": "MUHAMMED ADHIL UK",
+      "standard": "6th",
+      "center": "D",
+      "marks": {
+        "evaluation": 39.5,
+        "murajaa": 40,
+        "portion": 10
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R398",
+      "name": "MUHAMMED SHAZIL",
+      "standard": "5th",
+      "center": "D",
+      "marks": {
+        "evaluation": 56,
+        "murajaa": 50,
+        "portion": 10
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R221",
+      "name": "MUHAMMED RAZAL KC",
+      "standard": "Plus One",
+      "center": "E",
+      "marks": {
+        "evaluation": 57,
+        "murajaa": 20,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R112",
+      "name": "SHAHADATH PT",
+      "standard": "Plus One",
+      "center": "E",
+      "marks": {
+        "evaluation": 22.5,
+        "murajaa": 10,
+        "portion": 10.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R263",
+      "name": "AADIL ABDUL AZEEZ",
+      "standard": "10th",
+      "center": "E",
+      "marks": {
+        "evaluation": 70,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R332",
+      "name": "HAFIL K",
+      "standard": "10th",
+      "center": "E",
+      "marks": {
+        "evaluation": 77.25,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R284",
+      "name": "MUHAMMED SHAMIL KT",
+      "standard": "10th",
+      "center": "E",
+      "marks": {
+        "evaluation": 40.5,
+        "murajaa": 20,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R296",
+      "name": "SHAHIN UMMER",
+      "standard": "10th",
+      "center": "E",
+      "marks": {
+        "evaluation": 77.75,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R325",
+      "name": "AHMED ARIF",
+      "standard": "7th",
+      "center": "E",
+      "marks": {
+        "evaluation": 45.25,
+        "murajaa": 30,
+        "portion": 15.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R340",
+      "name": "MUHAMMED IHSAN MC",
+      "standard": "7th",
+      "center": "E",
+      "marks": {
+        "evaluation": null,
+        "murajaa": 0,
+        "portion": 6.25
+      },
+      "statuses": {
+        "evaluation": "pending",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R435",
+      "name": "ZEESHAN ABDULLAH",
+      "standard": "7th",
+      "center": "E",
+      "marks": {
+        "evaluation": 59.25,
+        "murajaa": 50,
+        "portion": 13.25
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R417",
+      "name": "MUHAMMED MISHHAL",
+      "standard": "6th",
+      "center": "E",
+      "marks": {
+        "evaluation": 80,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R429",
+      "name": "MUHAMMED SHEFIN",
+      "standard": "6th",
+      "center": "E",
+      "marks": {
+        "evaluation": 47.25,
+        "murajaa": 83.25,
+        "portion": 16.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R408",
+      "name": "MUHAMMED THAMLEEKH",
+      "standard": "6th",
+      "center": "E",
+      "marks": {
+        "evaluation": 77,
+        "murajaa": 66.75,
+        "portion": 13.25
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R425",
+      "name": "ZAINUL ABIDEEN",
+      "standard": "6th",
+      "center": "E",
+      "marks": {
+        "evaluation": 80,
+        "murajaa": 83.25,
+        "portion": 16.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R380",
+      "name": "ISMAIL KABEER V",
+      "standard": "7th",
+      "center": "F",
+      "marks": {
+        "evaluation": 77.25,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R389",
+      "name": "MOHAMED HUSSAIN S",
+      "standard": "7th",
+      "center": "F",
+      "marks": {
+        "evaluation": 27,
+        "murajaa": 20,
+        "portion": 7.5
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R390",
+      "name": "MUHAMMED SINAN MS",
+      "standard": "7th",
+      "center": "F",
+      "marks": {
+        "evaluation": 21,
+        "murajaa": 30,
+        "portion": 8.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R436",
+      "name": "MUHAMMED ABOOBACKER",
+      "standard": "6th",
+      "center": "F",
+      "marks": {
+        "evaluation": 66,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R427",
+      "name": "MUHAMMED RAZEEN VK",
+      "standard": "6th",
+      "center": "F",
+      "marks": {
+        "evaluation": 77,
+        "murajaa": 83.25,
+        "portion": 16.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R382",
+      "name": "SAHL MK",
+      "standard": "6th",
+      "center": "F",
+      "marks": {
+        "evaluation": 29.75,
+        "murajaa": 30,
+        "portion": 7.5
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R293",
+      "name": "MUHAMMED SHIFIN A",
+      "standard": "9th",
+      "center": "F",
+      "marks": {
+        "evaluation": 77.75,
+        "murajaa": 100,
+        "portion": 18.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R319",
+      "name": "MUHAMMED THAMEEM E",
+      "standard": "9th",
+      "center": "F",
+      "marks": {
+        "evaluation": 31.25,
+        "murajaa": 15,
+        "portion": 12.5
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R230",
+      "name": "SAYYED MUHAMMED MISBAH",
+      "standard": "Non-class",
+      "center": "F",
+      "marks": {
+        "evaluation": 25.75,
+        "murajaa": 20,
+        "portion": 19.25
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R336",
+      "name": "MOHAMMED BIN ASHRAF",
+      "standard": "7th",
+      "center": "G",
+      "marks": {
+        "evaluation": 79.25,
+        "murajaa": 100,
+        "portion": 19.25
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R362",
+      "name": "MUHAMMED BILAL",
+      "standard": "7th",
+      "center": "G",
+      "marks": {
+        "evaluation": 38.5,
+        "murajaa": 40,
+        "portion": 12.5
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R360",
+      "name": "MUHAMMED SHABIL VM",
+      "standard": "7th",
+      "center": "G",
+      "marks": {
+        "evaluation": 30.5,
+        "murajaa": 40,
+        "portion": 8.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R415",
+      "name": "MUHAMMED ARSHAQ VP",
+      "standard": "6th",
+      "center": "G",
+      "marks": {
+        "evaluation": 73.75,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R410",
+      "name": "MUHAMMED SUFIYAN T",
+      "standard": "6th",
+      "center": "G",
+      "marks": {
+        "evaluation": 77.75,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R374",
+      "name": "MUHAMMED SHAZZIN",
+      "standard": "6th",
+      "center": "G",
+      "marks": {
+        "evaluation": 25.75,
+        "murajaa": 60,
+        "portion": 7.5
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R329",
+      "name": "MUHAMMED FARHAN E.S",
+      "standard": "8th",
+      "center": "G",
+      "marks": {
+        "evaluation": 29,
+        "murajaa": 50,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R335",
+      "name": "SAHAD",
+      "standard": "8th",
+      "center": "G",
+      "marks": {
+        "evaluation": 42.5,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R333",
+      "name": "AHMED RIHAN PV",
+      "standard": "9th",
+      "center": "G",
+      "marks": {
+        "evaluation": 26.5,
+        "murajaa": 5,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R292",
+      "name": "IBRAHIM BADUSHA",
+      "standard": "9th",
+      "center": "G",
+      "marks": {
+        "evaluation": 67.25,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R276",
+      "name": "THASHREEF TF",
+      "standard": "9th",
+      "center": "G",
+      "marks": {
+        "evaluation": 53.75,
+        "murajaa": 60,
+        "portion": 16.25
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R308",
+      "name": "MOHAMMAD RISHAN",
+      "standard": "Non-class",
+      "center": "G",
+      "marks": {
+        "evaluation": 50,
+        "murajaa": 60,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R407",
+      "name": "IJLAN P",
+      "standard": "7th",
+      "center": "H",
+      "marks": {
+        "evaluation": 67,
+        "murajaa": 50,
+        "portion": 10
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R341",
+      "name": "MUHAMMED YASEEN UK",
+      "standard": "7th",
+      "center": "H",
+      "marks": {
+        "evaluation": 26.5,
+        "murajaa": 0,
+        "portion": 4.25
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R413",
+      "name": "MUHAMMED MUZAMMIL K",
+      "standard": "6th",
+      "center": "H",
+      "marks": {
+        "evaluation": 70,
+        "murajaa": 66.75,
+        "portion": 13.25
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R420",
+      "name": "MUHAMMED RABEEH C",
+      "standard": "6th",
+      "center": "H",
+      "marks": {
+        "evaluation": 78,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R428",
+      "name": "MUHAMMED YASEEN",
+      "standard": "6th",
+      "center": "H",
+      "marks": {
+        "evaluation": 74.75,
+        "murajaa": 83.25,
+        "portion": 16.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R412",
+      "name": "NAZIM MUHAMMED",
+      "standard": "6th",
+      "center": "H",
+      "marks": {
+        "evaluation": 65,
+        "murajaa": 50,
+        "portion": 10
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R337",
+      "name": "MUHAMMED SHEES",
+      "standard": "8th",
+      "center": "H",
+      "marks": {
+        "evaluation": 9,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R297",
+      "name": "HANAN MUHAMMED",
+      "standard": "9th",
+      "center": "H",
+      "marks": {
+        "evaluation": 47,
+        "murajaa": 70,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R238",
+      "name": "IBRAHIM BADUSHA.VS",
+      "standard": "9th",
+      "center": "H",
+      "marks": {
+        "evaluation": 22,
+        "murajaa": 25,
+        "portion": 13.25
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R352",
+      "name": "MUHAMMED INSHAD",
+      "standard": "9th",
+      "center": "H",
+      "marks": {
+        "evaluation": 50,
+        "murajaa": 50,
+        "portion": 18
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R403",
+      "name": "HAFNAN C",
+      "standard": "7th",
+      "center": "I",
+      "marks": {
+        "evaluation": 49,
+        "murajaa": 33.25,
+        "portion": 10
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R396",
+      "name": "MUHAMMED SARFRAZ",
+      "standard": "7th",
+      "center": "I",
+      "marks": {
+        "evaluation": 47.25,
+        "murajaa": 40,
+        "portion": 11.25
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R405",
+      "name": "AL SAANZIL AHAMMED",
+      "standard": "6th",
+      "center": "I",
+      "marks": {
+        "evaluation": 76,
+        "murajaa": 83.25,
+        "portion": 13.25
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R426",
+      "name": "MUHAMMED AL SHAN",
+      "standard": "6th",
+      "center": "I",
+      "marks": {
+        "evaluation": 63.75,
+        "murajaa": 83.25,
+        "portion": 16.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R400",
+      "name": "MUHAMMED SHAFI",
+      "standard": "6th",
+      "center": "I",
+      "marks": {
+        "evaluation": 70.5,
+        "murajaa": 83.25,
+        "portion": 16.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R326",
+      "name": "MUHAMMED SABITH KA",
+      "standard": "8th",
+      "center": "I",
+      "marks": {
+        "evaluation": 50.5,
+        "murajaa": 75,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R334",
+      "name": "RUFAID ALI",
+      "standard": "8th",
+      "center": "I",
+      "marks": {
+        "evaluation": 27.25,
+        "murajaa": 30,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R345",
+      "name": "SAYYID ABOOBACKER SIDHEEQ",
+      "standard": "8th",
+      "center": "I",
+      "marks": {
+        "evaluation": 27.25,
+        "murajaa": 5,
+        "portion": 12.5
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R278",
+      "name": "MUHAMMED HAAFIZ K",
+      "standard": "9th",
+      "center": "I",
+      "marks": {
+        "evaluation": 35,
+        "murajaa": 45,
+        "portion": 18.25
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R364",
+      "name": "MUHAMMED SAJLU RAHMAN",
+      "standard": "9th",
+      "center": "I",
+      "marks": {
+        "evaluation": 44,
+        "murajaa": 50,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R298",
+      "name": "MUHAMMED SHIBILI M",
+      "standard": "9th",
+      "center": "I",
+      "marks": {
+        "evaluation": 59.25,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R401",
+      "name": "MUHAMMED HARITH KASIM",
+      "standard": "7th",
+      "center": "J",
+      "marks": {
+        "evaluation": 73.25,
+        "murajaa": 83.25,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R391",
+      "name": "MUHAMMED USMAN H",
+      "standard": "7th",
+      "center": "J",
+      "marks": {
+        "evaluation": 67.75,
+        "murajaa": 0,
+        "portion": 5
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R418",
+      "name": "ABDUL BARI",
+      "standard": "6th",
+      "center": "J",
+      "marks": {
+        "evaluation": 80,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R430",
+      "name": "MUHAMMED RAZEEN SHIBILI",
+      "standard": "6th",
+      "center": "J",
+      "marks": {
+        "evaluation": 79.75,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R357",
+      "name": "MOHAMMED ZIYAD",
+      "standard": "6th",
+      "center": "J",
+      "marks": {
+        "evaluation": 79.75,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R379",
+      "name": "HIJAZ AHMAD",
+      "standard": "8th",
+      "center": "J",
+      "marks": {
+        "evaluation": 79,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R318",
+      "name": "KHAJA MUEENUDHEEN KT",
+      "standard": "8th",
+      "center": "J",
+      "marks": {
+        "evaluation": 70.5,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R316",
+      "name": "MUHAMMAD HADHIN K",
+      "standard": "8th",
+      "center": "J",
+      "marks": {
+        "evaluation": 12,
+        "murajaa": 40,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R311",
+      "name": "MUHAMMED ASIF TA",
+      "standard": "8th",
+      "center": "J",
+      "marks": {
+        "evaluation": 49.75,
+        "murajaa": 40,
+        "portion": 2.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R279",
+      "name": "MUHIYIDHEEN HASHIM",
+      "standard": "8th",
+      "center": "J",
+      "marks": {
+        "evaluation": 52,
+        "murajaa": 80,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R354",
+      "name": "ABDUL BARI",
+      "standard": "9th",
+      "center": "J",
+      "marks": {
+        "evaluation": 67.25,
+        "murajaa": 70,
+        "portion": 16.25
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R349",
+      "name": "MOHAMMED HUBAIB A",
+      "standard": "9th",
+      "center": "J",
+      "marks": {
+        "evaluation": 63.25,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R216",
+      "name": "MUHAMMAD ZAYAN TE",
+      "standard": "Non-class",
+      "center": "J",
+      "marks": {
+        "evaluation": 7,
+        "murajaa": 0,
+        "portion": 8
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R145",
+      "name": "MOHAMMED ABOOBACKER A",
+      "standard": "8th",
+      "center": "K",
+      "marks": {
+        "evaluation": 68.5,
+        "murajaa": 50,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R363",
+      "name": "MUHAMMED SAHAL N",
+      "standard": "8th",
+      "center": "K",
+      "marks": {
+        "evaluation": 16,
+        "murajaa": 10,
+        "portion": 5
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R356",
+      "name": "MOHAMMED FOUZAN SHEHZADI",
+      "standard": "8th",
+      "center": "K",
+      "marks": {
+        "evaluation": 49,
+        "murajaa": 10,
+        "portion": 7.5
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R370",
+      "name": "MUHAMMED ABLAJ M",
+      "standard": "8th",
+      "center": "K",
+      "marks": {
+        "evaluation": 43.25,
+        "murajaa": 50,
+        "portion": 8.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R330",
+      "name": "MUHAMMED AQNAS",
+      "standard": "8th",
+      "center": "K",
+      "marks": {
+        "evaluation": 29,
+        "murajaa": 45,
+        "portion": 18
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R277",
+      "name": "MUHAMMED MIHAD N",
+      "standard": "8th",
+      "center": "K",
+      "marks": {
+        "evaluation": 41.75,
+        "murajaa": 50,
+        "portion": 9
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R338",
+      "name": "MUHAMMED UNAIS",
+      "standard": "8th",
+      "center": "K",
+      "marks": {
+        "evaluation": 70.5,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R371",
+      "name": "MUHAMMED RAIHAN",
+      "standard": "8th",
+      "center": "K",
+      "marks": {
+        "evaluation": 37.75,
+        "murajaa": 10,
+        "portion": 2.5
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R342",
+      "name": "SANIN ABDULLA P T",
+      "standard": "8th",
+      "center": "K",
+      "marks": {
+        "evaluation": 27,
+        "murajaa": 5,
+        "portion": 11
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R346",
+      "name": "MUHAMMED HADI TV",
+      "standard": "8th",
+      "center": "K",
+      "marks": {
+        "evaluation": 67,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R387",
+      "name": "MUHAMMED SHAMMAS N",
+      "standard": "8th",
+      "center": "K",
+      "marks": {
+        "evaluation": 68.5,
+        "murajaa": 100,
+        "portion": 18.75
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    },
+    {
+      "id": "R294",
+      "name": "MUHAMMED KK",
+      "standard": "8th",
+      "center": "K",
+      "marks": {
+        "evaluation": 75,
+        "murajaa": 100,
+        "portion": 20
+      },
+      "statuses": {
+        "evaluation": "submitted",
+        "murajaa": "submitted",
+        "portion": "submitted"
+      }
+    }
+  ]
+}

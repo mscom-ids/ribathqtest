@@ -66,16 +66,15 @@ const emptySummary = (): StudentAttendanceSummary => ({
 });
 
 const INDIA_TIMEZONE = 'Asia/Kolkata';
+const indiaDateFormatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: INDIA_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+});
 
 function formatDateParts(date: Date) {
-    const formatter = new Intl.DateTimeFormat('en-CA', {
-        timeZone: INDIA_TIMEZONE,
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-    });
-
-    const parts = formatter.formatToParts(date);
+    const parts = indiaDateFormatter.formatToParts(date);
     const get = (type: string) => parts.find(part => part.type === type)?.value || '';
     return {
         year: get('year'),
@@ -258,19 +257,14 @@ function attendanceStudentsFingerprint(students: StudentForAttendanceReport[]) {
     return `${students.length}:${(hash >>> 0).toString(36)}`;
 }
 
-async function computeStudentAttendanceSummaries(
+async function readAttendanceData(
     db: Queryable,
-    students: StudentForAttendanceReport[],
+    studentIds: string[],
     startDate: string,
     endDate: string,
     classType?: string,
     academicYearId?: string | null
 ) {
-    const summaries = new Map<string, StudentAttendanceSummary>();
-    students.forEach(student => summaries.set(student.adm_no, emptySummary()));
-
-    if (students.length === 0) return summaries;
-
     const params: any[] = [startDate, endDate];
     let typeClause = '';
     if (classType) {
@@ -309,7 +303,7 @@ async function computeStudentAttendanceSummaries(
                AND ($2::uuid IS NULL OR g.academic_year_id = $2::uuid)
                AND gs.effective_from <= $3::date
                AND (gs.effective_until IS NULL OR gs.effective_until >= $4::date)`,
-            [students.map(student => student.adm_no), academicYearId || null, endDate, startDate]
+            [studentIds, academicYearId || null, endDate, startDate]
         ),
         db.query(
             `SELECT schedule_id, date, cancelled_standards, cancelled_students
@@ -323,7 +317,7 @@ async function computeStudentAttendanceSummaries(
              WHERE date >= $1::date
                AND date <= $2::date
                AND student_id = ANY($3::text[])`,
-            [startDate, endDate, students.map(student => student.adm_no)]
+            [startDate, endDate, studentIds]
         ),
         db.query(
             `SELECT id, start_datetime, end_datetime, target_classes, target_student_ids, is_entire_institution
@@ -334,14 +328,32 @@ async function computeStudentAttendanceSummaries(
         ),
     ]);
 
+    return {
+        schedules: schedulesRes.rows,
+        groupMemberships: studentGroupsRes.rows,
+        cancellations: cancellationsRes.rows,
+        marks: marksRes.rows,
+        institutionalLeaves: institutionalLeavesRes.rows,
+    };
+}
+
+function summarizeAttendance(
+    students: StudentForAttendanceReport[],
+    startDate: string,
+    endDate: string,
+    data: Awaited<ReturnType<typeof readAttendanceData>>
+) {
+    const summaries = new Map<string, StudentAttendanceSummary>();
+    students.forEach(student => summaries.set(student.adm_no, emptySummary()));
+
     const schedulesByDay = new Map<number, any[]>();
-    schedulesRes.rows.forEach(schedule => {
+    data.schedules.forEach(schedule => {
         const day = Number(schedule.day_of_week);
         schedulesByDay.set(day, [...(schedulesByDay.get(day) || []), schedule]);
     });
 
     const cancellationsByScheduleDate = new Map<string, any[]>();
-    cancellationsRes.rows.forEach(row => {
+    data.cancellations.forEach(row => {
         const key = `${row.schedule_id}|${toDateKey(row.date)}`;
         const rows = cancellationsByScheduleDate.get(key) || [];
         rows.push(row);
@@ -349,7 +361,7 @@ async function computeStudentAttendanceSummaries(
     });
 
     const marksByStudentScheduleDate = new Map<string, any>();
-    marksRes.rows.forEach(mark => {
+    data.marks.forEach(mark => {
         marksByStudentScheduleDate.set(`${mark.student_id}|${mark.schedule_id}|${toDateKey(mark.date)}`, mark);
     });
 
@@ -358,7 +370,7 @@ async function computeStudentAttendanceSummaries(
     // group on a given date (handles mid-period group changes).
     type GroupMembership = { group_id: string; from: string; until: string | null };
     const groupHistoryByStudent = new Map<string, GroupMembership[]>();
-    studentGroupsRes.rows.forEach((row: any) => {
+    data.groupMemberships.forEach(row => {
         const list = groupHistoryByStudent.get(row.student_id) || [];
         list.push({
             group_id: String(row.group_id),
@@ -449,7 +461,7 @@ async function computeStudentAttendanceSummaries(
                 const explicitlyCancelled = (cancellationsByScheduleDate.get(`${schedule.id}|${dateStr}`) || [])
                     .some(row => isStandardCancelled(row, standard, student.adm_no));
                 const institutionalCancellation = explicitlyCancelled ? null
-                    : institutionalLeaveCancellationForStudent(schedule, student, dateStr, institutionalLeavesRes.rows);
+                    : institutionalLeaveCancellationForStudent(schedule, student, dateStr, data.institutionalLeaves);
                 if (explicitlyCancelled || isStandardCancelled(institutionalCancellation, standard, student.adm_no)) {
                     summary.cancelledClasses += 1;
                     session.cancelled += 1;
@@ -523,13 +535,13 @@ async function computeStudentAttendanceSummaries(
     return summaries;
 }
 
-export async function getStudentAttendanceSummaries(
-    db: Queryable,
+async function getCachedAttendanceSummaries(
     students: StudentForAttendanceReport[],
     startDate: string,
     endDate: string,
-    classType?: string,
-    academicYearId?: string | null
+    classType: string | undefined,
+    academicYearId: string | null | undefined,
+    readData: () => ReturnType<typeof readAttendanceData>
 ) {
     if (students.length === 0) return new Map<string, StudentAttendanceSummary>();
 
@@ -542,6 +554,64 @@ export async function getStudentAttendanceSummaries(
             students: attendanceStudentsFingerprint(students),
         }),
         60_000,
-        () => computeStudentAttendanceSummaries(db, students, startDate, endDate, classType, academicYearId)
+        async () => summarizeAttendance(students, startDate, endDate, await readData())
     );
+}
+
+export async function getStudentAttendanceSummaries(
+    db: Queryable,
+    students: StudentForAttendanceReport[],
+    startDate: string,
+    endDate: string,
+    classType?: string,
+    academicYearId?: string | null
+) {
+    return getCachedAttendanceSummaries(students, startDate, endDate, classType, academicYearId,
+        () => readAttendanceData(db, students.map(student => student.adm_no), startDate, endDate, classType, academicYearId)
+    );
+}
+
+export async function getParentAttendanceSummaries(
+    db: Queryable,
+    student: StudentForAttendanceReport,
+    hifzStandard: string | null | undefined,
+    startDate: string,
+    endDate: string,
+    academicYearId: string | null
+) {
+    let data: ReturnType<typeof readAttendanceData> | undefined;
+    const readData = () => data ??= readAttendanceData(db, [student.adm_no], startDate, endDate, undefined, academicYearId);
+    const hifzStudent = { ...student, standard: hifzStandard, attendance_standard: hifzStandard };
+    const [all, hifz] = await Promise.all([
+        getCachedAttendanceSummaries([student], startDate, endDate, undefined, academicYearId, readData),
+        getCachedAttendanceSummaries([hifzStudent], startDate, endDate, 'hifz', academicYearId, async () => {
+            const attendance = await readData();
+            return {
+                ...attendance,
+                schedules: attendance.schedules.filter(schedule => String(schedule.class_type).toLowerCase() === 'hifz'),
+            };
+        }),
+    ]);
+    return { all: all.get(student.adm_no), hifz: hifz.get(student.adm_no) };
+}
+
+export async function getMonthlyHifzAttendanceSummaries(
+    db: Queryable,
+    students: StudentForAttendanceReport[],
+    startDate: string,
+    endDate: string,
+    fullMonthEndDate: string,
+    academicYearId: string | null
+) {
+    // The per-date calculation can use the same records for both ranges.
+    // Include future scheduled classes in the target for the whole month.
+    let data: ReturnType<typeof readAttendanceData> | undefined;
+    const readData = () => data ??= readAttendanceData(
+        db, students.map(student => student.adm_no), startDate, fullMonthEndDate, 'hifz', academicYearId
+    );
+    const elapsed = getCachedAttendanceSummaries(students, startDate, endDate, 'hifz', academicYearId, readData);
+    const target = endDate === fullMonthEndDate ? elapsed
+        : getCachedAttendanceSummaries(students, startDate, fullMonthEndDate, 'hifz', academicYearId, readData);
+    const [attendanceSummaries, targetSummaries] = await Promise.all([elapsed, target]);
+    return { attendanceSummaries, targetSummaries };
 }

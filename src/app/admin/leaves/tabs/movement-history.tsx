@@ -17,6 +17,7 @@ import { LeaveCorrectionModal, isLeaveEditWindowOpen, type EditableLeave } from 
 export function MovementHistoryTab() {
     const [leaves, setLeaves] = useState<EditableLeave[]>([])
     const [loading, setLoading] = useState(true)
+    const [loadError, setLoadError] = useState<string | null>(null)
     const [searchQuery, setSearchQuery] = useState("")
     const [totalItems, setTotalItems] = useState(0)
     const [leaveForEdit, setLeaveForEdit] = useState<EditableLeave | null>(null)
@@ -27,6 +28,7 @@ export function MovementHistoryTab() {
 
     const fetchLeaves = useCallback(async (force = false) => {
         setLoading(true)
+        setLoadError(null)
         const params = {
             limit: pageSize,
             offset: (currentPage - 1) * pageSize,
@@ -36,12 +38,12 @@ export function MovementHistoryTab() {
             const res = force
                 ? await api.get('/leaves', { params })
                 : await cachedGet('/leaves', params, 30_000)
-            if (res.data.success) {
-                setLeaves(res.data.leaves || [])
-                setTotalItems(Number(res.data.pagination?.total || 0))
-            }
+            if (!res.data.success) throw new Error('Unable to load movement history')
+            setLeaves(res.data.leaves || [])
+            setTotalItems(Number(res.data.pagination?.total || 0))
         } catch {
             console.warn("Failed to load movement history")
+            setLoadError('Unable to load movement history. Please try again.')
         } finally {
             setLoading(false)
         }
@@ -121,6 +123,14 @@ export function MovementHistoryTab() {
                         <TableBody>
                             {loading ? (
                                 <TableRow><TableCell colSpan={11} className="text-center h-32 text-slate-500">Loading...</TableCell></TableRow>
+                            ) : loadError ? (
+                                <TableRow><TableCell colSpan={11} className="h-48 text-center">
+                                    <div role="alert" className="flex flex-col items-center justify-center gap-3">
+                                        <AlertCircle className="h-8 w-8 text-red-500" />
+                                        <p className="text-sm text-red-700 dark:text-red-400">{loadError}</p>
+                                        <Button variant="outline" size="sm" onClick={() => void fetchLeaves(true)}>Retry</Button>
+                                    </div>
+                                </TableCell></TableRow>
                             ) : paginatedData.length === 0 ? (
                                 <TableRow><TableCell colSpan={11} className="text-center h-48 text-slate-500">
                                     <div className="flex flex-col items-center justify-center">
@@ -205,7 +215,7 @@ export function MovementHistoryTab() {
                 </div>
                 
                 {/* Pagination Controls */}
-                {!loading && filtered.length > 0 && (
+                {!loading && !loadError && filtered.length > 0 && (
                     <div className="flex items-center justify-between px-4 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50">
                         <div className="flex items-center gap-4">
                             <span className="text-sm text-slate-500 dark:text-slate-400">

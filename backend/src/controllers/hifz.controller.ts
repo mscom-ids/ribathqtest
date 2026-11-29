@@ -4,7 +4,7 @@ import { calculateHifzReportPoints } from '../utils/hifz-calculator';
 import { countCompletedJuz, getFirstJuzCompletionDate } from '../utils/quran-juz';
 import { cachedResult, invalidateCacheByPrefix, makeCacheKey } from '../utils/server-cache';
 import { calculateCoveredPagesFromLogs } from '../utils/quran-data';
-import { getStudentAttendanceSummaries } from '../utils/attendance-report';
+import { getMonthlyHifzAttendanceSummaries, getStudentAttendanceSummaries } from '../utils/attendance-report';
 import { getMentorAccessDecision, isMentorAccessRole } from '../utils/mentor-access-policy';
 import { getAcademicYearContext } from '../utils/academic-year';
 import { getHifzStudentMonthRegister, resolveHifzEntryEligibility } from '../services/hifz-monthly-register.service';
@@ -1052,26 +1052,31 @@ export const getCalculatedMonthlyReports = async (
                     : ''
             );
 
-            const [studentsResult, logsResult, lifetimeNewLogsResult, manualReportsResult, detectedClassDays, detectedLogDays, overrideClassDays] = await Promise.all([
-                db.query(
-                    `SELECT s.adm_no, s.name,
-                     COALESCE(sys.school_standard, s.standard) AS attendance_standard,
-                     COALESCE(sys.school_standard, s.hifz_standard, s.standard, 'Common') AS standard,
-                     st.name as usthad_name, st.phone as usthad_phone,
-                     COALESCE(hp.hifz_stage,
-                         CASE WHEN COALESCE(hp.completed_hifz, false) THEN 'HAFIZ_REVISION' ELSE 'MEMORIZING' END
-                     ) AS hifz_stage
-                     FROM students s
-                     LEFT JOIN student_year_snapshots sys
-                       ON sys.student_id = s.adm_no
-                      AND sys.academic_year_id = $1
-                     LEFT JOIN staff st ON st.id = COALESCE(sys.hifz_mentor_id, s.hifz_mentor_id)
-                     LEFT JOIN student_hifz_profiles hp ON hp.student_id = s.adm_no
-                     WHERE s.status = 'active'
-                     ${mentorFilterClause}
-                     ORDER BY s.adm_no`,
-                    studentQueryParams
-                ),
+            const studentsPromise = db.query(
+                `SELECT s.adm_no, s.name,
+                 COALESCE(sys.school_standard, s.standard) AS attendance_standard,
+                 COALESCE(sys.school_standard, s.hifz_standard, s.standard, 'Common') AS standard,
+                 st.name as usthad_name, st.phone as usthad_phone,
+                 COALESCE(hp.hifz_stage,
+                     CASE WHEN COALESCE(hp.completed_hifz, false) THEN 'HAFIZ_REVISION' ELSE 'MEMORIZING' END
+                 ) AS hifz_stage
+                 FROM students s
+                 LEFT JOIN student_year_snapshots sys
+                   ON sys.student_id = s.adm_no
+                  AND sys.academic_year_id = $1
+                 LEFT JOIN staff st ON st.id = COALESCE(sys.hifz_mentor_id, s.hifz_mentor_id)
+                 LEFT JOIN student_hifz_profiles hp ON hp.student_id = s.adm_no
+                 WHERE s.status = 'active'
+                 ${mentorFilterClause}
+                 ORDER BY s.adm_no`,
+                studentQueryParams
+            );
+            const attendancePromise = studentsPromise.then(({ rows }) => getMonthlyHifzAttendanceSummaries(
+                db, rows, startDate, endDate, fullMonthEndDate, academicContext.academicYearId
+            ));
+
+            const [studentsResult, logsResult, lifetimeNewLogsResult, manualReportsResult, detectedClassDays, detectedLogDays, overrideClassDays, attendance] = await Promise.all([
+                studentsPromise,
                 db.query(
                     `SELECT student_id, mode, entry_date, surah_name, start_v, end_v,
                      start_page, end_page, juz_number, juz_portion
@@ -1103,6 +1108,7 @@ export const getCalculatedMonthlyReports = async (
                 getDetectedClassDays(startDate, endDate),
                 getDetectedLogDays(startDate, endDate),
                 getMonthlyClassDaysSetting(reportMonth),
+                attendancePromise,
             ]);
 
             const lifetimeNewLogsByStudent: Record<string, any[]> = {};
@@ -1122,30 +1128,7 @@ export const getCalculatedMonthlyReports = async (
                 firstJuzCompletionByStudent[student.adm_no] = getFirstJuzCompletionDate(lifetimeLogs);
             }
 
-            // Two summaries: one over the elapsed range for actual attended/effective
-            // counts, one over the full month for the point-days denominator so
-            // scoring is based on the whole month's target, not just days elapsed.
-            const [attendanceSummaries, monthTargetSummaries] = await Promise.all([
-                getStudentAttendanceSummaries(
-                    db,
-                    studentsResult.rows,
-                    startDate,
-                    endDate,
-                    'hifz',
-                    academicContext.academicYearId
-                ),
-                endDate === fullMonthEndDate
-                    ? Promise.resolve(null as Awaited<ReturnType<typeof getStudentAttendanceSummaries>> | null)
-                    : getStudentAttendanceSummaries(
-                        db,
-                        studentsResult.rows,
-                        startDate,
-                        fullMonthEndDate,
-                        'hifz',
-                        academicContext.academicYearId
-                    ),
-            ]);
-            const targetSummaries = monthTargetSummaries || attendanceSummaries;
+            const { attendanceSummaries, targetSummaries } = attendance;
 
             const logsByStudent: Record<string, any[]> = {};
             logsResult.rows.forEach((log: any) => {

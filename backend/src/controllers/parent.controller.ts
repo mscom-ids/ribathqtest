@@ -5,7 +5,7 @@ import { db } from '../config/db';
 import {
     AttendanceSessionSummary,
     StudentAttendanceSummary,
-    getStudentAttendanceSummaries,
+    getParentAttendanceSummaries,
 } from '../utils/attendance-report';
 import { calculatePages, getSurahId, calculateCoveredPagesFromLogs } from '../utils/quran-data';
 import { countCompletedJuz } from '../utils/quran-juz';
@@ -19,6 +19,13 @@ if (!JWT_SECRET) {
 }
 
 const INDIA_TIMEZONE = 'Asia/Kolkata';
+const indiaDateFormatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: INDIA_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+});
+const weekdayFormatter = new Intl.DateTimeFormat('en-US', { weekday: 'short' });
 
 type ParentJwtPayload = {
     studentId?: string;
@@ -26,12 +33,7 @@ type ParentJwtPayload = {
 };
 
 function formatIndiaDate(date: Date): string {
-    return new Intl.DateTimeFormat('en-CA', {
-        timeZone: INDIA_TIMEZONE,
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-    }).format(date);
+    return indiaDateFormatter.format(date);
 }
 
 function getCurrentMonthRange() {
@@ -69,12 +71,7 @@ function toDateKey(value: any): string {
     const date = value instanceof Date ? value : new Date(value);
     if (Number.isNaN(date.getTime())) return String(value).slice(0, 10);
 
-    return new Intl.DateTimeFormat('en-CA', {
-        timeZone: INDIA_TIMEZONE,
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-    }).format(date);
+    return formatIndiaDate(date);
 }
 
 function dateRange(startDate: string, endDate: string) {
@@ -228,7 +225,7 @@ function buildWeeklyHifzReport(logs: any[], startDate: string, endDate: string) 
 
             return {
                     date: dayKey,
-                    day: new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(new Date(`${dayKey}T00:00:00`)),
+                    day: weekdayFormatter.format(new Date(`${dayKey}T00:00:00`)),
                     new_verses: newVerseLogs.map(formatHifzEntry),
                     recent_revision: recentLogs.map(formatHifzEntry),
                     juz_revision: juzLogs.map(formatHifzEntry),
@@ -437,7 +434,7 @@ export const getParentDashboard = async (req: Request, res: Response) => {
         const today = formatIndiaDate(new Date());
         const gradeVisible = today >= gradeAvailableOn;
 
-        const [studentResult, logsResult, monthLogsResult, lifetimeNewLogsResult, reportsResult, examRowsResult] = await Promise.all([
+        const [studentProgress, logsResult, monthLogsResult, lifetimeNewLogsResult, reportsResult, examRowsResult] = await Promise.all([
             db.query(
                 `SELECT
                     s.adm_no,
@@ -464,7 +461,23 @@ export const getParentDashboard = async (req: Request, res: Response) => {
                  WHERE s.adm_no = $1 AND s.status = 'active'
                  LIMIT 1`,
                 [studentId, academicContext.academicYearId]
-            ),
+            ).then(async ({ rows: [student] }) => {
+                if (!student) return null;
+
+                // Start attendance and rank as soon as the profile is known.
+                const [attendance, monthlyPoints] = await Promise.all([
+                    getParentAttendanceSummaries(
+                        db,
+                        { adm_no: student.adm_no, standard: student.standard, attendance_standard: student.standard },
+                        student.hifz_standard || student.standard,
+                        startDate,
+                        endDate,
+                        academicContext.academicYearId
+                    ),
+                    getCalculatedMonthlyReports(monthKey, student.hifz_mentor_id || undefined, academicContext.academicYearId),
+                ]);
+                return { student, attendance, monthlyPoints };
+            }),
             db.query(
                 `SELECT hl.id, hl.student_id, hl.mode, hl.entry_date,
                         hl.surah_name, hl.start_v, hl.end_v, hl.start_page, hl.end_page,
@@ -536,44 +549,14 @@ export const getParentDashboard = async (req: Request, res: Response) => {
             ),
         ]);
 
-        const student = studentResult.rows[0];
-        if (!student) {
+        if (!studentProgress) {
             return res.status(404).json({ success: false, error: 'Student not found' });
         }
-
-        const hifzStudentInput = [{
-            adm_no: student.adm_no,
-            standard: student.hifz_standard || student.standard,
-            attendance_standard: student.hifz_standard || student.standard,
-        }];
-        const [attendanceSummaries, hifzAttendanceSummaries, monthlyPoints] = await Promise.all([
-            getStudentAttendanceSummaries(
-                db,
-                [{
-                    adm_no: student.adm_no,
-                    standard: student.standard,
-                    attendance_standard: student.standard,
-                }],
-                startDate,
-                endDate,
-                undefined,
-                academicContext.academicYearId
-            ),
-            getStudentAttendanceSummaries(
-                db,
-                hifzStudentInput,
-                startDate,
-                endDate,
-                'hifz',
-                academicContext.academicYearId
-            ),
-            getCalculatedMonthlyReports(monthKey, student.hifz_mentor_id || undefined, academicContext.academicYearId),
-        ]);
+        const { student, attendance, monthlyPoints } = studentProgress;
 
         const monthLogs = monthLogsResult.rows;
         const monthSummary = summarizeHifzLogs(monthLogs);
         const completedJuz = countCompletedJuz(lifetimeNewLogsResult.rows);
-        const hifzAttendance = hifzAttendanceSummaries.get(student.adm_no) || null;
         const hifzPoints = monthlyPoints.reports.find((report) => report.adm_no === student.adm_no);
         const visibleGrade = gradeVisible ? hifzPoints?.grade ?? null : null;
         // The mentor's table orders earned points descending, then names within a tie.
@@ -639,8 +622,8 @@ export const getParentDashboard = async (req: Request, res: Response) => {
                 end_date: endDate,
             },
             student,
-            attendance: withGroupedAttendanceSessions(attendanceSummaries.get(student.adm_no)),
-            hifz_attendance: withGroupedAttendanceSessions(hifzAttendance),
+            attendance: withGroupedAttendanceSessions(attendance.all),
+            hifz_attendance: withGroupedAttendanceSessions(attendance.hifz),
             hifz_report: hifzReport,
             class_rank: classPosition >= 0 ? {
                 rank: classPosition + 1,
