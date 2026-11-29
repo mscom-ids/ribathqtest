@@ -56,3 +56,6 @@ next-env.d.ts
 # database backups
 pgsql.zip
 pgsql_bin/
+
+**/node_modules/
+/tmp/hifz-workbook-20261127/
