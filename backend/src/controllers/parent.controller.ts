@@ -307,15 +307,22 @@ function groupExamRows(rows: any[]) {
         }
         const configured = [...configuredMap.values()];
         let grade: string;
+        let finalTotalObtained = exam.total_obtained;
+        let finalPercentage = percentage;
         if (configured.some((subject: any) => subject.result_group || subject.question_count)) {
             const evaluated = evaluateStudentResult(
                 { student_id: first.student_id, standard: first.subject_standard },
                 configured,
-                saved.map(row => ({ student_id: row.student_id, subject_id: row.subject_id, total: row.marks_obtained, status: 'submitted' }))
+                saved.map(row => ({ student_id: row.student_id, subject_id: row.subject_id, total: row.marks_obtained, status: 'submitted' })),
+                { finalizeRounding: Boolean(first?.results_finalized) },
             );
             grade = evaluated.complete
                 ? (evaluated.passed ? (evaluated.grade || hifzGrade(evaluated.percentage) || 'F') : 'F')
                 : 'Pending';
+            if (evaluated.rounded) {
+                finalTotalObtained = evaluated.total;
+                finalPercentage = evaluated.percentage != null ? Math.round(evaluated.percentage * 10) / 10 : percentage;
+            }
         } else if (exam.total_max > 0) {
             const failedSubject = saved.some(row => Number(row.marks_obtained || 0) < Number(row.min_marks || 0));
             grade = failedSubject ? 'F' : (hifzGrade(rawPercentage) || '-');
@@ -324,7 +331,8 @@ function groupExamRows(rows: any[]) {
         }
         return {
             ...exam,
-            percentage,
+            total_obtained: finalTotalObtained,
+            percentage: finalPercentage,
             grade,
         };
     });
@@ -612,6 +620,7 @@ export const getParentDashboard = async (req: Request, res: Response) => {
                     e.type,
                     e.start_date,
                     e.end_date,
+                    COALESCE(e.results_finalized, false) AS results_finalized,
                     es.id AS subject_id,
                     es.name AS subject,
                     es.max_marks,

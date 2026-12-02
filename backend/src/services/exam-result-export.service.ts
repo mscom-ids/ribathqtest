@@ -20,7 +20,7 @@ type ExportRow = ResultValuation & {
 };
 
 /** Keep original question rows and add the actual grouped and overall decisions. */
-export function createResultExportRows(rows: ExportRow[]) {
+export function createResultExportRows(rows: ExportRow[], finalizeRounding = false) {
     const rowsByStudent = new Map<string, ExportRow[]>();
     for (const row of rows) {
         const list = rowsByStudent.get(row.student_id);
@@ -35,7 +35,7 @@ export function createResultExportRows(rows: ExportRow[]) {
             result_group: value.result_group, result_group_min_marks: value.result_group_min_marks,
             result_component_min_marks: value.result_component_min_marks,
         }));
-        results.set(studentId, evaluateStudentResult(studentRows[0], subjects, studentRows));
+        results.set(studentId, evaluateStudentResult(studentRows[0], subjects, studentRows, { finalizeRounding }));
     }
     return rows.map(row => {
         const overall = results.get(row.student_id)!;
@@ -48,6 +48,7 @@ export function createResultExportRows(rows: ExportRow[]) {
             Result: group?.complete ? (group.passed ? 'Pass' : 'Fail') : 'Pending',
             'Result Group': group?.label || '',
             'Group Total': group?.complete ? group.total : '', 'Group Maximum': group?.max ?? '',
+            'Round Off': group?.rounded ? `+${group.roundDelta} (from ${group.rawTotal})` : '',
             'Group Pass Mark': group?.min ?? '',
             'Component Minimum': row.result_component_min_marks ?? '',
             'Group Grade': group?.grade ?? '',

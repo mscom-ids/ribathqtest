@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
-import { evaluateStudentResult, hifzGrade, type ResultSubject } from '../services/exam-result.service';
+import { evaluateStudentResult, hifzGrade, summarizeExamFinalization, type ResultSubject } from '../services/exam-result.service';
 import { createResultExportRows } from '../services/exam-result-export.service';
 import { exportPortal } from '../controllers/exam-portal.controller';
 import { db } from '../config/db';
@@ -94,6 +94,50 @@ async function run() {
         const center=XLSX.utils.sheet_to_json<Record<string,unknown>>(workbook.Sheets['Center K']);
         assert.deepEqual(center,register,'Center export uses the same grouped decision');
     } finally {db.query=originalQuery;}
-    console.log('Exam result groups passed: 35/35 boundaries, no compensation, missing/draft handling, legacy thresholds, unchanged source marks, and Excel export.');
+    // Borderline finalization rounding tests (34.5 / 34.75 -> 35 when component minimum >= 24 is met)
+    assert.equal(evaluateStudentResult(student, subjects, marks([27, 7.5, 40])).passed, false, 'Unfinalized 34.5 stays Fail');
+    const finalized345 = evaluateStudentResult(student, subjects, marks([27, 7.5, 40]), { finalizeRounding: true });
+    assert.equal(finalized345.passed, true, 'Finalized 34.5 with valuation >= 24 rounds up to 35 and passes');
+    assert.equal(finalized345.groups[0].total, 35);
+    assert.equal(finalized345.groups[0].rounded, true);
+    assert.equal(finalized345.total, 75);
+
+    const finalized3475 = evaluateStudentResult(student, subjects, marks([27, 7.75, 40]), { finalizeRounding: true });
+    assert.equal(finalized3475.passed, true, 'Finalized 34.75 with valuation >= 24 rounds up to 35 and passes');
+    assert.equal(finalized3475.groups[0].total, 35);
+
+    const finalized3425 = evaluateStudentResult(student, subjects, marks([27, 7.25, 40]), { finalizeRounding: true });
+    assert.equal(finalized3425.passed, false, 'Finalized 34.25 does not round up to 35');
+
+    const finalizedLowValuation = evaluateStudentResult(student, subjects, marks([23.5, 11, 40]), { finalizeRounding: true });
+    assert.equal(finalizedLowValuation.passed, false, 'Finalized 34.5 with valuation < 24 does NOT round up');
+
+    const summary = summarizeExamFinalization(
+        [
+            { student_id: 'S1', student_name: 'Round Pass', standard: '8th' },
+            { student_id: 'S2', student_name: 'Group Round Still Fail', standard: '8th' },
+            { student_id: 'S3', student_name: 'Draft Student', standard: '8th' },
+            { student_id: 'S4', student_name: 'Pending Student', standard: '8th' },
+        ],
+        subjects,
+        [
+            { student_id: 'S1', subject_id: 'valuation', total: 27, status: 'submitted' },
+            { student_id: 'S1', subject_id: 'portion', total: 7.5, status: 'submitted' },
+            { student_id: 'S1', subject_id: 'murajaa', total: 40, status: 'submitted' },
+            { student_id: 'S2', subject_id: 'valuation', total: 27, status: 'submitted' },
+            { student_id: 'S2', subject_id: 'portion', total: 7.5, status: 'submitted' },
+            { student_id: 'S2', subject_id: 'murajaa', total: 20, status: 'submitted' },
+            { student_id: 'S3', subject_id: 'valuation', total: 30, status: 'draft' },
+        ],
+    );
+    assert.equal(summary.passedCount, 1);
+    assert.equal(summary.failedCount, 1);
+    assert.equal(summary.notSubmittedCount, 2);
+    assert.equal(summary.pendingCount, 1);
+    assert.equal(summary.draftCount, 1);
+    assert.equal(summary.roundedCount, 2);
+    assert.equal(summary.roundedPassOverallCount, 1);
+
+    console.log('Exam result groups passed: 35/35 boundaries, no compensation, missing/draft handling, legacy thresholds, unchanged source marks, finalization rounding, and Excel export.');
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

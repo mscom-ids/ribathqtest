@@ -37,11 +37,17 @@ export function hifzGrade(percentage: number | null) {
     return 'F';
 }
 
+export type EvaluateResultOptions = {
+    finalizeRounding?: boolean;
+};
+
 export function evaluateStudentResult(
     student: { student_id: string; standard: string },
     subjects: ResultSubject[],
     valuations: ResultValuation[],
+    options?: EvaluateResultOptions,
 ) {
+    const finalizeRounding = options?.finalizeRounding === true;
     const configured = subjects.filter(subject => subject.standard === student.standard && subject.question_count);
     const members = new Map<string, ResultSubject[]>();
     for (const subject of configured) {
@@ -64,7 +70,7 @@ export function evaluateStudentResult(
             return total !== null && total >= 0 && total <= Number(subject.max_marks) ? total : null;
         });
         const complete = validPolicy && values.every(value => value !== null);
-        const total = sum(values.map(value => value ?? 0));
+        const rawTotal = sum(values.map(value => value ?? 0));
         const components = groupSubjects.map((subject, index) => ({
             subject_id: subject.id, label: subject.name, total: values[index], max: Number(subject.max_marks),
             min: grouped && subject.result_component_min_marks != null ? numeric(subject.result_component_min_marks) : null,
@@ -72,13 +78,22 @@ export function evaluateStudentResult(
         const componentPolicyValid = groupSubjects.every(subject => subject.result_component_min_marks == null
             || (numeric(subject.result_component_min_marks) !== null && Number(subject.result_component_min_marks) >= 0 && Number(subject.result_component_min_marks) <= Number(subject.max_marks)));
         const groupComplete = complete && componentPolicyValid;
-        const passed = groupComplete && total >= min && components.every(component => component.min === null || (component.total !== null && component.total >= component.min));
+        const componentsPassed = components.every(component => component.min === null || (component.total !== null && component.total >= component.min));
+        // Only round borderline scores (e.g. 34.5 or 34.75 -> 35) up to the pass mark when explicitly finalized and all component minimums are met.
+        const total = groupComplete && componentsPassed && finalizeRounding && rawTotal < min && Math.round(rawTotal) >= min
+            ? Math.min(max, Math.round(rawTotal))
+            : rawTotal;
+        const rounded = total !== rawTotal;
+        const passed = groupComplete && componentsPassed && total >= min;
         return {
             key,
             label: grouped ? groupSubjects[0].result_group!.trim() : groupSubjects[0].name,
             subject_ids: groupSubjects.map(subject => subject.id),
             complete: groupComplete,
             total,
+            rawTotal,
+            rounded,
+            roundDelta: rounded ? Number((total - rawTotal).toFixed(10)) : 0,
             max,
             min,
             components,
@@ -88,6 +103,8 @@ export function evaluateStudentResult(
     });
     const complete = !!configured.length && groups.every(group => group.complete);
     const total = sum(groups.map(group => group.total));
+    const rawTotal = sum(groups.map(group => group.rawTotal));
+    const rounded = groups.some(group => group.rounded);
     const max = sum(groups.map(group => group.max));
     const minTotal = sum(groups.map(group => group.min));
     const passed = complete && total >= minTotal && groups.every(group => group.passed);
@@ -95,11 +112,121 @@ export function evaluateStudentResult(
     return {
         complete,
         total,
+        rawTotal,
+        rounded,
         max,
         minTotal,
         percentage,
         passed,
         grade: complete && configured.some(subject => subject.result_group) ? (passed ? hifzGrade(percentage) : 'F') : null,
         groups,
+    };
+}
+
+export type FinalizationStudentInput = {
+    student_id: string;
+    student_name: string;
+    standard: string;
+    center_id?: string;
+};
+
+export type RoundedStudentSummary = {
+    student_id: string;
+    student_name: string;
+    standard: string;
+    center_id?: string;
+    raw_overall: number;
+    final_overall: number;
+    overall_max: number;
+    overall_passed: boolean;
+    was_overall_fail: boolean;
+    groups: Array<{
+        label: string;
+        raw_total: number;
+        final_total: number;
+        max: number;
+        min: number;
+    }>;
+};
+
+export type FinalizationSummary = {
+    totalStudents: number;
+    submittedStudents: number;
+    pendingCount: number;
+    draftCount: number;
+    notSubmittedCount: number;
+    passedCount: number;
+    failedCount: number;
+    roundedCount: number;
+    roundedPassOverallCount: number;
+    roundedStudents: RoundedStudentSummary[];
+};
+
+/** Compute pass/fail/not-submitted counts and all students who qualify for finalization rounding. */
+export function summarizeExamFinalization(
+    students: FinalizationStudentInput[],
+    subjects: ResultSubject[],
+    valuations: ResultValuation[],
+): FinalizationSummary {
+    let submittedStudents = 0;
+    let pendingCount = 0;
+    let draftCount = 0;
+    let passedCount = 0;
+    let failedCount = 0;
+    let roundedPassOverallCount = 0;
+    const roundedStudents: RoundedStudentSummary[] = [];
+
+    for (const student of students) {
+        const configured = subjects.filter(subject => subject.standard === student.standard && subject.question_count);
+        const saved = valuations.filter(value => value.student_id === student.student_id && configured.some(subject => subject.id === value.subject_id));
+        const rawResult = evaluateStudentResult(student, subjects, valuations, { finalizeRounding: false });
+        const finalResult = evaluateStudentResult(student, subjects, valuations, { finalizeRounding: true });
+
+        if (!finalResult.complete) {
+            if (saved.length > 0) draftCount++;
+            else pendingCount++;
+        } else {
+            submittedStudents++;
+            if (finalResult.passed) passedCount++;
+            else failedCount++;
+        }
+
+        if (finalResult.rounded) {
+            const flippedOverallPass = !rawResult.passed && finalResult.passed;
+            if (flippedOverallPass) roundedPassOverallCount++;
+            roundedStudents.push({
+                student_id: student.student_id,
+                student_name: student.student_name,
+                standard: student.standard,
+                center_id: student.center_id,
+                raw_overall: finalResult.rawTotal,
+                final_overall: finalResult.total,
+                overall_max: finalResult.max,
+                overall_passed: finalResult.passed,
+                was_overall_fail: !rawResult.passed,
+                groups: finalResult.groups
+                    .filter(group => group.rounded)
+                    .map(group => ({
+                        label: group.label,
+                        raw_total: group.rawTotal,
+                        final_total: group.total,
+                        max: group.max,
+                        min: group.min,
+                    })),
+            });
+        }
+    }
+
+    return {
+        totalStudents: students.length,
+        submittedStudents,
+        pendingCount,
+        draftCount,
+        notSubmittedCount: pendingCount + draftCount,
+        passedCount,
+        failedCount,
+        roundedCount: roundedStudents.length,
+        roundedPassOverallCount,
+        roundedStudents,
     };
 }

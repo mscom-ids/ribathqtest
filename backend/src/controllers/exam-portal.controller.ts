@@ -10,6 +10,7 @@ import { readAdministrationData, readExaminerSession, readPublicPortal, schedule
 import type { ExamAdministrationRequest } from './exam-administration.controller';
 import { createValuationWorkbook } from '../services/valuation-workbook.service';
 import { createResultExportRows } from '../services/exam-result-export.service';
+import { summarizeExamFinalization } from '../services/exam-result.service';
 
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 type CenterRow = {id:string;exam_id:string;code:string;name:string;examiner_name:string;locked:boolean;is_active:boolean;portal_enabled:boolean;passcode_hash:string|null};
@@ -379,12 +380,58 @@ export const exportValuationSheets = portalAction(async (req, res) => {
     res.setHeader('Cache-Control','no-store');
     res.send(output);
 });
+export const finalizeResults = portalAction(async (req, res) => {
+    if (req.body?.confirmed !== true) throw new PortalError('Confirm finalization before applying result rounding.');
+    const finalized = req.body?.finalized !== false;
+    const client = await db.getClient();
+    try {
+        await client.query('BEGIN');
+        await examById(req.params.id, client, true, req);
+        const [studentsRes, subjectsRes, valuationsRes] = await Promise.all([
+            client.query('SELECT student_id, student_name, standard, center_id FROM exam_portal_allocations WHERE exam_id=$1 ORDER BY center_id, serial_no', [req.params.id]),
+            client.query('SELECT * FROM exam_subjects WHERE exam_id=$1 ORDER BY standard, created_at', [req.params.id]),
+            client.query('SELECT student_id, subject_id, total, status FROM exam_portal_valuations WHERE exam_id=$1', [req.params.id]),
+        ]);
+        const summary = summarizeExamFinalization(studentsRes.rows, subjectsRes.rows, valuationsRes.rows);
+        const actorName = actor(req);
+        await client.query(
+            `UPDATE exams
+             SET results_finalized = $1,
+                 finalized_at = CASE WHEN $1 THEN now() ELSE NULL END,
+                 finalized_by = CASE WHEN $1 THEN $2 ELSE NULL END
+             WHERE id = $3`,
+            [finalized, actorName, req.params.id],
+        );
+        await client.query(
+            "INSERT INTO exam_portal_audit(exam_id,actor,action,details) VALUES($1,$2,$3,$4)",
+            [
+                req.params.id,
+                actorName,
+                finalized ? 'finalize_results' : 'unfinalize_results',
+                JSON.stringify({
+                    finalized,
+                    passed: summary.passedCount,
+                    failed: summary.failedCount,
+                    not_submitted: summary.notSubmittedCount,
+                    rounded: summary.roundedCount,
+                    rounded_students: summary.roundedStudents.map(s => ({
+                        student_id: s.student_id,
+                        student_name: s.student_name,
+                        groups: s.groups.map(g => `${g.label}: ${g.raw_total} -> ${g.final_total}`),
+                    })),
+                }),
+            ],
+        );
+        await client.query('COMMIT');
+        res.json({ success: true, finalized, summary });
+    } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
+});
 export const exportPortal = portalAction(async (req, res) => {
     const exam = await examById(req.params.id, db, false, req);
     const result = await db.query(`SELECT c.code AS center,a.serial_no,a.student_id,a.student_name,a.standard,s.id AS subject_id,s.name AS subject,s.max_marks,s.min_marks,s.result_group,s.result_group_min_marks,s.result_component_min_marks,s.question_count,s.question_max,v.juz,v.marks,v.total,coalesce(v.status,'pending') AS status,v.remarks,v.examiner_name,v.submitted_at
       FROM exam_portal_allocations a JOIN exam_portal_centers c ON c.id=a.center_id LEFT JOIN exam_subjects s ON s.exam_id=a.exam_id AND s.standard=a.standard AND s.question_count IS NOT NULL LEFT JOIN exam_portal_valuations v ON v.exam_id=a.exam_id AND v.student_id=a.student_id AND v.subject_id=s.id WHERE a.exam_id=$1 ORDER BY c.code,a.serial_no,s.created_at`, [exam.id]);
     const wb = XLSX.utils.book_new();
-    const data = createResultExportRows(result.rows);
+    const data = createResultExportRows(result.rows, Boolean(exam.results_finalized));
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data), 'Result Register');
     for (const code of [...new Set(result.rows.map(r => r.center))]) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data.filter(r => r.Center === code)), `Center ${code}`.slice(0, 31));
     const output = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });

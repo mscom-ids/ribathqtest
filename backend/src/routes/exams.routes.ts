@@ -13,7 +13,7 @@ import {
 } from '../controllers/exams.controller';
 import { verifyToken, requireRole, verifyDelegation } from '../middleware/auth.middleware';
 import multer from 'multer';
-import { adminPortalData, updatePortal, importRoster, updateCenter, createCenter, deleteCenter, configureSubject, reopenValuation, moveStudent, resetStudentMarks, editValuation, exportPortal, exportValuationSheets } from '../controllers/exam-portal.controller';
+import { adminPortalData, updatePortal, importRoster, updateCenter, createCenter, deleteCenter, configureSubject, reopenValuation, moveStudent, resetStudentMarks, editValuation, exportPortal, exportValuationSheets, finalizeResults } from '../controllers/exam-portal.controller';
 import { getAdministrationPasscode, setAdministrationPasscode } from '../controllers/exam-administration.controller';
 
 const router = Router();
@@ -42,6 +42,7 @@ router.post('/:id/portal/reopen', requireRole(EXAM_MANAGE_ROLES), reopenValuatio
 router.post('/:id/portal/move', requireRole(EXAM_MANAGE_ROLES), moveStudent);
 router.get('/:id/portal/valuation-sheets', requireRole(EXAM_MANAGE_ROLES), exportValuationSheets);
 router.get('/:id/portal/export', requireRole(EXAM_MANAGE_ROLES), exportPortal);
+router.post('/:id/portal/finalize', requireRole(EXAM_MANAGE_ROLES), finalizeResults);
 
 // GET /api/exams
 router.get('/', getExams);

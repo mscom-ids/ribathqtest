@@ -1,6 +1,6 @@
-import { evaluateStudentResult } from '../../backend/src/services/exam-result.service'
+import { evaluateStudentResult, summarizeExamFinalization, type FinalizationSummary } from '../../backend/src/services/exam-result.service'
 
-export type PortalExam = { id: string; title: string; portal_slug: string; portal_enabled: boolean; is_active: boolean }
+export type PortalExam = { id: string; title: string; portal_slug: string; portal_enabled: boolean; is_active: boolean; results_finalized?: boolean; finalized_at?: string | null; finalized_by?: string | null }
 export type PortalCenter = { id: string; code: string; name: string; examiner_name: string; locked: boolean; has_passcode: boolean }
 export type PortalStudent = { student_id: string; student_name: string; standard: string; serial_no: number; center_id: string; mark_revision?: number }
 export type PortalSubject = { id: string; name: string; standard: string; max_marks: number; min_marks: number; question_count: number | null; question_max: number | null; result_group?: string | null; result_group_min_marks?: number | string | null; result_component_min_marks?: number | string | null }
@@ -13,9 +13,10 @@ export function studentStatus(student: PortalStudent, subjects: PortalSubject[],
     const saved = valuations.filter(v => v.student_id === student.student_id && configured.some(s => s.id === v.subject_id))
     return configured.length && configured.every(s => saved.some(v => v.subject_id === s.id && v.status === 'submitted')) ? 'submitted' : saved.length ? 'draft' : 'pending'
 }
-export function studentResult(student: PortalStudent, subjects: PortalSubject[], valuations: Valuation[]) {
-    return evaluateStudentResult(student, subjects, valuations)
+export function studentResult(student: PortalStudent, subjects: PortalSubject[], valuations: Valuation[], finalizeRounding = false) {
+    return evaluateStudentResult(student, subjects, valuations, { finalizeRounding })
 }
+export { summarizeExamFinalization, type FinalizationSummary }
 
 type PassSubject = Pick<PortalSubject, 'id' | 'max_marks' | 'min_marks' | 'result_group' | 'result_group_min_marks'> & { standard?: string | null }
 export function subjectPassLabel(subject: PassSubject, subjects: PassSubject[]) {

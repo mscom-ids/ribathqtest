@@ -1,15 +1,16 @@
 "use client"
 import { studentResult, type PortalData } from '@/lib/exam-portal'
 export default function PortalReports({ data, center, standard, search, mode }: { data: PortalData; center: string; standard: string; search: string; mode: string }) {
+    const finalized = Boolean(data.exam.results_finalized)
     const students = data.students.filter(s => (!center || s.center_id === center) && (!standard || s.standard === standard) && `${s.student_name} ${s.student_id}`.toLowerCase().includes(search.toLowerCase()))
     if (mode === 'individual') return <div className="space-y-5">{students.map(s => {
-        const result = studentResult(s, data.subjects, data.valuations)
+        const result = studentResult(s, data.subjects, data.valuations, finalized)
         return <article key={s.student_id} className="break-inside-avoid rounded-xl border bg-white p-5">
             <h3 className="text-lg font-bold">{s.student_name}</h3><p className="mt-1 text-sm text-slate-500">{s.student_id} · {s.standard} · {data.centers.find(c => c.id === s.center_id)?.name}</p>
             <div className="mt-4 overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b"><th className="pb-2">Subject</th><th>Marks</th><th>Minimum</th><th>Result</th><th>Grade</th></tr></thead><tbody>{result.groups.map(group => (
                 <tr key={group.key} className="border-b align-top">
                     <td className="py-3 pr-3"><p className="font-semibold">{group.label}</p>{group.subject_ids.length > 1 && <p className="mt-1 text-xs text-slate-500">{group.components.map(component => `${component.label}: ${component.total ?? 'Pending'} / ${component.max}`).join(' + ')}</p>}</td>
-                    <td className="py-3 pr-3 whitespace-nowrap font-semibold">{group.complete ? `${group.total} / ${group.max}` : 'Pending'}</td>
+                    <td className="py-3 pr-3 whitespace-nowrap font-semibold"><p>{group.complete ? `${group.total} / ${group.max}` : 'Pending'}</p>{group.rounded && <p className="mt-0.5 text-[11px] font-normal text-indigo-700">Rounded from {group.rawTotal}</p>}</td>
                     <td className="py-3 pr-3"><p>{group.min} / {group.max}</p>{group.components.filter(component => component.min !== null).map(component => <p key={component.subject_id} className="mt-1 text-xs text-slate-600">{component.label} minimum: {component.min} / {component.max}</p>)}</td>
                     <td className="py-3 pr-3 font-semibold">{group.complete ? group.passed ? 'Pass' : 'Fail' : 'Pending'}</td>
                     <td className="py-3 font-bold">{group.grade || '—'}</td>
@@ -28,11 +29,11 @@ export default function PortalReports({ data, center, standard, search, mode }: 
     }))}</div>
     return <div className="overflow-x-auto rounded-xl border bg-white"><table className="w-full text-left text-xs"><thead className="bg-slate-50"><tr>{['Center', 'SL', 'AD. NO', 'Name', 'Class', 'Subject', 'Juz', 'Marks', 'Status', 'Group Result', 'Overall Result', 'Grade', 'Examiner'].map(h => <th className="whitespace-nowrap px-3 py-3" key={h}>{h}</th>)}</tr></thead><tbody>{students.flatMap(s => {
         const subjects = data.subjects.filter(subject => subject.standard === s.standard && subject.question_count)
-        const result = studentResult(s, data.subjects, data.valuations)
+        const result = studentResult(s, data.subjects, data.valuations, finalized)
         return subjects.map(subject => {
             const v = data.valuations.find(v => v.student_id === s.student_id && v.subject_id === subject.id)
             const group = result.groups.find(g => g.subject_ids.includes(subject.id))
-            return <tr key={`${s.student_id}:${subject.id}`} className="border-t"><td className="px-3 py-3">{data.centers.find(c => c.id === s.center_id)?.code}</td><td className="px-3">{s.serial_no}</td><td className="px-3">{s.student_id}</td><td className="min-w-40 px-3">{s.student_name}</td><td className="px-3">{s.standard}</td><td className="px-3">{subject.name}</td><td className="px-3">{v?.juz || '—'}</td><td className="whitespace-nowrap px-3">{v?.status === 'submitted' ? `${v.total} / ${subject.max_marks}` : '—'}</td><td className="px-3">{v?.status || 'pending'}</td><td className="min-w-40 px-3"><p>{group?.label}</p><p className="mt-1 font-semibold">{group?.complete ? `${group.total} / ${group.max} · ${group.passed ? 'Pass' : 'Fail'}` : 'Pending'}</p></td><td className="whitespace-nowrap px-3 font-semibold">{result.complete ? `${result.total} / ${result.max} · ${result.passed ? 'Pass' : 'Fail'}` : 'Pending'}</td><td className="px-3 font-semibold">{result.grade || '—'}</td><td className="px-3">{v?.examiner_name || '—'}</td></tr>
+            return <tr key={`${s.student_id}:${subject.id}`} className="border-t"><td className="px-3 py-3">{data.centers.find(c => c.id === s.center_id)?.code}</td><td className="px-3">{s.serial_no}</td><td className="px-3">{s.student_id}</td><td className="min-w-40 px-3">{s.student_name}</td><td className="px-3">{s.standard}</td><td className="px-3">{subject.name}</td><td className="px-3">{v?.juz || '—'}</td><td className="whitespace-nowrap px-3">{v?.status === 'submitted' ? `${v.total} / ${subject.max_marks}` : '—'}</td><td className="px-3">{v?.status || 'pending'}</td><td className="min-w-40 px-3"><p>{group?.label}</p><p className="mt-1 font-semibold">{group?.complete ? `${group.total} / ${group.max} · ${group.passed ? 'Pass' : 'Fail'}` : 'Pending'}</p>{group?.rounded && <p className="mt-0.5 text-[10px] font-medium text-indigo-700">Rounded from {group.rawTotal}</p>}</td><td className="whitespace-nowrap px-3 font-semibold">{result.complete ? `${result.total} / ${result.max} · ${result.passed ? 'Pass' : 'Fail'}` : 'Pending'}</td><td className="px-3 font-semibold">{result.grade || '—'}</td><td className="px-3">{v?.examiner_name || '—'}</td></tr>
         })
-    })}</tbody></table>{students.length === 0 && <p className="p-6 text-sm text-slate-500">No matching students.</p>}<div className="border-t bg-slate-50 p-4 text-xs">{students.filter(s => studentResult(s, data.subjects, data.valuations).complete).length} of {students.length} students fully submitted. Drafts are excluded from results.</div></div>
+    })}</tbody></table>{students.length === 0 && <p className="p-6 text-sm text-slate-500">No matching students.</p>}<div className="border-t bg-slate-50 p-4 text-xs">{students.filter(s => studentResult(s, data.subjects, data.valuations, finalized).complete).length} of {students.length} students fully submitted. Drafts are excluded from results.{finalized ? ' Results finalized (borderline round-off applied).' : ''}</div></div>
 }
