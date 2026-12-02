@@ -15,6 +15,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { cn } from "@/lib/utils"
 import api from "@/lib/api"
+import { cachedGet } from "@/lib/api-cache"
 
 const REASON_CATEGORIES = [
     "Medical Leave",
@@ -62,7 +63,7 @@ export function PersonalLeaveModal({ type, open, onOpenChange, onSuccess }: { ty
             if (type === 'on-campus') setMode('individual')
             const getStuds = async () => {
                 try {
-                    const res = await api.get('/leaves/eligible-students')
+                    const res = await cachedGet('/leaves/eligible-students', undefined, 30_000)
                     if (res.data.success) {
                         setFetchedStudents(res.data.students.filter((s:any) => !s.is_outside))
                     }

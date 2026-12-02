@@ -398,9 +398,8 @@ export default function ParentDashboard({ initialPortrait }: { initialPortrait?:
         const visibleSection = SECTION_ORDER.find(view => view === activeTab.current)
         if (visibleSection) void loadSection(visibleSection)
         await homeRequest
-        for (const view of SECTION_ORDER.slice(1)) {
-            if (signal.aborted) return
-            await loadSection(view)
+        if (!signal.aborted) {
+            await Promise.allSettled(SECTION_ORDER.slice(1).map(view => loadSection(view)))
         }
         if (!signal.aborted) setRefreshing(false)
     }

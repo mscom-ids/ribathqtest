@@ -29,6 +29,7 @@ function invalidateStaffCaches() {
     invalidateCacheByPrefix('attendance:schedules');
     invalidateCacheByPrefix('mentor-students:');
     invalidateCacheByPrefix('hifz:');
+    invalidateCacheByPrefix('finance:actor:');
 }
 
 export const getMyStaffProfile = async (req: Request, res: Response) => {
@@ -375,10 +376,15 @@ export const archiveStaff = async (req: Request, res: Response) => {
         const client = await db.getClient();
         try {
             await client.query('BEGIN');
-            // Unassign students across all specific mentor slots
-            await client.query('UPDATE students SET hifz_mentor_id = NULL WHERE hifz_mentor_id = $1', [id]);
-            await client.query('UPDATE students SET school_mentor_id = NULL WHERE school_mentor_id = $1', [id]);
-            await client.query('UPDATE students SET madrasa_mentor_id = NULL WHERE madrasa_mentor_id = $1', [id]);
+            // Unassign students across all specific mentor slots in one update
+            await client.query(
+                `UPDATE students
+                 SET hifz_mentor_id = CASE WHEN hifz_mentor_id = $1 THEN NULL ELSE hifz_mentor_id END,
+                     school_mentor_id = CASE WHEN school_mentor_id = $1 THEN NULL ELSE school_mentor_id END,
+                     madrasa_mentor_id = CASE WHEN madrasa_mentor_id = $1 THEN NULL ELSE madrasa_mentor_id END
+                 WHERE hifz_mentor_id = $1 OR school_mentor_id = $1 OR madrasa_mentor_id = $1`,
+                [id]
+            );
             // Archive staff
             await client.query('UPDATE staff SET is_active = false, profile_id = NULL WHERE id = $1', [id]);
             // We should ideally delete the user from `users` but we can leave it or set status=inactive.

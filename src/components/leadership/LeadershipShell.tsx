@@ -5,6 +5,7 @@ import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { LayoutDashboard, CalendarCheck, DoorOpen, FileText, ShieldAlert, MessageCircle, Landmark, LogOut, Loader2 } from "lucide-react"
 import api from "@/lib/api"
+import { cachedGet } from "@/lib/api-cache"
 import { clearRoleCache } from "@/lib/auth"
 import { clearMentorFocus } from "@/lib/mentor-focus"
 import { ModeToggle } from "@/components/mode-toggle"
@@ -46,7 +47,7 @@ export function LeadershipShell({ children }: { children: React.ReactNode }) {
     let active = true
     setError("")
     // /auth/me always identifies the signed-in leader, even during Mentor Focus.
-    api.get("/auth/me").then(response => {
+    cachedGet("/auth/me", undefined, 30_000).then(response => {
       if (!active) return
       const user = response.data?.user as Leader | undefined
       if (!user || !["principal", "vice_principal", "admin", "controller"].includes(user.role)) {

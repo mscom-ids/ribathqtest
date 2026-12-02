@@ -10,6 +10,8 @@ import {
     ChevronDown, ChevronRight, Menu, MessageCircle, ClipboardCheck, FileText, ListChecks, ShieldAlert
 } from "lucide-react"
 import api from "@/lib/api"
+import { cachedGet } from "@/lib/api-cache"
+import { clearRoleCache } from "@/lib/auth"
 import { cn } from "@/lib/utils"
 
 function roleLabel(role?: string) {
@@ -203,7 +205,7 @@ export function AdminSidebar({
     const visibleGeneralLinks = isPrincipalPortal ? principalGeneralLinks : generalLinks
 
     useEffect(() => {
-        api.get('/auth/me')
+        cachedGet('/auth/me', undefined, 30_000)
             .then((res) => {
                 const profile = res.data?.user
                 if (profile) {
@@ -228,6 +230,7 @@ export function AdminSidebar({
 
     const handleLogout = async () => {
         try { await api.post('/auth/logout') } catch {}
+        clearRoleCache()
         router.push('/login')
     }
 

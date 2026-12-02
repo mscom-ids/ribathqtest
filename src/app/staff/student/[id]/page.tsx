@@ -7,7 +7,7 @@ import { getStaffPortalBase } from "@/lib/portal-paths"
 import { Button } from "@/components/ui/button"
 import { StudentDetailView } from "@/app/admin/students/[id]/StudentDetailView"
 import { HifzMonthlyRegister } from "@/components/staff/HifzMonthlyRegister"
-import api from "@/lib/api"
+import { cachedGet } from "@/lib/api-cache"
 import type { Student } from "@/app/admin/students/page"
 
 export default function StaffStudentProfilePage() {
@@ -27,7 +27,7 @@ export default function StaffStudentProfilePage() {
         async function loadStudent() {
             if (!studentId) return
             try {
-                const res = await api.get(`/students/${studentId}`)
+                const res = await cachedGet(`/students/${studentId}`, undefined, 30_000)
                 if (res.data.success) setStudent(res.data.student as Student)
             } catch (error) {
                 console.error("Error loading profile:", error)

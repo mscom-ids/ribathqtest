@@ -49,7 +49,10 @@ export default function WhatsAppNotificationsPage() {
 
   useEffect(() => {
     if (!dashboard) return
-    const poll = setInterval(() => { void refresh() }, 30_000)
+    const poll = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return
+      void refresh()
+    }, 30_000)
     return () => clearInterval(poll)
   }, [dashboard, refresh])
 

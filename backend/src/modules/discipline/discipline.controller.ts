@@ -94,10 +94,33 @@ export async function createIncident(req: Request, res: Response) {
              input.immediate_action,input.student_position,parentRequired,parentRequired ? 'pending' : 'not_required',
              input.private_staff_notes,repeated.rows[0]?.repeated || false]);
         const incident = inserted.rows[0];
-        for (const witness of input.witnesses || []) await client.query('INSERT INTO discipline_witnesses (incident_id,name,details) VALUES ($1,$2,$3)', [incident.id,witness.name,witness.details]);
-        for (const evidence of input.evidence || []) await client.query(
-            `INSERT INTO discipline_evidence (incident_id,uploaded_by,file_name,file_url,mime_type,file_size,visibility)
-             VALUES ($1,$2,$3,$4,$5,$6,$7)`, [incident.id,actor.staffId,evidence.file_name,evidence.file_url,evidence.mime_type,evidence.file_size,evidence.visibility]);
+        const witnesses = input.witnesses || [];
+        if (witnesses.length > 0) {
+            await client.query(
+                `INSERT INTO discipline_witnesses (incident_id, name, details)
+                 SELECT $1, w_name, w_details
+                 FROM unnest($2::text[], $3::text[]) AS w(w_name, w_details)`,
+                [incident.id, witnesses.map((w: any) => w.name), witnesses.map((w: any) => w.details ?? null)],
+            );
+        }
+        const evidenceList = input.evidence || [];
+        if (evidenceList.length > 0) {
+            await client.query(
+                `INSERT INTO discipline_evidence (incident_id, uploaded_by, file_name, file_url, mime_type, file_size, visibility)
+                 SELECT $1, $2, f_name, f_url, m_type, f_size, vis
+                 FROM unnest($3::text[], $4::text[], $5::text[], $6::bigint[], $7::text[])
+                   AS e(f_name, f_url, m_type, f_size, vis)`,
+                [
+                    incident.id,
+                    actor.staffId,
+                    evidenceList.map((e: any) => e.file_name),
+                    evidenceList.map((e: any) => e.file_url),
+                    evidenceList.map((e: any) => e.mime_type ?? null),
+                    evidenceList.map((e: any) => e.file_size ?? null),
+                    evidenceList.map((e: any) => e.visibility),
+                ],
+            );
+        }
         await client.query('INSERT INTO discipline_status_history (incident_id,to_status,note,changed_by) VALUES ($1,$2,$3,$4)', [incident.id,status,input.save_as_draft ? 'Draft saved' : 'Incident submitted',actor.staffId]);
         if (!input.save_as_draft && (['major','critical'].includes(incident.severity) || incident.repeat_offence)) {
             await client.query(`INSERT INTO discipline_notifications (incident_id,recipient_role,notification_type,message)

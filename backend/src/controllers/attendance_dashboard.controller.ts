@@ -580,6 +580,48 @@ function countStudentsForSchedule(
     return total;
 }
 
+async function prefetchLinkedGroupStudentSets(
+    schedules: any[],
+    mentorId?: string | null,
+    date?: string | null,
+): Promise<Map<string, Set<string>>> {
+    const groupIds = new Set<string>();
+    for (const schedule of schedules) {
+        if (mentorId && schedule.mentor_id && schedule.mentor_id !== mentorId) continue;
+        const linked = parseLinkedGroups(schedule.attendance_groups);
+        for (const group of linked) {
+            if (!mentorId || !group.mentor_id || group.mentor_id === mentorId) {
+                groupIds.add(group.id);
+            }
+        }
+    }
+    const resultMap = new Map<string, Set<string>>();
+    if (groupIds.size === 0) return resultMap;
+
+    const roster = await db.query(
+        `SELECT DISTINCT gs.group_id::text AS group_id, s.adm_no
+         FROM attendance_group_students gs
+         JOIN attendance_groups g ON g.id = gs.group_id
+         JOIN students s ON s.adm_no = gs.student_id AND s.status = 'active'
+         JOIN academic_student_placements p ON p.student_id = s.adm_no
+           AND p.academic_year_id = g.academic_year_id AND p.status = 'active'
+           AND p.standard = g.standard AND COALESCE(p.division, '__none') = g.division
+         WHERE gs.group_id = ANY($1::uuid[])
+           AND gs.effective_from <= COALESCE($2::date, CURRENT_DATE)
+           AND (gs.effective_until IS NULL OR gs.effective_until >= COALESCE($2::date, CURRENT_DATE))`,
+        [Array.from(groupIds), date || null],
+    );
+    for (const row of roster.rows) {
+        let members = resultMap.get(row.group_id);
+        if (!members) {
+            members = new Set<string>();
+            resultMap.set(row.group_id, members);
+        }
+        members.add(row.adm_no);
+    }
+    return resultMap;
+}
+
 async function countStudentsForScheduleWithRules(
     schedule: any,
     counts: MentorCountMap,
@@ -587,6 +629,7 @@ async function countStudentsForScheduleWithRules(
     academicYearId?: string | null,
     date?: string | null,
     prefetchedHifzStudentCount?: number | null,
+    prefetchedGroupStudents?: Map<string, Set<string>>,
 ) {
     // A linked attendance group is the authoritative roster for this slot.
     // The same mentor can have different students in Hifz Class 1, 2, and 3.
@@ -597,6 +640,16 @@ async function countStudentsForScheduleWithRules(
             ? linkedGroups.filter(group => !group.mentor_id || group.mentor_id === mentorId)
             : linkedGroups;
         if (!relevantGroups.length) return 0;
+        if (prefetchedGroupStudents) {
+            const uniqueStudents = new Set<string>();
+            for (const group of relevantGroups) {
+                const members = prefetchedGroupStudents.get(group.id);
+                if (members) {
+                    for (const admNo of members) uniqueStudents.add(admNo);
+                }
+            }
+            return uniqueStudents.size;
+        }
         // Never count raw group links: departed pupils and closed memberships
         // remain there intentionally for historical reporting.
         const roster = await db.query(
@@ -692,13 +745,23 @@ export const getSchedules = async (req: Request, res: Response) => {
         const schedules = result.rows;
 
         if (isMentor) {
-            // ONE query for all mentor↔standard counts, then in-memory lookup
-            // per schedule. Replaces the previous N+1 COUNT(*) loop.
-            const counts = await getMentorStudentCounts(mentorId!, effectiveAcademicYearId);
+            // Batch mentor-standard counts + linked group rosters before scoring schedules.
+            const [counts, linkedGroupStudents] = await Promise.all([
+                getMentorStudentCounts(mentorId!, effectiveAcademicYearId),
+                prefetchLinkedGroupStudentSets(schedules, mentorId),
+            ]);
 
             const filteredSchedules = (await Promise.all(schedules.map(async schedule => ({
                 ...schedule,
-                student_count: await countStudentsForScheduleWithRules(schedule, counts, mentorId, effectiveAcademicYearId || undefined),
+                student_count: await countStudentsForScheduleWithRules(
+                    schedule,
+                    counts,
+                    mentorId,
+                    effectiveAcademicYearId || undefined,
+                    undefined,
+                    null,
+                    linkedGroupStudents,
+                ),
             })))).filter(s => s.student_count > 0);
 
             setCached(cacheKey, filteredSchedules, 5 * 60_000);
@@ -817,12 +880,11 @@ export const getSchedulesForDate = async (req: Request, res: Response) => {
 
         // ── For mentor roles: filter to only schedules where they have students ──
         if (isMentor) {
-            // One mentor-summary query supplies School/Madrasa counts and the
-            // canonical Hifz roster count, so mixed days stay at one query phase.
             const [scheduleRows, counts] = await Promise.all([
                 baseSchedulesPromise,
                 getMentorStudentCounts(mentorId!, effectiveAcademicYearId),
             ]);
+            const linkedGroupStudents = await prefetchLinkedGroupStudentSets(scheduleRows, mentorId, date as string);
 
             const filteredSchedules = (await Promise.all(scheduleRows.map(async (schedule: any) => ({
                 ...schedule,
@@ -833,6 +895,7 @@ export const getSchedulesForDate = async (req: Request, res: Response) => {
                     effectiveAcademicYearId || undefined,
                     date as string,
                     counts.hifzRosterCount ?? null,
+                    linkedGroupStudents,
                 ),
             })))).filter((s: any) => s.student_count > 0);
 
@@ -843,10 +906,14 @@ export const getSchedulesForDate = async (req: Request, res: Response) => {
         // For Admins/Principals, attach expected mentors to each schedule
         const [scheduleRows, studentsRes, staffRes] = await Promise.all([
             baseSchedulesPromise,
-            db.query(
-                `SELECT standard, hifz_mentor_id, school_mentor_id, madrasa_mentor_id FROM students WHERE status = 'active' AND standard IS NOT NULL`,
+            cachedResult('schedules:students-mentor-stds', 60_000, async () =>
+                db.query(
+                    `SELECT standard, hifz_mentor_id, school_mentor_id, madrasa_mentor_id FROM students WHERE status = 'active' AND standard IS NOT NULL`,
+                )
             ),
-            db.query(`SELECT id, name FROM staff`),
+            cachedResult('schedules:staff-map', 60_000, async () =>
+                db.query(`SELECT id, name FROM staff`)
+            ),
         ]);
         const staffMap = new Map(staffRes.rows.map((s: any) => [s.id, s.name]));
 
@@ -1722,9 +1789,10 @@ export const getMentorSchedules = async (req: Request, res: Response) => {
         }
         const allScheds = await db.query(schedQuery, params);
 
-        // ONE query for all per-(class_type, standard) counts; then a pure
-        // in-memory filter. Replaces N COUNT(*) queries.
-        const counts = await getMentorStudentCounts(mentor_id as string, effectiveAcademicYearId);
+        const [counts, linkedGroupStudents] = await Promise.all([
+            getMentorStudentCounts(mentor_id as string, effectiveAcademicYearId),
+            prefetchLinkedGroupStudentSets(allScheds.rows, mentor_id as string),
+        ]);
 
         // A malformed legacy schedule must not make the entire attendance dashboard unavailable.
         // Use its direct roster count as a safe fallback while the schedule can still be corrected.
@@ -1737,6 +1805,9 @@ export const getMentorSchedules = async (req: Request, res: Response) => {
                         counts,
                         mentor_id as string,
                         effectiveAcademicYearId || undefined,
+                        undefined,
+                        null,
+                        linkedGroupStudents,
                     ),
                 };
             } catch (error) {

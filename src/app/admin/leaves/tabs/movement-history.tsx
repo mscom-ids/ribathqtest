@@ -19,8 +19,14 @@ export function MovementHistoryTab() {
     const [loading, setLoading] = useState(true)
     const [loadError, setLoadError] = useState<string | null>(null)
     const [searchQuery, setSearchQuery] = useState("")
+    const [debouncedSearch, setDebouncedSearch] = useState("")
     const [totalItems, setTotalItems] = useState(0)
     const [leaveForEdit, setLeaveForEdit] = useState<EditableLeave | null>(null)
+
+    useEffect(() => {
+        const timer = window.setTimeout(() => setDebouncedSearch(searchQuery.trim()), 300)
+        return () => window.clearTimeout(timer)
+    }, [searchQuery])
 
     // Pagination State
     const [currentPage, setCurrentPage] = useState(1)
@@ -32,7 +38,7 @@ export function MovementHistoryTab() {
         const params = {
             limit: pageSize,
             offset: (currentPage - 1) * pageSize,
-            search: searchQuery.trim() || undefined,
+            search: debouncedSearch || undefined,
         }
         try {
             const res = force
@@ -47,7 +53,7 @@ export function MovementHistoryTab() {
         } finally {
             setLoading(false)
         }
-    }, [currentPage, pageSize, searchQuery])
+    }, [currentPage, pageSize, debouncedSearch])
 
     useEffect(() => {
         fetchLeaves()

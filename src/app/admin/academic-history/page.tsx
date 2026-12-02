@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { AlertTriangle, CheckCircle2, Database, LockKeyhole, RefreshCw, ShieldCheck } from "lucide-react"
 import api from "@/lib/api"
 import { Button } from "@/components/ui/button"
@@ -43,6 +43,7 @@ export default function AcademicHistoryPage() {
     const [reports, setReports] = useState<MigrationReport[]>([])
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState("")
+    const skipHealthFetchYearRef = useRef<string | null>(null)
 
     const selected = useMemo(() => years.find((year) => year.id === selectedYear), [selectedYear, years])
 
@@ -54,6 +55,7 @@ export default function AcademicHistoryPage() {
             const yearRows = yearsRes.data?.data || []
             setYears(yearRows)
             const activeYear = selectedYear || yearRows.find((year: AcademicYear) => year.is_current)?.id || yearRows[0]?.id || ""
+            skipHealthFetchYearRef.current = activeYear || null
             setSelectedYear(activeYear)
 
             const [healthRes, reportsRes] = await Promise.all([
@@ -76,6 +78,11 @@ export default function AcademicHistoryPage() {
 
     useEffect(() => {
         if (!selectedYear) return
+        if (skipHealthFetchYearRef.current === selectedYear) {
+            skipHealthFetchYearRef.current = null
+            return
+        }
+        skipHealthFetchYearRef.current = null
         api.get("/academic-history/health", { params: { academic_year_id: selectedYear } })
             .then((res) => setHealth(res.data?.health || null))
             .catch((err) => setError(err?.response?.data?.error || err?.message || "Unable to load academic history status"))

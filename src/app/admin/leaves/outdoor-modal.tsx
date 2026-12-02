@@ -13,6 +13,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { cn } from "@/lib/utils"
 import api from "@/lib/api"
+import { cachedGet } from "@/lib/api-cache"
 
 export function OutdoorModal({ open, onOpenChange, onSuccess }: { open: boolean, onOpenChange: (open: boolean) => void, onSuccess: () => void }) {
     const [loading, setLoading] = useState(false)
@@ -26,7 +27,7 @@ export function OutdoorModal({ open, onOpenChange, onSuccess }: { open: boolean,
 
     useEffect(() => {
         if (open) {
-            api.get('/leaves/eligible-students')
+            cachedGet('/leaves/eligible-students', undefined, 30_000)
                 .then(res => {
                     if (res.data.success) {
                         setStudents(res.data.students.filter((s: any) => !s.is_outside))

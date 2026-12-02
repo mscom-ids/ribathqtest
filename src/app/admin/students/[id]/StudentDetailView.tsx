@@ -309,9 +309,10 @@ export function StudentDetailView({ canEdit = true, backTo }: { canEdit?: boolea
             setFetching(true)
             setError(null)
             try {
+                const academicYearId = searchParams.get('academic_year_id') || undefined
                 const [staffRes, res] = await Promise.all([
                     cachedGet('/staff', undefined, 5 * 60_000).catch(() => null),
-                    api.get(`/students/${id}`, { params: { academic_year_id: searchParams.get('academic_year_id') || undefined } }),
+                    cachedGet(`/students/${id}`, academicYearId ? { academic_year_id: academicYearId } : undefined, 30_000),
                 ])
                 if (cancelled) return
                 if (staffRes?.data?.success) setStaff(staffRes.data.staff)
@@ -511,6 +512,8 @@ export function StudentDetailView({ canEdit = true, backTo }: { canEdit?: boolea
                 ...(forceCleanup ? { forceAlumniTransfer: true, closeActiveRecords: true } : {}),
             })
             if (res.data.success) {
+                invalidateCache('/students')
+                invalidateCache(`/students/${id}`)
                 setStudentData((prev: any) => ({
                     ...prev,
                     status: transferStatus,

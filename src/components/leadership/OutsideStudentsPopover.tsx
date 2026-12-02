@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useState, type ReactElement } from "react"
 import Link from "next/link"
 import { Popover } from "radix-ui"
 import { ArrowUpRight, Clock3, DoorOpen, Loader2, RefreshCw, Search, X } from "lucide-react"
-import api from "@/lib/api"
+import { cachedGet, invalidateCache } from "@/lib/api-cache"
 import { resolveBackendUrl } from "@/lib/utils"
 
 type OutsideStudent = {
@@ -37,7 +37,7 @@ export function OutsideStudentsPopover({ children, count }: { children: ReactEle
     const controller = new AbortController()
     setLoading(true)
     setError(false)
-    api.get("/leaves/outside-students", { signal: controller.signal }).then(response => {
+    cachedGet("/leaves/outside-students", undefined, 15_000, { signal: controller.signal }).then(response => {
       if (controller.signal.aborted) return
       if (response.data?.success === false || !Array.isArray(response.data?.students)) throw new Error("Invalid presence response")
       // Old databases may return more than one open leave for a student.
@@ -67,7 +67,7 @@ export function OutsideStudentsPopover({ children, count }: { children: ReactEle
           <div className="min-w-0 flex-1"><h2 id={titleId} className="text-sm font-bold">Students outside</h2><p id={descriptionId} className="mt-1 text-xs text-slate-500 dark:text-slate-400">{loading ? "Checking campus records…" : error ? "Campus records are unavailable" : `${students.length} student${students.length === 1 ? "" : "s"} currently outside`}</p></div>
           <Popover.Close aria-label="Close outside students" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:hover:bg-slate-800"><X className="h-4 w-4" /></Popover.Close>
         </div>
-        {loading ? <div role="status" className="flex min-h-36 items-center justify-center gap-2 text-sm text-slate-500"><Loader2 className="h-4 w-4 animate-spin" />Loading students…</div> : error ? <div role="alert" className="p-5 text-sm"><p>Could not load the outside students. Please try again.</p><button type="button" onClick={() => setRefresh(value => value + 1)} className="mt-3 inline-flex min-h-10 items-center gap-2 rounded-xl bg-indigo-50 px-3 font-semibold text-indigo-700 dark:bg-indigo-950 dark:text-indigo-200"><RefreshCw className="h-4 w-4" />Retry</button></div> : <>
+        {loading ? <div role="status" className="flex min-h-36 items-center justify-center gap-2 text-sm text-slate-500"><Loader2 className="h-4 w-4 animate-spin" />Loading students…</div> : error ? <div role="alert" className="p-5 text-sm"><p>Could not load the outside students. Please try again.</p><button type="button" onClick={() => { invalidateCache("/leaves/outside-students"); setRefresh(value => value + 1) }} className="mt-3 inline-flex min-h-10 items-center gap-2 rounded-xl bg-indigo-50 px-3 font-semibold text-indigo-700 dark:bg-indigo-950 dark:text-indigo-200"><RefreshCw className="h-4 w-4" />Retry</button></div> : <>
           <div className="shrink-0 px-4 pb-2 pt-3"><label className="flex items-center gap-2 rounded-xl bg-slate-50 px-3 dark:bg-slate-800"><Search className="h-4 w-4 shrink-0 text-slate-400" /><input aria-label="Search outside students" placeholder="Search name, admission no. or class" value={search} onChange={event => setSearch(event.target.value)} className="h-10 w-full min-w-0 bg-transparent text-base outline-none placeholder:text-slate-400 sm:text-xs" /></label></div>
           <div className="min-h-0 max-h-[360px] flex-1 overflow-y-auto overscroll-contain px-2 pb-2 [touch-action:pan-y]">
             {filtered.length ? <ul className="divide-y divide-slate-100 dark:divide-slate-800">{filtered.map(student => {

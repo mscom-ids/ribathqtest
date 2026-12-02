@@ -8,6 +8,7 @@ type InflightEntry = {
   promise: Promise<unknown>;
 };
 
+const MAX_CACHE_ENTRIES = 500;
 const store = new Map<string, CacheEntry<unknown>>();
 const inflight = new Map<string, InflightEntry>();
 const generations = new Map<string, number>();
@@ -37,7 +38,23 @@ export function getCached<T>(key: string): T | undefined {
 }
 
 export function setCached<T>(key: string, value: T, ttlMs: number): T {
-  store.set(key, { value, expiresAt: Date.now() + ttlMs });
+  const now = Date.now();
+  if (store.has(key)) store.delete(key);
+  if (store.size >= MAX_CACHE_ENTRIES) {
+    for (const [entryKey, entry] of store) {
+      if (entry.expiresAt <= now) {
+        store.delete(entryKey);
+        if (!inflight.has(entryKey)) generations.delete(entryKey);
+      }
+    }
+    while (store.size >= MAX_CACHE_ENTRIES) {
+      const oldestKey = store.keys().next().value;
+      if (oldestKey === undefined) break;
+      store.delete(oldestKey);
+      if (!inflight.has(oldestKey)) generations.delete(oldestKey);
+    }
+  }
+  store.set(key, { value, expiresAt: now + ttlMs });
   return value;
 }
 

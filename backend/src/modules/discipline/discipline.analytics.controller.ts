@@ -48,7 +48,8 @@ export async function getDisciplineDashboard(req: Request, res: Response) {
                          interval '1 month'
                      ) AS months(month_start)
                      LEFT JOIN discipline_incidents i
-                       ON date_trunc('month',i.reported_at)=months.month_start
+                       ON i.reported_at >= months.month_start
+                      AND i.reported_at < (months.month_start + interval '1 month')
                       AND i.deleted_at IS NULL ${scope}
                      GROUP BY months.month_start
                      ORDER BY months.month_start`, params),
@@ -127,11 +128,20 @@ export async function updateDisciplineSettings(req: Request, res: Response) {
         const entries = Object.entries(req.body?.settings || {});
         if (!entries.length) return res.status(400).json({ success: false, error: 'Settings are required' });
         await client.query('BEGIN');
+        const keys: string[] = [];
+        const jsonValues: string[] = [];
         for (const [key, value] of entries) {
             if (!/^[a-z0-9_]{2,80}$/.test(key)) throw new Error('Invalid setting key');
-            await client.query(`INSERT INTO discipline_settings(key,value,updated_by,updated_at) VALUES($1,$2::jsonb,$3,now())
-                                ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=now()`, [key, JSON.stringify(value), actor.staffId]);
+            keys.push(key);
+            jsonValues.push(JSON.stringify(value));
         }
+        await client.query(
+            `INSERT INTO discipline_settings(key, value, updated_by, updated_at)
+             SELECT k, v::jsonb, $3, now()
+             FROM unnest($1::text[], $2::text[]) AS s(k, v)
+             ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=now()`,
+            [keys, jsonValues, actor.staffId],
+        );
         await audit(client, { actorId: actor.staffId, action: 'discipline_settings_updated', newValue: req.body.settings, ipAddress: actor.ipAddress });
         await client.query('COMMIT'); invalidateCacheByPrefix('discipline:');
         return res.json({ success: true });

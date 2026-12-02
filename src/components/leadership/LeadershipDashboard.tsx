@@ -250,7 +250,7 @@ export function LeadershipDashboard() {
     // ── Load top performers for the selected month ──────────────────
     // Report scope only: selecting a mentor never impersonates that mentor.
     useEffect(() => {
-        if (!selectedMonth) return
+        if (!lbOpen || !selectedMonth) return
         let cancelled = false
         setPerfLoading(true)
         setPerfError(null)
@@ -271,7 +271,7 @@ export function LeadershipDashboard() {
                 if (!cancelled) setPerfLoading(false)
             })
         return () => { cancelled = true }
-    }, [selectedMonth, selectedMentor])
+    }, [lbOpen, selectedMonth, selectedMentor])
 
     const filtered = useMemo(() => {
         const q = search.trim().toLowerCase()

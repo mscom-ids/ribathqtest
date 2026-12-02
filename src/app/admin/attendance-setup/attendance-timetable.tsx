@@ -165,8 +165,22 @@ export function AttendanceTimetable({ academicYearId, refreshVersion = 0 }: Prop
     const [editName, setEditName] = useState("")
     const [editGroupIds, setEditGroupIds] = useState<string[]>([])
 
+    const departmentMentors = useMemo(() => {
+        const mentorIds = new Set(
+            groups
+                .filter(group => group.department === department && group.mentor_id)
+                .map(group => group.mentor_id as string),
+        )
+        return mentors
+            .filter(mentor => mentorIds.has(mentor.id))
+            .sort((a, b) => a.name.localeCompare(b.name))
+    }, [department, groups, mentors])
+
     const loadSubjects = useCallback(async () => {
-        if (!academicYearId) return
+        if (!academicYearId || loading) return
+        if (departmentMentors.length > 0 && !departmentMentors.some(mentor => mentor.id === selectedMentorId)) {
+            return
+        }
         try {
             const validMentorId = selectedMentorId && selectedMentorId !== "undefined" && selectedMentorId !== "all" ? selectedMentorId : ""
             const mentorQuery = validMentorId ? `&mentor_id=${validMentorId}` : ""
@@ -175,7 +189,7 @@ export function AttendanceTimetable({ academicYearId, refreshVersion = 0 }: Prop
         } catch (error) {
             console.error("Could not load subjects", error)
         }
-    }, [academicYearId, department, selectedMentorId])
+    }, [academicYearId, department, departmentMentors, loading, selectedMentorId])
 
     useEffect(() => {
         void loadSubjects()
@@ -221,17 +235,6 @@ export function AttendanceTimetable({ academicYearId, refreshVersion = 0 }: Prop
     useEffect(() => {
         void loadData()
     }, [loadData, refreshVersion])
-
-    const departmentMentors = useMemo(() => {
-        const mentorIds = new Set(
-            groups
-                .filter(group => group.department === department && group.mentor_id)
-                .map(group => group.mentor_id as string),
-        )
-        return mentors
-            .filter(mentor => mentorIds.has(mentor.id))
-            .sort((a, b) => a.name.localeCompare(b.name))
-    }, [department, groups, mentors])
 
     useEffect(() => {
         setSelectedMentorId(current =>

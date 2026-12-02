@@ -3,7 +3,7 @@ import { randomBytes, createHash } from 'crypto';
 import bcrypt from 'bcrypt';
 import * as XLSX from 'xlsx';
 import { db } from '../config/db';
-import { PortalError, importAllocation, parseAllocationWorkbook, validateMarks, verifyAllocationStudents } from '../services/exam-portal.service';
+import { PortalError, importAllocation, parseAllocationWorkbook, parseResultGroupInput, validateMarks, verifyAllocationStudents } from '../services/exam-portal.service';
 import allocation from '../exam-allocation-nov26.json';
 import type { QueryResult } from 'pg';
 import { readAdministrationData, readExaminerSession, readPublicPortal, schedulePortalSessionCleanup } from '../services/exam-portal-read.service';
@@ -15,7 +15,10 @@ const digest = (token: string) => createHash('sha256').update(token).digest('hex
 type CenterRow = {id:string;exam_id:string;code:string;name:string;examiner_name:string;locked:boolean;is_active:boolean;portal_enabled:boolean;passcode_hash:string|null};
 type PortalRequest = Request & {examCenter:CenterRow;user?:{id:string}};
 const actor = (req: Request) => (req as ExamAdministrationRequest).examAdministration ? 'Exam administration' : String((req as PortalRequest).user?.id || 'administrator');
-const cookieOptions = (slug: string) => ({ httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict' as const, path: `/api/exam-portal/${slug}` });
+const cookieOptions = (slug: string) => {
+    const cleanSlug = /^[a-z0-9][a-z0-9-]{1,79}$/.test(slug) ? slug : '';
+    return { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict' as const, path: cleanSlug ? `/api/exam-portal/${cleanSlug}` : '/api/exam-portal' };
+};
 export const portalAction = (fn: (req: Request, res: Response) => Promise<unknown>): RequestHandler => async (req, res) => {
     try { await fn(req, res); }
     catch (e) {
@@ -239,9 +242,11 @@ export const deleteCenter = portalAction(async (req, res) => {
     } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
 });
 export const configureSubject = portalAction(async (req, res) => {
-    const count = req.body.question_count; const max = req.body.question_max; const pass = req.body.min_marks;
+    const count = Number(req.body.question_count); const max = Number(req.body.question_max); const pass = Number(req.body.min_marks);
     const name = String(req.body.name || '').trim(); const standard = String(req.body.standard || '').trim();
     if (!name || name.length > 120 || !standard || standard.length > 60 || !Number.isInteger(count) || count < 1 || count > 50 || !Number.isInteger(max) || max < 1 || max > 100 || !Number.isInteger(pass) || pass < 0 || pass > count * max) throw new PortalError('Enter a subject, standard, 1–50 questions, 1–100 marks per question, and a valid pass mark.');
+    const maxMarks = count * max;
+    const groupConfig = parseResultGroupInput(req.body, maxMarks);
     const client = await db.getClient();
     try {
         await client.query('BEGIN'); await examById(req.params.id, client, true, req);
@@ -254,9 +259,37 @@ export const configureSubject = portalAction(async (req, res) => {
         }
         const duplicate = await client.query('SELECT 1 FROM exam_subjects WHERE exam_id=$1 AND lower(name)=lower($2) AND standard=$3 AND ($4::uuid IS NULL OR id<>$4)', [req.params.id, name, standard, subjectId || null]);
         if (duplicate.rows.length) throw new PortalError('That subject already exists for this standard.', 409);
-        if (subjectId) await client.query('UPDATE exam_subjects SET name=$1,standard=$2,question_count=$3,question_max=$4,max_marks=$3::integer*$4::integer,min_marks=$5 WHERE exam_id=$6 AND id=$7', [name, standard, count, max, pass, req.params.id, subjectId]);
-        else await client.query('INSERT INTO exam_subjects(exam_id,name,standard,question_count,question_max,max_marks,min_marks) VALUES($1,$2,$3,$4,$5,$4::integer*$5::integer,$6)', [req.params.id, name, standard, count, max, pass]);
-        await client.query("INSERT INTO exam_portal_audit(exam_id,actor,action,details) VALUES($1,$2,'subject_setup',$3)", [req.params.id, actor(req), JSON.stringify({ subject_id: subjectId, name, standard, count, max, pass })]);
+        const cols = await client.query(
+            `SELECT column_name FROM information_schema.columns
+             WHERE table_schema='public' AND table_name='exam_subjects' AND column_name IN ('result_group','result_component_min_marks')`
+        );
+        const hasGroupCols = cols.rows.some(row => row.column_name === 'result_group');
+        const hasComponentMinCol = cols.rows.some(row => row.column_name === 'result_component_min_marks');
+        if (hasGroupCols && groupConfig.result_group) {
+            const sibling = await client.query(
+                'SELECT result_group_min_marks FROM exam_subjects WHERE exam_id=$1 AND standard=$2 AND result_group=$3 AND ($4::uuid IS NULL OR id<>$4) LIMIT 1',
+                [req.params.id, standard, groupConfig.result_group, subjectId || null]
+            );
+            if (sibling.rows.length && Number(sibling.rows[0].result_group_min_marks) !== groupConfig.result_group_min_marks) {
+                throw new PortalError(`Other subjects in "${groupConfig.result_group}" for ${standard} use group pass mark ${sibling.rows[0].result_group_min_marks}.`);
+            }
+        }
+        if (subjectId) {
+            if (hasGroupCols && hasComponentMinCol) {
+                await client.query('UPDATE exam_subjects SET name=$1,standard=$2,question_count=$3,question_max=$4,max_marks=$3::integer*$4::integer,min_marks=$5,result_group=$8,result_group_min_marks=$9,result_component_min_marks=$10 WHERE exam_id=$6 AND id=$7', [name, standard, count, max, pass, req.params.id, subjectId, groupConfig.result_group, groupConfig.result_group_min_marks, groupConfig.result_component_min_marks]);
+            } else if (hasGroupCols) {
+                await client.query('UPDATE exam_subjects SET name=$1,standard=$2,question_count=$3,question_max=$4,max_marks=$3::integer*$4::integer,min_marks=$5,result_group=$8,result_group_min_marks=$9 WHERE exam_id=$6 AND id=$7', [name, standard, count, max, pass, req.params.id, subjectId, groupConfig.result_group, groupConfig.result_group_min_marks]);
+            } else {
+                await client.query('UPDATE exam_subjects SET name=$1,standard=$2,question_count=$3,question_max=$4,max_marks=$3::integer*$4::integer,min_marks=$5 WHERE exam_id=$6 AND id=$7', [name, standard, count, max, pass, req.params.id, subjectId]);
+            }
+        } else if (hasGroupCols && hasComponentMinCol) {
+            await client.query('INSERT INTO exam_subjects(exam_id,name,standard,question_count,question_max,max_marks,min_marks,result_group,result_group_min_marks,result_component_min_marks) VALUES($1,$2,$3,$4,$5,$4::integer*$5::integer,$6,$7,$8,$9)', [req.params.id, name, standard, count, max, pass, groupConfig.result_group, groupConfig.result_group_min_marks, groupConfig.result_component_min_marks]);
+        } else if (hasGroupCols) {
+            await client.query('INSERT INTO exam_subjects(exam_id,name,standard,question_count,question_max,max_marks,min_marks,result_group,result_group_min_marks) VALUES($1,$2,$3,$4,$5,$4::integer*$5::integer,$6,$7,$8)', [req.params.id, name, standard, count, max, pass, groupConfig.result_group, groupConfig.result_group_min_marks]);
+        } else {
+            await client.query('INSERT INTO exam_subjects(exam_id,name,standard,question_count,question_max,max_marks,min_marks) VALUES($1,$2,$3,$4,$5,$4::integer*$5::integer,$6)', [req.params.id, name, standard, count, max, pass]);
+        }
+        await client.query("INSERT INTO exam_portal_audit(exam_id,actor,action,details) VALUES($1,$2,'subject_setup',$3)", [req.params.id, actor(req), JSON.stringify({ subject_id: subjectId, name, standard, count, max, pass, ...groupConfig })]);
         await client.query('COMMIT'); res.json({ success: true });
     } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
 });
@@ -269,7 +302,8 @@ export const reopenValuation = portalAction(async (req, res) => {
         const previous = await client.query('SELECT * FROM exam_portal_valuations WHERE exam_id=$1 AND student_id=$2 AND subject_id=$3', keys);
         if (previous.rows[0]?.total != null) previous.rows[0].total = Number(previous.rows[0].total);
         const result = await client.query('DELETE FROM exam_results WHERE exam_id=$1 AND student_id=$2 AND subject_id=$3 RETURNING *', keys);
-        await client.query("UPDATE exam_portal_valuations SET status='draft',submitted_at=NULL,version=version+1,updated_at=now() WHERE exam_id=$1 AND student_id=$2 AND subject_id=$3", keys);
+        const updated = await client.query("UPDATE exam_portal_valuations SET status='draft',submitted_at=NULL,version=version+1,updated_at=now() WHERE exam_id=$1 AND student_id=$2 AND subject_id=$3 RETURNING 1", keys);
+        if (!previous.rows.length && !result.rows.length && !updated.rows.length) throw new PortalError('No saved valuation or result found to reopen.', 404);
         await client.query("INSERT INTO exam_portal_audit(exam_id,actor,action,details) VALUES($1,$2,'reopen',$3)", [req.params.id, actor(req), JSON.stringify({ student_id: req.body.student_id, subject_id: req.body.subject_id, previous: previous.rows[0], result: result.rows[0] })]);
         await client.query('COMMIT'); res.json({ success: true });
     } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
@@ -285,9 +319,27 @@ export const moveStudent = portalAction(async (req, res) => {
         if (allocation.center_id === center.id) throw new PortalError('Student already belongs to that center.');
         const serial = (await client.query('SELECT coalesce(max(serial_no),0)+1 AS n FROM exam_portal_allocations WHERE center_id=$1', [center.id])).rows[0].n;
         await client.query('UPDATE exam_portal_allocations SET center_id=$1,serial_no=$2 WHERE exam_id=$3 AND student_id=$4', [center.id, serial, ...keys]);
-        // Close gaps from the bottom upward without transient unique constraint violations.
+        // Close serial gaps from the bottom upward (already ordered by serial_no, so shifting down never collides).
         const rest = await client.query('SELECT student_id,serial_no FROM exam_portal_allocations WHERE center_id=$1 ORDER BY serial_no', [allocation.center_id]);
-        for (let i = 0; i < rest.rows.length; i++) if (rest.rows[i].serial_no !== i + 1) await client.query('UPDATE exam_portal_allocations SET serial_no=$1 WHERE exam_id=$2 AND student_id=$3', [i + 1, req.params.id, rest.rows[i].student_id]);
+        const renumber = rest.rows.map((row, index) => ({ student_id: row.student_id, next: index + 1, changed: row.serial_no !== index + 1 })).filter(r => r.changed);
+        if (renumber.length) {
+            const studentIds = renumber.map(r => r.student_id);
+            const nextSerials = renumber.map(r => r.next);
+            // Negate in step 1 then restore positive values so any unique (center_id, serial_no) constraint never collides mid-update.
+            await client.query(
+                `UPDATE exam_portal_allocations AS a
+                 SET serial_no = -v.next_serial
+                 FROM unnest($1::text[], $2::int[]) AS v(student_id, next_serial)
+                 WHERE a.exam_id = $3 AND a.student_id = v.student_id`,
+                [studentIds, nextSerials, req.params.id],
+            );
+            await client.query(
+                `UPDATE exam_portal_allocations
+                 SET serial_no = ABS(serial_no)
+                 WHERE exam_id = $1 AND center_id = $2 AND serial_no < 0`,
+                [req.params.id, allocation.center_id],
+            );
+        }
         await client.query("INSERT INTO exam_portal_audit(exam_id,actor,action,details) VALUES($1,$2,'move_student',$3)", [req.params.id, actor(req), JSON.stringify({ student_id: req.body.student_id, from: allocation.center_id, to: center.id })]);
         await client.query('COMMIT'); res.json({ success: true });
     } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
@@ -328,7 +380,7 @@ export const exportValuationSheets = portalAction(async (req, res) => {
     res.send(output);
 });
 export const exportPortal = portalAction(async (req, res) => {
-    const exam = await examById(req.params.id);
+    const exam = await examById(req.params.id, db, false, req);
     const result = await db.query(`SELECT c.code AS center,a.serial_no,a.student_id,a.student_name,a.standard,s.id AS subject_id,s.name AS subject,s.max_marks,s.min_marks,s.result_group,s.result_group_min_marks,s.result_component_min_marks,s.question_count,s.question_max,v.juz,v.marks,v.total,coalesce(v.status,'pending') AS status,v.remarks,v.examiner_name,v.submitted_at
       FROM exam_portal_allocations a JOIN exam_portal_centers c ON c.id=a.center_id LEFT JOIN exam_subjects s ON s.exam_id=a.exam_id AND s.standard=a.standard AND s.question_count IS NOT NULL LEFT JOIN exam_portal_valuations v ON v.exam_id=a.exam_id AND v.student_id=a.student_id AND v.subject_id=s.id WHERE a.exam_id=$1 ORDER BY c.code,a.serial_no,s.created_at`, [exam.id]);
     const wb = XLSX.utils.book_new();

@@ -39,20 +39,12 @@ function roleLabel(role?: string) {
 
 type AcademicYear = { name?: string; is_current?: boolean }
 
-function DashboardContext() {
+function DashboardClock() {
     const [now, setNow] = useState<Date | null>(null)
-    const [academicSession, setAcademicSession] = useState("")
 
     useEffect(() => {
         setNow(new Date())
         const clock = window.setInterval(() => setNow(new Date()), 1000)
-        api.get("/academic-history/years")
-            .then(response => {
-                const years = Array.isArray(response.data?.data) ? response.data.data as AcademicYear[] : []
-                const current = years.find(year => year.is_current) || years[0]
-                if (current?.name) setAcademicSession(current.name)
-            })
-            .catch(() => {})
         return () => window.clearInterval(clock)
     }, [])
 
@@ -64,17 +56,37 @@ function DashboardContext() {
     }) || "--:--:--"
 
     return (
-        <div className="hidden items-center gap-2 xl:flex">
-            {academicSession && <div className="inline-flex h-9 items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-[12px] text-emerald-700 dark:border-emerald-900/70 dark:bg-emerald-950/30 dark:text-emerald-300">
-                <GraduationCap className="h-4 w-4" />
-                <span>Academic Session:</span><strong>{academicSession}</strong>
-            </div>}
+        <>
             <div className="inline-flex h-9 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 text-[12px] font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
                 <CalendarDays className="h-4 w-4 text-slate-500" /> {date}
             </div>
             <div className="inline-flex h-9 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 text-[12px] font-bold tabular-nums text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
                 <span className="h-2 w-2 rounded-full bg-emerald-500" /><Clock3 className="h-4 w-4 text-emerald-600" /> {time}
             </div>
+        </>
+    )
+}
+
+function DashboardContext() {
+    const [academicSession, setAcademicSession] = useState("")
+
+    useEffect(() => {
+        cachedGet("/classes/academic-years", undefined, 5 * 60_000)
+            .then(response => {
+                const years = Array.isArray(response.data?.data) ? response.data.data as AcademicYear[] : []
+                const current = years.find(year => year.is_current) || years[0]
+                if (current?.name) setAcademicSession(current.name)
+            })
+            .catch(() => {})
+    }, [])
+
+    return (
+        <div className="hidden items-center gap-2 xl:flex">
+            {academicSession && <div className="inline-flex h-9 items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-[12px] text-emerald-700 dark:border-emerald-900/70 dark:bg-emerald-950/30 dark:text-emerald-300">
+                <GraduationCap className="h-4 w-4" />
+                <span>Academic Session:</span><strong>{academicSession}</strong>
+            </div>}
+            <DashboardClock />
             <div className="h-6 w-px bg-[#e8ede9] dark:bg-[#2a2f3e]" />
         </div>
     )
@@ -297,7 +309,7 @@ export function TopNav({ onOpenSidebar }: { onOpenSidebar?: () => void }) {
 
     useEffect(() => {
         setMounted(true)
-        api.get('/auth/me')
+        cachedGet('/auth/me', undefined, 30_000)
             .then((res) => {
                 const profile = res.data?.user
                 if (profile) {

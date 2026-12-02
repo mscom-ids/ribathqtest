@@ -12,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import api from "@/lib/api"
+import { cachedGet } from "@/lib/api-cache"
 
 const REASON_CATEGORIES = [
     "Medical Leave",
@@ -55,7 +56,7 @@ export function LeaveModal({ open, onOpenChange, onSuccess }: { open: boolean, o
         if (open) {
             const getStuds = async () => {
                 try {
-                    const res = await api.get('/leaves/eligible-students')
+                    const res = await cachedGet('/leaves/eligible-students', undefined, 30_000)
                     if (res.data.success) {
                         setFetchedStudents(res.data.students.filter((s:any) => !s.is_outside))
                     }

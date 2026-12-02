@@ -25,10 +25,47 @@ export function ProgressTab({ student }: { student: Student }) {
     const [isHafiz, setIsHafiz] = useState(false)
     const [loading, setLoading] = useState(true)
     const [allLogs, setAllLogs] = useState<any[]>([])
+    const [lifetimeLogs, setLifetimeLogs] = useState<any[]>([])
     const [attendanceRecords, setAttendanceRecords] = useState<any[]>([])
     const [reportMonth, setReportMonth] = useState(new Date())
 
     useEffect(() => {
+        let cancelled = false
+        api.get("/hifz/logs", {
+            params: {
+                student_id: student.adm_no,
+                mode: 'New Verses'
+            }
+        }).then(res => {
+            if (!cancelled) setLifetimeLogs(res.data?.logs || [])
+        }).catch(() => {
+            if (!cancelled) setLifetimeLogs([])
+        })
+        return () => { cancelled = true }
+    }, [student.adm_no])
+
+    useEffect(() => {
+        const startOfCurrentMonth = startOfMonth(reportMonth)
+        const endOfCurrentMonth = endOfMonth(reportMonth)
+        const priorMonthLifetimeLogs = lifetimeLogs.filter((log: any) => {
+            const d = new Date(log.entry_date)
+            return !isNaN(d.getTime()) && d < startOfCurrentMonth
+        })
+        const throughMonthLifetimeLogs = lifetimeLogs.filter((log: any) => {
+            const d = new Date(log.entry_date)
+            return !isNaN(d.getTime()) && d <= endOfCurrentMonth
+        })
+        const priorMonthJuz = getCompletedJuzList(priorMonthLifetimeLogs as any).length
+        const calcTotalJuz = getCompletedJuzList(throughMonthLifetimeLogs as any).length
+        setIsHafiz(priorMonthJuz >= 30)
+        setMonthlyStats(prev => ({
+            ...prev,
+            totalJuz: calcTotalJuz,
+        }))
+    }, [lifetimeLogs, reportMonth])
+
+    useEffect(() => {
+        let cancelled = false
         async function loadHifzData() {
             setLoading(true)
 
@@ -38,7 +75,7 @@ export function ProgressTab({ student }: { student: Student }) {
             const monthStartStr = format(startOfCurrentMonth, "yyyy-MM-dd")
             const monthEndStr = format(endOfCurrentMonth, "yyyy-MM-dd")
 
-            const [logsRes, attendRes, lifetimeLogsRes] = await Promise.all([
+            const [logsRes, attendRes] = await Promise.all([
                 api.get("/hifz/logs", {
                     params: {
                         student_id: student.adm_no,
@@ -54,13 +91,8 @@ export function ProgressTab({ student }: { student: Student }) {
                         department: 'Hifz'
                     }
                 }),
-                api.get("/hifz/logs", {
-                    params: {
-                        student_id: student.adm_no,
-                        mode: 'New Verses'
-                    }
-                })
             ])
+            if (cancelled) return
 
             const logs = logsRes.data?.logs || []
             setAllLogs(logs.filter((l: any) => {
@@ -68,77 +100,6 @@ export function ProgressTab({ student }: { student: Student }) {
                 return d >= startOfCurrentMonth && d <= endOfCurrentMonth
             }))
             setAttendanceRecords(attendRes.data?.data || [])
-
-            // ── Lifetime Hifz Pages (merge all ranges, then page-boundary check) ──
-            const lifetimeLogs = lifetimeLogsRes.data?.logs || []
-            const lifetimeRanges: { start: number; end: number }[] = []
-            let lifetimeFallbackPages = 0
-
-            lifetimeLogs.forEach((log: any) => {
-                const sId = getSurahId(log.surah_name || '')
-                if (sId && log.start_v && log.end_v) {
-                    const startG = toGlobalVerseIndex(sId, log.start_v)
-                    const endG = toGlobalVerseIndex(sId, log.end_v)
-                    if (startG >= 0 && endG >= 0) {
-                        lifetimeRanges.push({ start: Math.min(startG, endG), end: Math.max(startG, endG) })
-                    }
-                } else if (log.start_page && log.end_page) {
-                    lifetimeFallbackPages += (log.end_page - log.start_page + 1)
-                }
-            })
-
-            let lifetimePages = lifetimeFallbackPages
-
-            if (lifetimeRanges.length > 0) {
-                lifetimeRanges.sort((a, b) => a.start - b.start)
-                const merged: { start: number; end: number }[] = [lifetimeRanges[0]]
-                for (let i = 1; i < lifetimeRanges.length; i++) {
-                    const cur = merged[merged.length - 1]
-                    const next = lifetimeRanges[i]
-                    if (next.start <= cur.end + 1) {
-                        if (next.end > cur.end) cur.end = next.end
-                    } else {
-                        merged.push({ ...next })
-                    }
-                }
-                // Count fully-covered pages using MUSHAF_PAGES boundaries
-                const pageBounds = MUSHAF_PAGES.map((p, i) => {
-                    const startGlobal = toGlobalVerseIndex(p.surah, p.ayah)
-                    let endGlobal: number
-                    if (i + 1 < MUSHAF_PAGES.length) {
-                        const next = MUSHAF_PAGES[i + 1]
-                        endGlobal = toGlobalVerseIndex(next.surah, next.ayah) - 1
-                    } else {
-                        endGlobal = toGlobalVerseIndex(114, 6)
-                    }
-                    return { startGlobal, endGlobal }
-                })
-                for (const pb of pageBounds) {
-                    for (const range of merged) {
-                        if (range.start <= pb.endGlobal && range.end >= pb.endGlobal) {
-                            lifetimePages++
-                            break
-                        }
-                    }
-                }
-            }
-
-            // Hafiz status is evaluated as of the month being viewed. If the student
-            // hadn't completed 30 Juz before this month started, this month renders
-            // in MEMORIZING format even if they're a Hafiz today. Prevents the
-            // retroactive-view bug where past months change layout after transition.
-            const priorMonthLifetimeLogs = lifetimeLogs.filter((log: any) => {
-                const d = new Date(log.entry_date)
-                return !isNaN(d.getTime()) && d < startOfCurrentMonth
-            })
-            const throughMonthLifetimeLogs = lifetimeLogs.filter((log: any) => {
-                const d = new Date(log.entry_date)
-                return !isNaN(d.getTime()) && d <= endOfCurrentMonth
-            })
-            const priorMonthJuz = getCompletedJuzList(priorMonthLifetimeLogs as any).length
-            const calcTotalJuz = getCompletedJuzList(throughMonthLifetimeLogs as any).length
-            const studentIsHafiz = priorMonthJuz >= 30
-            setIsHafiz(studentIsHafiz)
 
             if (logs.length > 0) {
                 const last30Days = logs.filter((l: any) => new Date(l.entry_date) >= subDays(today, 30))
@@ -263,20 +224,15 @@ export function ProgressTab({ student }: { student: Student }) {
                     hifzPages: parseFloat(hifzPages.toFixed(2)),
                     recentRevisionDays: recentRevisionDates.size,
                     juzRevisionJuz: parseFloat(juzRevisionTotal.toFixed(2)),
-                    totalJuz: calcTotalJuz,
                     newRevisionCount: newRevCount,
                     oldRevisionCount: oldRevCount
-                }))
-            } else {
-                setMonthlyStats(prev => ({
-                    ...prev,
-                    totalJuz: calcTotalJuz
                 }))
             }
 
             setLoading(false)
         }
         loadHifzData()
+        return () => { cancelled = true }
     }, [student.adm_no, reportMonth])
 
     const weeklyReport = useMemo(() => {

@@ -279,6 +279,19 @@ function LegacyHifzProgressModal({ open, onClose, student }: Props) {
     const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([])
     const [lifetimeLogs, setLifetimeLogs] = useState<Log[]>([])
 
+    useEffect(() => {
+        if (!open || !student?.adm_no) return
+        let cancelled = false
+        api.get("/hifz/logs", {
+            params: { student_id: student.adm_no, mode: "New Verses" },
+        }).then(res => {
+            if (!cancelled) setLifetimeLogs(res.data?.logs || [])
+        }).catch(() => {
+            if (!cancelled) setLifetimeLogs([])
+        })
+        return () => { cancelled = true }
+    }, [open, student?.adm_no])
+
     const load = useCallback(async () => {
         if (!student) return
         setLoading(true)
@@ -292,7 +305,7 @@ function LegacyHifzProgressModal({ open, onClose, student }: Props) {
 
             // Use allSettled so one failing call (e.g. attendance 403) doesn't
             // nuke the hifz log data that DID succeed.
-            const [logsRes, attRes, lifetimeRes] = await Promise.allSettled([
+            const [logsRes, attRes] = await Promise.allSettled([
                 api.get("/hifz/logs", {
                     params: {
                         student_id: student.adm_no,
@@ -308,14 +321,10 @@ function LegacyHifzProgressModal({ open, onClose, student }: Props) {
                         department: "Hifz",
                     },
                 }),
-                api.get("/hifz/logs", {
-                    params: { student_id: student.adm_no, mode: "New Verses" },
-                }),
             ])
 
             setAllLogs(logsRes.status === "fulfilled" ? (logsRes.value.data?.logs || []) : [])
             setAttendanceRecords(attRes.status === "fulfilled" ? (attRes.value.data?.data || []) : [])
-            setLifetimeLogs(lifetimeRes.status === "fulfilled" ? (lifetimeRes.value.data?.logs || []) : [])
         } catch (err) {
             console.error("[HifzProgressModal] load error:", err)
         }

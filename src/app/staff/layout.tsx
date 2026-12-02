@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
 import api from "@/lib/api"
+import { cachedGet } from "@/lib/api-cache"
 import { clearRoleCache } from "@/lib/auth"
 import { ModeToggle } from "@/components/mode-toggle"
 import { resolveBackendUrl as getPhotoUrl } from "@/lib/utils"
@@ -47,7 +48,7 @@ export default function StaffLayout({
     useEffect(() => {
         async function loadStaffProfile() {
             try {
-                const res = await api.get('/staff/me')
+                const res = await cachedGet('/staff/me', undefined, 60_000)
                 if (!res.data.success || !res.data.staff) {
                     console.warn("Staff profile not found in database")
                     await api.post('/auth/logout').catch(() => {})

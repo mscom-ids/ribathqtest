@@ -4,6 +4,51 @@ import type { PoolClient } from 'pg';
 export class PortalError extends Error {
     constructor(message: string, public status = 400, public details?: unknown) { super(message); }
 }
+
+export type ResultGroupInput = {
+    result_group: string | null;
+    result_group_min_marks: number | null;
+    result_component_min_marks: number | null;
+};
+
+/** Parse and validate optional combined result-group thresholds for a subject. */
+export function parseResultGroupInput(
+    body: { result_group?: unknown; result_group_min_marks?: unknown; result_component_min_marks?: unknown },
+    maxMarks: number,
+): ResultGroupInput {
+    const rawGroup = typeof body.result_group === 'string' ? body.result_group.trim() : '';
+    const hasGroupMin = body.result_group_min_marks !== undefined && body.result_group_min_marks !== null && String(body.result_group_min_marks).trim() !== '';
+    const hasComponentMin = body.result_component_min_marks !== undefined && body.result_component_min_marks !== null && String(body.result_component_min_marks).trim() !== '';
+
+    if (!rawGroup) {
+        if (hasGroupMin || hasComponentMin) {
+            throw new PortalError('Enter a result group name before setting a group pass mark or component minimum.');
+        }
+        return { result_group: null, result_group_min_marks: null, result_component_min_marks: null };
+    }
+    if (rawGroup.length > 120) {
+        throw new PortalError('Result group name must be 120 characters or fewer.');
+    }
+    if (!hasGroupMin) {
+        throw new PortalError('Enter a group pass mark for this result group.');
+    }
+    const groupMin = Number(body.result_group_min_marks);
+    if (!Number.isFinite(groupMin) || groupMin < 0) {
+        throw new PortalError('Group pass mark must be a non-negative number.');
+    }
+    let componentMin: number | null = null;
+    if (hasComponentMin) {
+        componentMin = Number(body.result_component_min_marks);
+        if (!Number.isFinite(componentMin) || componentMin < 0 || componentMin > maxMarks) {
+            throw new PortalError(`Component minimum must be between 0 and ${maxMarks}.`);
+        }
+    }
+    return {
+        result_group: rawGroup,
+        result_group_min_marks: groupMin,
+        result_component_min_marks: componentMin,
+    };
+}
 type SetupCenter = { id: string; code: string; examiner_name: string; has_passcode: boolean };
 type SetupStudent = { center_id: string; standard: string };
 type SetupSubject = { standard: string | null; question_count: number | null; question_max: number | null; max_marks: number | string };
@@ -44,7 +89,7 @@ export function validateAllocation(rows: Allocation[]) {
     if (!Array.isArray(rows) || !rows.length || rows.length > 3000) throw new PortalError('Provide 1–3000 allocated students.');
     const ids = new Set<string>(); const serials = new Set<string>();
     for (const row of rows) {
-        if (!/^[A-Z0-9-]{1,12}$/.test(row.code) || !/^R\d+$/i.test(row.admission_no) || !row.name || !row.standard || !Number.isInteger(row.serial_no) || row.serial_no < 1) throw new PortalError('Every row needs a center, serial number, admission number, name and standard.');
+        if (!/^[A-Z0-9-]{1,12}$/.test(row.code) || !/^[A-Z0-9-]{2,32}$/i.test(row.admission_no) || !row.name || !row.standard || !Number.isInteger(row.serial_no) || row.serial_no < 1) throw new PortalError('Every row needs a center, serial number, admission number, name and standard.');
         if (ids.has(row.admission_no.toUpperCase())) throw new PortalError(`Duplicate admission number: ${row.admission_no}`);
         if (serials.has(`${row.code}:${row.serial_no}`)) throw new PortalError(`Duplicate serial number in center ${row.code}`);
         ids.add(row.admission_no.toUpperCase()); serials.add(`${row.code}:${row.serial_no}`);
@@ -64,12 +109,13 @@ export function parseAllocationWorkbook(buffer: Buffer): Allocation[] {
         if (!match) continue;
         const values = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[sheetName], { header: 1, defval: '' });
         for (const value of values) {
+            const serial = Number(value[0]);
             const admission_no = String(value[1] || '').trim().toUpperCase();
-            if (!/^R\d+$/.test(admission_no)) {
-                if (typeof value[0] === 'number' && value[0] > 0) throw new PortalError(`Missing or invalid admission number at serial ${value[0]} in ${sheetName}.`);
-                continue;
+            if (!Number.isInteger(serial) || serial < 1) continue;
+            if (!/^[A-Z0-9-]{2,32}$/.test(admission_no)) {
+                throw new PortalError(`Missing or invalid admission number at serial ${serial} in ${sheetName}.`);
             }
-            rows.push({ code: match[1].toUpperCase(), serial_no: Number(value[0]), admission_no, name: String(value[2] || '').trim(), standard: String(value[3] || '').trim() });
+            rows.push({ code: match[1].toUpperCase(), serial_no: serial, admission_no, name: String(value[2] || '').trim(), standard: String(value[3] || '').trim() });
         }
     }
     return validateAllocation(rows);
@@ -89,22 +135,68 @@ export function validateMarks(marks: unknown, count: number, max: number, submit
 export async function verifyAllocationStudents(client: Pick<PoolClient, 'query'>, rows: Allocation[]) {
     validateAllocation(rows);
     const result = await client.query('SELECT adm_no,name,status FROM students WHERE adm_no=ANY($1::text[])', [rows.map(r => r.admission_no)]);
-    const missing = rows.filter(r => !result.rows.some(s => s.adm_no === r.admission_no));
+    const byAdmNo = new Map<string, { adm_no: string; name: string; status: string }>();
+    for (const row of result.rows) byAdmNo.set(row.adm_no, row);
+    const missing = rows.filter(r => !byAdmNo.has(r.admission_no));
     if (missing.length) throw new PortalError(`Admission numbers not found: ${missing.map(r => r.admission_no).join(', ')}`);
-    return { total: rows.length, unique: result.rows.length, centers: [...new Set(rows.map(r => r.code))].map(code => ({ code, count: rows.filter(r => r.code === code).length })), name_differences: rows.filter(r => result.rows.find(s => s.adm_no === r.admission_no)?.name.trim().toLowerCase() !== r.name.toLowerCase()).map(r => r.admission_no) };
+    const inactive = rows.filter(r => {
+        const student = byAdmNo.get(r.admission_no);
+        return student?.status && student.status !== 'active';
+    });
+    if (inactive.length) throw new PortalError(`Inactive students cannot be imported: ${inactive.map(r => r.admission_no).join(', ')}`);
+    const centerCounts = new Map<string, number>();
+    const nameDifferences: string[] = [];
+    for (const row of rows) {
+        centerCounts.set(row.code, (centerCounts.get(row.code) || 0) + 1);
+        const student = byAdmNo.get(row.admission_no)!;
+        if (student.name.trim().toLowerCase() !== row.name.toLowerCase()) nameDifferences.push(row.admission_no);
+    }
+    return {
+        total: rows.length,
+        unique: byAdmNo.size,
+        centers: [...centerCounts.entries()].map(([code, count]) => ({ code, count })),
+        name_differences: nameDifferences,
+    };
 }
 
 export async function importAllocation(client: PoolClient, examId: string, rows: Allocation[], actor: string) {
     const summary = await verifyAllocationStudents(client, rows);
     const existing = await client.query('SELECT 1 FROM exam_portal_allocations WHERE exam_id=$1 LIMIT 1', [examId]);
     if (existing.rows.length) throw new PortalError('This exam already has a roster. Move students individually to preserve marks.', 409);
-    for (const code of new Set(rows.map(r => r.code))) {
-        const center = await client.query('INSERT INTO exam_portal_centers(exam_id,code,name) VALUES($1,$2,$3) RETURNING id', [examId, code, `Exam Center ${code}`]);
-        for (const row of rows.filter(r => r.code === code)) await client.query('INSERT INTO exam_portal_allocations(exam_id,student_id,center_id,serial_no,student_name,standard) VALUES($1,$2,$3,$4,$5,$6)', [examId, row.admission_no, center.rows[0].id, row.serial_no, row.name, row.standard]);
-    }
-    for (const standard of new Set(rows.map(r => r.standard))) {
-        const exists = await client.query('SELECT 1 FROM exam_subjects WHERE exam_id=$1 AND standard=$2', [examId, standard]);
-        if (!exists.rows.length) await client.query("INSERT INTO exam_subjects(exam_id,name,standard,max_marks,min_marks,question_count,question_max) VALUES($1,'Hifz Valuation',$2,100,40,10,10)", [examId, standard]);
+    const centerCodes = [...new Set(rows.map(r => r.code))];
+    const insertedCenters = await client.query(
+        `INSERT INTO exam_portal_centers(exam_id,code,name)
+         SELECT $1, t.code, 'Exam Center ' || t.code
+         FROM unnest($2::text[]) AS t(code)
+         RETURNING id, code`,
+        [examId, centerCodes]
+    );
+    const centerIdByCode = new Map<string, string>(insertedCenters.rows.map(row => [row.code, row.id]));
+    await client.query(
+        `INSERT INTO exam_portal_allocations(exam_id,student_id,center_id,serial_no,student_name,standard)
+         SELECT $1, t.student_id, t.center_id, t.serial_no, t.student_name, t.standard
+         FROM unnest($2::text[], $3::uuid[], $4::integer[], $5::text[], $6::text[])
+         AS t(student_id, center_id, serial_no, student_name, standard)`,
+        [
+            examId,
+            rows.map(r => r.admission_no),
+            rows.map(r => centerIdByCode.get(r.code)!),
+            rows.map(r => r.serial_no),
+            rows.map(r => r.name),
+            rows.map(r => r.standard),
+        ]
+    );
+    const standards = [...new Set(rows.map(r => r.standard))];
+    const existingSubjects = await client.query('SELECT DISTINCT standard FROM exam_subjects WHERE exam_id=$1 AND standard=ANY($2::text[])', [examId, standards]);
+    const configuredStandards = new Set(existingSubjects.rows.map(row => row.standard));
+    const missingStandards = standards.filter(standard => !configuredStandards.has(standard));
+    if (missingStandards.length) {
+        await client.query(
+            `INSERT INTO exam_subjects(exam_id,name,standard,max_marks,min_marks,question_count,question_max)
+             SELECT $1, 'Hifz Valuation', t.standard, 100, 40, 10, 10
+             FROM unnest($2::text[]) AS t(standard)`,
+            [examId, missingStandards]
+        );
     }
     await client.query("INSERT INTO exam_portal_audit(exam_id,actor,action,details) VALUES($1,$2,'import',$3)", [examId, actor, JSON.stringify(summary)]);
     return summary;

@@ -21,17 +21,21 @@ type ExportRow = ResultValuation & {
 
 /** Keep original question rows and add the actual grouped and overall decisions. */
 export function createResultExportRows(rows: ExportRow[]) {
-    const results = new Map<string, ReturnType<typeof evaluateStudentResult>>();
+    const rowsByStudent = new Map<string, ExportRow[]>();
     for (const row of rows) {
-        if (results.has(row.student_id)) continue;
-        const studentRows = rows.filter(value => value.student_id === row.student_id);
+        const list = rowsByStudent.get(row.student_id);
+        if (list) list.push(row);
+        else rowsByStudent.set(row.student_id, [row]);
+    }
+    const results = new Map<string, ReturnType<typeof evaluateStudentResult>>();
+    for (const [studentId, studentRows] of rowsByStudent) {
         const subjects: ResultSubject[] = studentRows.filter(value => value.subject_id).map(value => ({
             id: value.subject_id, name: value.subject || '', standard: value.standard,
             max_marks: value.max_marks, min_marks: value.min_marks, question_count: value.question_count,
             result_group: value.result_group, result_group_min_marks: value.result_group_min_marks,
             result_component_min_marks: value.result_component_min_marks,
         }));
-        results.set(row.student_id, evaluateStudentResult(row, subjects, studentRows));
+        results.set(studentId, evaluateStudentResult(studentRows[0], subjects, studentRows));
     }
     return rows.map(row => {
         const overall = results.get(row.student_id)!;

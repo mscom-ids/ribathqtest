@@ -50,8 +50,14 @@ export async function getAcademicYearContext(
 
   let yearName = currentAcademicYearId && academicYearId === currentAcademicYearId ? currentYearRow?.name : null;
   if (!yearName && academicYearId) {
-    const yrRes = await db.query(`SELECT name FROM academic_years WHERE id = $1`, [academicYearId]);
-    yearName = yrRes.rows[0]?.name || null;
+    yearName = await cachedResult(
+      makeCacheKey('academic-year:name-v1', { id: academicYearId }),
+      30 * 60_000,
+      async () => {
+        const yrRes = await db.query(`SELECT name FROM academic_years WHERE id = $1`, [academicYearId]);
+        return yrRes.rows[0]?.name || null;
+      }
+    );
   }
 
   return {

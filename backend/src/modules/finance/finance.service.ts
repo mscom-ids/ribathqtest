@@ -189,8 +189,10 @@ async function accountVisibility(actor: FinanceActor, studentId: string) {
 }
 export async function getStudentAccount(actor: FinanceActor, studentIdInput: unknown) {
     const studentId = requiredText(studentIdInput, 'Student', 50);
-    const visibility = await accountVisibility(actor, studentId);
-    const student = await assertStudentExists(db, studentId);
+    const [visibility, student] = await Promise.all([
+        accountVisibility(actor, studentId),
+        assertStudentExists(db, studentId),
+    ]);
 
     const params: any[] = [studentId];
     let categorySql = '';
@@ -1381,7 +1383,10 @@ export async function workspace(actor: FinanceActor, query: any) {
         OR (sa.is_assigned AND o.category_id = ANY($4::uuid[]))
     )`;
 
-    const studentsPromise = db.query(
+    const summaryOnly = query?.summaryOnly === true;
+    const includeSetup = !summaryOnly && query?.includeSetup !== false;
+
+    const studentsPromise = summaryOnly ? Promise.resolve({ rows: [] }) : db.query(
         `WITH student_access AS (${studentAccessCte}),
          visible_obligations AS (
             SELECT o.*
@@ -1482,7 +1487,7 @@ export async function workspace(actor: FinanceActor, query: any) {
     );
 
     const allowedCategoryIds = capabilities.allowed_category_ids;
-    const categoriesPromise = allowedCategoryIds.length
+    const categoriesPromise = !summaryOnly && allowedCategoryIds.length
         ? db.query(
             `SELECT * FROM charge_categories
              WHERE is_active = true AND id = ANY($1::uuid[])
@@ -1490,13 +1495,13 @@ export async function workspace(actor: FinanceActor, query: any) {
             [allowedCategoryIds],
         )
         : Promise.resolve({ rows: [] });
-    const accountsPromise = capabilities.can_collect_payment || isFinanceReadRole(actor.role)
+    const accountsPromise = !summaryOnly && (capabilities.can_collect_payment || isFinanceReadRole(actor.role))
         ? db.query(`SELECT id, account_holder, account_type, details, is_active,
                                  account_holder || ' (' || upper(account_type) || ')' AS account_name
                           FROM payment_accounts WHERE is_active = true ORDER BY account_holder`)
         : Promise.resolve({ rows: [] });
 
-    const recentPromise = db.query(
+    const recentPromise = summaryOnly ? Promise.resolve({ rows: [] }) : db.query(
         `WITH recent AS (
             SELECT p.id, 'payment'::text AS type, p.student_id, s.name AS student_name,
                    'Payment received'::text AS description, NULL::text AS category_name,
@@ -1544,7 +1549,7 @@ export async function workspace(actor: FinanceActor, query: any) {
         ],
     );
     let setup: any = undefined;
-    if (isFinanceManager(actor.role)) {
+    if (includeSetup && isFinanceManager(actor.role)) {
         const [schedules, agreements, staff, permissionRows, allCategories, allAccounts] = await Promise.all([
             db.query(`SELECT id, name AS label, name, amount, effective_from, effective_until,
                              scope_type, COALESCE(division, standard) AS scope_value, standard, division,
@@ -1592,6 +1597,19 @@ export async function workspace(actor: FinanceActor, query: any) {
             accounts: allAccounts.rows,
             staff: staff.rows,
             permissions: permissionRows.rows,
+        };
+    }
+
+    if (summaryOnly) {
+        const summaryResult = await summaryPromise;
+        return {
+            success: true,
+            mode: isFinanceReadRole(actor.role) ? 'admin' : 'staff',
+            capabilities,
+            summary: summaryResult.rows[0] || {},
+            students: [],
+            recent_activity: [],
+            setup: { categories: [], accounts: [] },
         };
     }
 
@@ -1781,7 +1799,7 @@ export async function activeStudents(actor: FinanceActor) {
     )).rows;
 }
 export async function financeDashboard(actor: FinanceActor) {
-    const data = await workspace(actor, { month: currentDate().slice(0, 7), limit: 1 });
+    const data = await workspace(actor, { month: currentDate().slice(0, 7), limit: 1, includeSetup: false, summaryOnly: true });
     return data.summary;
 }
 

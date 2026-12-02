@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { ArrowLeft, CheckCircle2, GraduationCap, Loader2, LockKeyhole, LogOut, RefreshCw, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -33,6 +33,11 @@ export default function ExaminerPortal({ slug }: { slug: string }) {
     const [version, setVersion] = useState(0)
     const [confirmed, setConfirmed] = useState(false)
     const [dirty, setDirty] = useState(false)
+    const busyRef = useRef(busy)
+    busyRef.current = busy
+    const selectedRef = useRef(selected)
+    selectedRef.current = selected
+    const isSignedIn = !!roster
     const request = useCallback(<T,>(path: string, body?: unknown) => portalRequest<T>(`/api/exam-portal/${encodeURIComponent(slug)}${path}`, body), [slug])
     const loadRoster = useCallback(async () => {
         try { setRoster(await request<Roster>('/roster')) }
@@ -55,16 +60,18 @@ export default function ExaminerPortal({ slug }: { slug: string }) {
     }, [loadPublicExam])
     // Keep already-open centers in sync with transfers and administrator resets.
     useEffect(() => {
-        if (!roster || busy) return
+        if (!isSignedIn) return
         let active = true
         async function refreshAssignments() {
+            if (busyRef.current || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return
             try {
                 const fresh: Roster = await request<Roster>('/roster')
                 if (!active) return
                 setRoster(fresh)
-                if (selected) {
-                    const assigned = fresh.students.find(student => student.student_id === selected.student.student_id)
-                    if (!assigned || (assigned.mark_revision || 0) !== (selected.student.mark_revision || 0)) {
+                const currentSelected = selectedRef.current
+                if (currentSelected) {
+                    const assigned = fresh.students.find(student => student.student_id === currentSelected.student.student_id)
+                    if (!assigned || (assigned.mark_revision || 0) !== (currentSelected.student.mark_revision || 0)) {
                         setSelected(null); setDirty(false)
                         setNotice(assigned ? 'Administration reset this student’s marks. Open the student again to start with blank marks.' : 'This student was transferred to another center. The assigned student list has been updated.')
                     }
@@ -77,7 +84,7 @@ export default function ExaminerPortal({ slug }: { slug: string }) {
         const onFocus = () => void refreshAssignments()
         window.addEventListener('focus', onFocus)
         return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', onFocus) }
-    }, [roster, busy, request, selected])
+    }, [isSignedIn, request])
     useEffect(() => {
         if (!dirty) return
         const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
@@ -100,7 +107,7 @@ export default function ExaminerPortal({ slug }: { slug: string }) {
         setSelected({ student, subject }); setMarks(Array.from({ length: subject.question_count || 0 }, (_, i) => value?.marks[i] == null ? '' : String(value.marks[i])))
         setJuz(value?.juz || ''); setRemarks(value?.remarks || ''); setVersion(value?.version || 0); setConfirmed(false); setDirty(false); setError(''); setNotice('')
     }
-    function back() { if (!dirty || window.confirm('Discard the unsaved changes?')) { setSelected(null); setDirty(false); setError(''); void loadRoster().catch(e => setError(errorMessage(e))) } }
+    function back() { if (!dirty || window.confirm('Discard the unsaved changes?')) { setSelected(null); setDirty(false); setError(''); setNotice(''); void loadRoster().catch(e => setError(errorMessage(e))) } }
     async function save(submit: boolean) {
         if (!selected || !roster) return
         const max = selected.subject.question_max || 10
@@ -122,7 +129,7 @@ export default function ExaminerPortal({ slug }: { slug: string }) {
     return <main className="min-h-screen bg-slate-50 text-slate-900">
         <header className="border-b bg-white"><div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6"><div className="flex items-center gap-3"><div className="rounded-xl bg-emerald-800 p-2.5 text-white"><GraduationCap className="h-6 w-6" /></div><div><p className="text-xs font-semibold uppercase tracking-wider text-emerald-700">Ribathul Quran · Examination</p><h1 className="text-lg font-bold sm:text-xl">{exam?.title || 'Examiner portal'}</h1></div></div>{roster && <Button variant="ghost" disabled={busy} onClick={async () => { if (dirty && !confirm('Discard unsaved changes and sign out?')) return; setBusy(true); try { await request('/logout', {}); setRoster(null); setSelected(null); setDirty(false); setNotice(''); await loadPublicExam() } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) } }}><LogOut className="mr-2 h-4 w-4" />Sign out</Button>}</div></header>
         <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
-            {error && <div role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}{selected && <button className="ml-3 underline" disabled={busy} onClick={async () => { if (dirty && !confirm('Reload and discard unsaved changes?')) return; try { const fresh = await request<Roster>('/roster'); setRoster(fresh); const value = fresh.valuations.find((v: Valuation) => v.student_id === selected.student.student_id && v.subject_id === selected.subject.id); setMarks(Array.from({ length: selected.subject.question_count || 0 }, (_, i) => value?.marks[i] == null ? '' : String(value.marks[i]))); setJuz(value?.juz || ''); setRemarks(value?.remarks || ''); setVersion(value?.version || 0); setConfirmed(false); setDirty(false); setError('') } catch (e) { setError(errorMessage(e)) } }}>Reload saved marks</button>}</div>}
+            {error && <div role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}{selected && <button className="ml-3 underline" disabled={busy} onClick={async () => { if (dirty && !confirm('Reload and discard unsaved changes?')) return; try { const fresh = await request<Roster>('/roster'); setRoster(fresh); const refreshedStudent = fresh.students.find((item: PortalStudent) => item.student_id === selected.student.student_id); if (!refreshedStudent) { setSelected(null); setDirty(false); setError(''); setNotice('This student was transferred to another center. The assigned student list has been updated.'); return; } setSelected({ ...selected, student: refreshedStudent }); const value = fresh.valuations.find((v: Valuation) => v.student_id === selected.student.student_id && v.subject_id === selected.subject.id); setMarks(Array.from({ length: selected.subject.question_count || 0 }, (_, i) => value?.marks[i] == null ? '' : String(value.marks[i]))); setJuz(value?.juz || ''); setRemarks(value?.remarks || ''); setVersion(value?.version || 0); setConfirmed(false); setDirty(false); setError('') } catch (e) { setError(errorMessage(e)) } }}>Reload saved marks</button>}</div>}
             {notice && <div role="status" className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">{notice}</div>}
             {loading ? <div className="flex justify-center py-24"><Loader2 className="animate-spin" aria-label="Loading exam" /></div> : !roster ? <section className="mx-auto mt-6 max-w-md rounded-2xl border bg-white p-6 shadow-sm sm:p-8"><LockKeyhole className="mb-4 h-8 w-8 text-emerald-800" /><h2 className="text-2xl font-bold">Examiner sign in</h2><p className="mt-2 text-sm leading-6 text-slate-500">Select your exam center and enter the passcode provided by the examination office.</p>
                 {exam?.portal_enabled ? availableCenters.length ? <form onSubmit={login} className="mt-6 space-y-5">

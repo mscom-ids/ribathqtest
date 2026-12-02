@@ -8,8 +8,13 @@ import { readAdministrationData, readPublicPortal, schedulePortalSessionCleanup 
 
 export type ExamAdministrationRequest = Request & { examAdministration?: { exam_id: string; token_hash: string } };
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
-const options = (slug: string) => ({ httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict' as const, path: `/api/exam-portal/${slug}/admin` });
+const options = (slug: string) => {
+    const cleanSlug = /^[a-z0-9][a-z0-9-]{1,79}$/.test(slug) ? slug : '';
+    return { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict' as const, path: cleanSlug ? `/api/exam-portal/${cleanSlug}/admin` : '/api/exam-portal' };
+};
 export const getAdministrationPasscode = portalAction(async (req, res) => {
+    const exam = await db.query("SELECT 1 FROM exams WHERE id=$1 AND lower(department::text)='hifz'", [req.params.id]);
+    if (!exam.rows.length) throw new PortalError('Hifz exam not found.', 404);
     const result = await db.query('SELECT 1 FROM exam_portal_admin_credentials WHERE exam_id=$1', [req.params.id]);
     res.json({ success: true, configured: result.rows.length > 0 });
 });
@@ -21,7 +26,7 @@ export const setAdministrationPasscode = portalAction(async (req, res) => {
     const client = await db.getClient();
     try {
         await client.query('BEGIN');
-        const exam = await client.query("SELECT id FROM exams WHERE id=$1 AND department::text='Hifz' FOR UPDATE", [req.params.id]);
+        const exam = await client.query("SELECT id FROM exams WHERE id=$1 AND lower(department::text)='hifz' FOR UPDATE", [req.params.id]);
         if (!exam.rows.length) throw new PortalError('Hifz exam not found.', 404);
         await client.query('INSERT INTO exam_portal_admin_credentials(exam_id,passcode_hash) VALUES($1,$2) ON CONFLICT(exam_id) DO UPDATE SET passcode_hash=EXCLUDED.passcode_hash,updated_at=now()', [req.params.id, hash]);
         await client.query('DELETE FROM exam_portal_admin_sessions WHERE exam_id=$1', [req.params.id]);

@@ -23,8 +23,8 @@ export default function StandardExamPage({ params }: { params: Promise<{ id: str
     const [exam, setExam] = useState<Exam | null>(null)
     const [subjects, setSubjects] = useState<Subject[]>([])
     const [name, setName] = useState("")
-    const [maximum, setMaximum] = useState(100)
-    const [passMark, setPassMark] = useState(40)
+    const [maximum, setMaximum] = useState("100")
+    const [passMark, setPassMark] = useState("40")
     const [loading, setLoading] = useState(true)
     const [adding, setAdding] = useState(false)
 
@@ -40,10 +40,12 @@ export default function StandardExamPage({ params }: { params: Promise<{ id: str
 
     async function addSubject(event: FormEvent) {
         event.preventDefault()
-        if (!name.trim() || maximum <= 0 || passMark < 0 || passMark > maximum) return
+        const maxNum = Number(maximum)
+        const passNum = Number(passMark)
+        if (!name.trim() || !Number.isInteger(maxNum) || maxNum <= 0 || !Number.isInteger(passNum) || passNum < 0 || passNum > maxNum) return
         setAdding(true)
         try {
-            await api.post(`/exams/${id}/subjects`, { name: name.trim(), standard, max_marks: maximum, min_marks: passMark })
+            await api.post(`/exams/${id}/subjects`, { name: name.trim(), standard, max_marks: maxNum, min_marks: passNum })
             setName(""); await load()
         } catch (error: any) { alert(error.response?.data?.error || "Failed to add subject") }
         finally { setAdding(false) }
@@ -69,7 +71,7 @@ export default function StandardExamPage({ params }: { params: Promise<{ id: str
         <div className="grid grid-cols-2 gap-3"><Card className="border-slate-200/70 shadow-sm"><CardContent className="p-3.5 sm:p-4"><p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Subjects</p><p className="mt-0.5 text-2xl font-extrabold text-blue-700">{subjects.length}</p></CardContent></Card><Card className="border-slate-200/70 shadow-sm"><CardContent className="p-3.5 sm:p-4"><p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Total marks</p><p className="mt-0.5 text-2xl font-extrabold text-violet-700">{totalMaximum}</p></CardContent></Card></div>
 
         <Card className="overflow-hidden rounded-xl border-slate-200/70 shadow-sm"><CardHeader className="border-b bg-slate-50/80 px-5 py-3.5"><div className="flex items-center gap-3"><div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600"><BookOpen className="h-4 w-4" /></div><div><CardTitle className="text-[16px] font-extrabold">Subject setup</CardTitle><p className="text-xs font-medium text-muted-foreground">Configure subjects for {standard} Standard.</p></div></div></CardHeader><CardContent className="space-y-4 p-4 sm:p-5">
-            <form onSubmit={addSubject} className="grid gap-3 rounded-xl border border-emerald-100 bg-emerald-50/40 p-3 sm:grid-cols-[1fr_110px_110px_auto] sm:items-end"><div><Label htmlFor="subject-name">Subject</Label><Input id="subject-name" value={name} onChange={event => setName(event.target.value)} placeholder="Subject name" /></div><div><Label htmlFor="maximum">Maximum</Label><Input id="maximum" type="number" min={1} value={maximum} onChange={event => setMaximum(Number(event.target.value))} /></div><div><Label htmlFor="pass-mark">Pass mark</Label><Input id="pass-mark" type="number" min={0} max={maximum} value={passMark} onChange={event => setPassMark(Number(event.target.value))} /></div><Button type="submit" disabled={adding || !name.trim() || maximum <= 0 || passMark > maximum} className="bg-emerald-600 hover:bg-emerald-700">{adding ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />}Add</Button></form>
+            <form onSubmit={addSubject} className="grid gap-3 rounded-xl border border-emerald-100 bg-emerald-50/40 p-3 sm:grid-cols-[1fr_110px_110px_auto] sm:items-end"><div><Label htmlFor="subject-name">Subject</Label><Input id="subject-name" value={name} onChange={event => setName(event.target.value)} placeholder="Subject name" /></div><div><Label htmlFor="maximum">Maximum</Label><Input id="maximum" type="number" min={1} step={1} value={maximum} onChange={event => setMaximum(event.target.value)} /></div><div><Label htmlFor="pass-mark">Pass mark</Label><Input id="pass-mark" type="number" min={0} max={Number(maximum) || undefined} step={1} value={passMark} onChange={event => setPassMark(event.target.value)} /></div><Button type="submit" disabled={adding || !name.trim() || !Number.isInteger(Number(maximum)) || Number(maximum) <= 0 || !Number.isInteger(Number(passMark)) || Number(passMark) < 0 || Number(passMark) > Number(maximum)} className="bg-emerald-600 hover:bg-emerald-700">{adding ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />}Add</Button></form>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">{subjects.length === 0 ? <div className="col-span-full rounded-xl border border-dashed px-4 py-10 text-center"><p className="font-medium">No subjects configured</p><p className="mt-1 text-sm text-muted-foreground">Add the first subject above.</p></div> : subjects.map((subject, index) => <div key={subject.id} className="relative overflow-hidden rounded-xl border bg-white p-3.5 shadow-sm transition hover:border-emerald-200"><div className="absolute inset-y-0 left-0 w-1 bg-emerald-500" /><div className="flex items-start gap-2.5"><div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-xs font-bold text-emerald-700">{index + 1}</div><div className="min-w-0 flex-1"><p className="truncate text-sm font-bold">{subject.name}</p><p className="mt-1 text-[11px] font-medium text-slate-500">Maximum {subject.max_marks} · {subjectPassLabel(subject, subjects)}</p></div><Button variant="ghost" size="icon" aria-label={`Delete ${subject.name}`} onClick={() => removeSubject(subject)} className="h-7 w-7 text-muted-foreground hover:bg-red-50 hover:text-red-600"><Trash2 className="h-3.5 w-3.5" /></Button></div></div>)}</div>
         </CardContent></Card>
     </div>

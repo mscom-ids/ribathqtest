@@ -4,6 +4,7 @@ import { useState, useEffect } from "react"
 import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameMonth, isToday, addMonths, subMonths, startOfWeek, endOfWeek } from "date-fns"
 import { ChevronLeft, ChevronRight, Calendar as CalendarIcon, Users, Clock } from "lucide-react"
 import api from "@/lib/api"
+import { cachedGet, invalidateCache } from "@/lib/api-cache"
 import { useToast } from "@/hooks/use-toast"
 import EventModal, { defaultEventState, EventDataType } from "@/components/shared/EventModal"
 
@@ -28,11 +29,13 @@ export default function CalendarPage() {
     const [editingId, setEditingId] = useState<string | null>(null)
     const [selectedEvent, setSelectedEvent] = useState<EventDataType>(defaultEventState)
 
-    useEffect(() => { fetchEvents() }, [currentDate])
+    useEffect(() => { fetchEvents() }, [])
 
-    const fetchEvents = async () => {
+    const fetchEvents = async (force = false) => {
         try {
-            const res = await api.get('/events')
+            const res = force
+                ? await api.get('/events')
+                : await cachedGet('/events', undefined, 60_000)
             if (res.data?.success) setEvents(res.data.events || [])
         } catch (error) {
             toast({ title: "Error", description: "Failed to load events", variant: "destructive" })
@@ -216,7 +219,7 @@ export default function CalendarPage() {
             <EventModal
                 isOpen={showModal}
                 onClose={() => setShowModal(false)}
-                onSaveSuccess={fetchEvents}
+                onSaveSuccess={() => { invalidateCache('/events'); void fetchEvents(true) }}
                 editingEventId={editingId}
                 initialData={selectedEvent}
             />

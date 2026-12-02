@@ -3,6 +3,14 @@ import { db } from '../config/db';
 import { cachedResult } from '../utils/server-cache';
 import { countCompletedJuz } from '../utils/quran-juz';
 
+let cachedHasPresenceTable: boolean | null = null;
+async function checkPresenceTable(): Promise<boolean> {
+  if (cachedHasPresenceTable !== null) return cachedHasPresenceTable;
+  const result = await db.query(`SELECT to_regclass('public.student_current_presence') AS table_name`);
+  cachedHasPresenceTable = Boolean(result.rows[0]?.table_name);
+  return cachedHasPresenceTable;
+}
+
 export const getAdminSummary = async (req: Request, res: Response) => {
   try {
     const summary = await cachedResult('admin_dashboard:summary', 60_000, async () => {
@@ -39,12 +47,11 @@ export const getAdminSummary = async (req: Request, res: Response) => {
             FROM students`
       );
 
-      const hasPresenceResult = await db.query(`SELECT to_regclass('public.student_current_presence') AS table_name`);
-      const hasPresenceTable = Boolean(hasPresenceResult.rows[0]?.table_name);
-      
-      const presencePromise = hasPresenceTable 
-        ? db.query(`SELECT COUNT(*) FILTER (WHERE scp.status = 'outside') AS out_campus FROM student_current_presence scp JOIN students s ON scp.student_id = s.adm_no WHERE s.status = 'active'`)
-        : db.query(`SELECT COUNT(DISTINCT student_id) AS out_campus FROM student_leaves sl JOIN students s ON sl.student_id = s.adm_no WHERE sl.status = 'outside' AND s.status = 'active'`);
+      const presencePromise = checkPresenceTable().then((hasPresenceTable) =>
+        hasPresenceTable
+          ? db.query(`SELECT COUNT(*) FILTER (WHERE scp.status = 'outside') AS out_campus FROM student_current_presence scp JOIN students s ON scp.student_id = s.adm_no WHERE s.status = 'active'`)
+          : db.query(`SELECT COUNT(DISTINCT student_id) AS out_campus FROM student_leaves sl JOIN students s ON sl.student_id = s.adm_no WHERE sl.status = 'outside' AND s.status = 'active'`)
+      );
 
       const [staffRes, eventsRes, delRes, studentsRes, presenceRes, hifzProgressRes] = await Promise.all([
         staffPromise, eventsPromise, delegationsPromise, studentsPromise, presencePromise, hifzProgressPromise

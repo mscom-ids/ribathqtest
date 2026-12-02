@@ -13,7 +13,7 @@ import { parentPortrait, parentPortraitVerses } from '../utils/parent-portrait';
 import { getAcademicYearContext } from '../utils/academic-year';
 import { getCalculatedMonthlyReports } from './hifz.controller';
 import { getGuardianChildren, getGuardianSession } from './guardian.controller';
-import { evaluateStudentResult } from '../services/exam-result.service';
+import { evaluateStudentResult, hifzGrade } from '../services/exam-result.service';
 
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) {
@@ -255,22 +255,15 @@ function summarizeHifzLogs(logs: any[]) {
     };
 }
 
-function gradeFromPercentage(value: number) {
-    if (value >= 95) return 'A++';
-    if (value >= 90) return 'A+';
-    if (value >= 80) return 'A';
-    if (value >= 70) return 'B+';
-    if (value >= 60) return 'B';
-    if (value >= 50) return 'C+';
-    if (value >= 40) return 'C';
-    if (value >= 35) return 'D+';
-    return 'D';
-}
-
 function groupExamRows(rows: any[]) {
     const exams = new Map<string, any>();
+    const rowsByExamId = new Map<string, any[]>();
 
     rows.forEach((row) => {
+        const groupedRows = rowsByExamId.get(row.exam_id);
+        if (groupedRows) groupedRows.push(row);
+        else rowsByExamId.set(row.exam_id, [row]);
+
         const exam = exams.get(row.exam_id) || {
             id: row.exam_id,
             title: row.exam_title,
@@ -302,17 +295,37 @@ function groupExamRows(rows: any[]) {
     });
 
     return Array.from(exams.values()).map((exam) => {
-        const percentage = exam.total_max > 0 ? Math.round((exam.total_obtained / exam.total_max) * 1000) / 10 : 0;
-        const saved = rows.filter(row => row.exam_id === exam.id);
+        const rawPercentage = exam.total_max > 0 ? (exam.total_obtained / exam.total_max) * 100 : 0;
+        const percentage = exam.total_max > 0 ? Math.round(rawPercentage * 10) / 10 : 0;
+        const saved = rowsByExamId.get(exam.id) ?? [];
         const first = saved[0];
-        const grouped = first?.configured_subjects?.some((subject: any) => subject.result_group)
-            ? evaluateStudentResult({ student_id: first.student_id, standard: first.subject_standard }, first.configured_subjects,
-                saved.map(row => ({ student_id: row.student_id, subject_id: row.subject_id, total: row.marks_obtained, status: 'submitted' })))
-            : null;
+        const configuredMap = new Map<string, any>();
+        for (const row of saved) {
+            for (const subject of row.configured_subjects || []) {
+                if (subject?.id && !configuredMap.has(subject.id)) configuredMap.set(subject.id, subject);
+            }
+        }
+        const configured = [...configuredMap.values()];
+        let grade: string;
+        if (configured.some((subject: any) => subject.result_group || subject.question_count)) {
+            const evaluated = evaluateStudentResult(
+                { student_id: first.student_id, standard: first.subject_standard },
+                configured,
+                saved.map(row => ({ student_id: row.student_id, subject_id: row.subject_id, total: row.marks_obtained, status: 'submitted' }))
+            );
+            grade = evaluated.complete
+                ? (evaluated.passed ? (evaluated.grade || hifzGrade(evaluated.percentage) || 'F') : 'F')
+                : 'Pending';
+        } else if (exam.total_max > 0) {
+            const failedSubject = saved.some(row => Number(row.marks_obtained || 0) < Number(row.min_marks || 0));
+            grade = failedSubject ? 'F' : (hifzGrade(rawPercentage) || '-');
+        } else {
+            grade = '-';
+        }
         return {
             ...exam,
             percentage,
-            grade: grouped ? grouped.grade || 'Pending' : exam.total_max > 0 ? gradeFromPercentage(percentage) : '-',
+            grade,
         };
     });
 }
@@ -471,11 +484,11 @@ export const getParentDashboard = async (req: Request, res: Response) => {
         const view = req.query.view;
         const assessmentOnly = view === 'assessment';
         const section = view === 'home' || view === 'attendance' || view === 'hifz' || view === 'exams' || view === 'profile';
-        const wantAttendance = !section || view === 'attendance';
-        const wantHifz = !section || view === 'hifz';
-        const wantExams = !section || view === 'home' || view === 'exams';
-        const wantLeaves = !section || view === 'home';
-        const wantStudentDetails = !section || view === 'profile';
+        const wantAttendance = !assessmentOnly && (!section || view === 'attendance');
+        const wantHifz = !assessmentOnly && (!section || view === 'hifz');
+        const wantExams = !assessmentOnly && (!section || view === 'home' || view === 'exams');
+        const wantLeaves = !assessmentOnly && (!section || view === 'home');
+        const wantStudentDetails = !section || view === 'profile' || assessmentOnly;
         const academicYearId = wantStudentDetails || wantAttendance
             ? (await getAcademicYearContext(db)).academicYearId : null;
         const studentResult = wantStudentDetails ? db.query(

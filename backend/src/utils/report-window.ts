@@ -1,3 +1,5 @@
+import { cachedResult, makeCacheKey } from './server-cache';
+
 type Queryable = {
   query: (text: string, params?: any[]) => Promise<{ rows: any[] }>;
 };
@@ -45,17 +47,23 @@ export function studentExitDate(student: any): string | null {
 
 export async function getAcademicYearBounds(db: Queryable, academicYearId?: string | null) {
   if (!academicYearId) return { start_date: null, end_date: null };
-  const result = await db.query(
-    `SELECT start_date, end_date
-     FROM academic_years
-     WHERE id = $1
-     LIMIT 1`,
-    [academicYearId]
+  return cachedResult(
+    makeCacheKey('academic-year:bounds-v1', { id: academicYearId }),
+    30 * 60_000,
+    async () => {
+      const result = await db.query(
+        `SELECT start_date, end_date
+         FROM academic_years
+         WHERE id = $1
+         LIMIT 1`,
+        [academicYearId]
+      );
+      return {
+        start_date: dateKey(result.rows[0]?.start_date),
+        end_date: dateKey(result.rows[0]?.end_date),
+      };
+    }
   );
-  return {
-    start_date: dateKey(result.rows[0]?.start_date),
-    end_date: dateKey(result.rows[0]?.end_date),
-  };
 }
 
 export function resolveStudentReportWindow(

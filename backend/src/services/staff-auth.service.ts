@@ -45,28 +45,21 @@ export async function authenticateStaffCredentials(rawEmail: unknown, rawPasswor
   );
   const localStaff = localStaffResult.rows[0] || null;
 
-  const supabaseAuthPromise = withTimeout(
-    supabaseAdmin.auth.signInWithPassword({ email, password }),
-    AUTH_PROVIDER_TIMEOUT_MS,
-    'Supabase Auth'
-  );
-  const legacyPasswordPromise = localStaff?.password_hash
-    ? bcrypt.compare(password, localStaff.password_hash)
-    : Promise.resolve(false);
-
   let authUserId: string | null = null;
   let providerError = 'Invalid email or password';
-  const legacyMatched = await legacyPasswordPromise.catch((error) => {
-    devLog(`[AUTH] Legacy bcrypt check failed for "${email}":`, error);
-    return false;
-  });
+  const legacyMatched = localStaff?.password_hash
+    ? await bcrypt.compare(password, localStaff.password_hash).catch((error) => {
+        devLog(`[AUTH] Legacy bcrypt check failed for "${email}":`, error);
+        return false;
+      })
+    : false;
 
-  if (legacyMatched) {
-    supabaseAuthPromise.catch((error) => {
-      devLog(`[AUTH] Supabase login unavailable after legacy success for "${email}":`, error);
-    });
-  } else {
-    const authResult = await supabaseAuthPromise
+  if (!legacyMatched) {
+    const authResult = await withTimeout(
+      supabaseAdmin.auth.signInWithPassword({ email, password }),
+      AUTH_PROVIDER_TIMEOUT_MS,
+      'Supabase Auth'
+    )
       .then((value) => ({ status: 'fulfilled' as const, value }))
       .catch((reason) => ({ status: 'rejected' as const, reason }));
 

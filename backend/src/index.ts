@@ -48,6 +48,7 @@ import disciplineRoutes from './modules/discipline/discipline.routes';
 import mobileSyncRoutes from './modules/mobile-sync/mobile-sync.routes';
 import whatsappAdminRoutes from './routes/whatsapp-admin.routes';
 const app = express();
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 5000;
 const parsedSlowApiThreshold = Number(process.env.SLOW_API_THRESHOLD_MS || 500);
 const SLOW_API_THRESHOLD_MS = Number.isFinite(parsedSlowApiThreshold) && parsedSlowApiThreshold > 0

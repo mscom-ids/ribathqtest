@@ -401,10 +401,12 @@ export const upsertStudentClassAssignment = async (req: Request, res: Response) 
                 `DELETE FROM enrollments WHERE student_id=$1 AND academic_year_id=$2 AND class_id IN (SELECT id FROM classes WHERE type='Hifz')`,
                 [student_id, academic_year_id]
             );
-            for (const hid of effectiveHifzClassIds) {
+            if (effectiveHifzClassIds.length > 0) {
                 await client.query(
-                    `INSERT INTO enrollments (student_id, class_id, academic_year_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`,
-                    [student_id, hid, academic_year_id]
+                    `INSERT INTO enrollments (student_id, class_id, academic_year_id)
+                     SELECT $1, cid, $2 FROM unnest($3::uuid[]) AS cid
+                     ON CONFLICT DO NOTHING`,
+                    [student_id, academic_year_id, effectiveHifzClassIds]
                 );
             }
         }
@@ -627,21 +629,21 @@ export const generateDailyEvents = async (req: Request, res: Response) => {
         const schedules = await client.query(query, [dayOfWeek]);
         
         let inserted = 0;
-        // Insert events for each schedule item, ignoring conflicts
-        for (const schedule of schedules.rows) {
-            const insertQuery = `
-                INSERT INTO class_events (class_id, date, start_time, end_time, teacher_id, source_type, status)
-                VALUES ($1, $2, $3, $4, $5, 'weekly', 'scheduled')
-                ON CONFLICT (class_id, date, start_time) DO NOTHING
-            `;
-            const result = await client.query(insertQuery, [
-                schedule.class_id,
-                date,
-                schedule.start_time,
-                schedule.end_time,
-                schedule.teacher_id
-            ]);
-            inserted += (result.rowCount || 0);
+        if (schedules.rows.length > 0) {
+            const result = await client.query(
+                `INSERT INTO class_events (class_id, date, start_time, end_time, teacher_id, source_type, status)
+                 SELECT class_id, $2::date, start_time, end_time, teacher_id, 'weekly', 'scheduled'
+                 FROM unnest($1::uuid[], $3::time[], $4::time[], $5::uuid[]) AS s(class_id, start_time, end_time, teacher_id)
+                 ON CONFLICT (class_id, date, start_time) DO NOTHING`,
+                [
+                    schedules.rows.map((s: any) => s.class_id),
+                    date,
+                    schedules.rows.map((s: any) => s.start_time),
+                    schedules.rows.map((s: any) => s.end_time),
+                    schedules.rows.map((s: any) => s.teacher_id || null),
+                ]
+            );
+            inserted = result.rowCount || 0;
         }
         
         await client.query('COMMIT');

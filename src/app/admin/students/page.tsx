@@ -359,6 +359,7 @@ function StudentsPageContent() {
     const [progressMap, setProgressMap] = useState<Record<string, number>>({})
     const [academicYears, setAcademicYears] = useState<AcademicYear[]>([])
     const [selectedYearId, setSelectedYearId] = useState<string>("")
+    const [yearsLoaded, setYearsLoaded] = useState(false)
     const lastDebouncedSearch = useRef(search.trim())
     const knownStatusTotalRef = useRef(0)
     const [studentCounts, setStudentCounts] = useState<StudentCounts>({
@@ -384,14 +385,17 @@ function StudentsPageContent() {
                 if (cancelled) return
                 const rows = res.data?.data || []
                 setAcademicYears(rows)
-                if (rows.length > 0 && !selectedYearId) {
+                if (rows.length > 0) {
                     const current = rows.find((y: AcademicYear) => y.is_current)
-                    setSelectedYearId(current ? current.id : rows[0].id)
+                    setSelectedYearId(prev => prev || (current ? current.id : rows[0].id))
                 }
             })
             .catch(console.error)
+            .finally(() => {
+                if (!cancelled) setYearsLoaded(true)
+            })
         return () => { cancelled = true }
-    }, [selectedYearId])
+    }, [])
 
     const isPrincipalPortal = userRole === "principal" || userRole === "vice_principal"
     const effectiveStatusFilter = isPrincipalPortal ? "active" : statusFilter
@@ -451,6 +455,7 @@ function StudentsPageContent() {
 
     // ── Load Students ─────────────────────────────────────────
     useEffect(() => {
+        if (!yearsLoaded) return
         let cancelled = false
         async function loadPage() {
             setLoading(true)
@@ -482,7 +487,7 @@ function StudentsPageContent() {
         }
         loadPage()
         return () => { cancelled = true }
-    }, [currentPage, debouncedSearch, effectiveStatusFilter, refreshKey, rowsPerPage, sortBy, selectedYearId])
+    }, [yearsLoaded, currentPage, debouncedSearch, effectiveStatusFilter, refreshKey, rowsPerPage, sortBy, selectedYearId])
 
     // ── Auto-poll every 3 min ───────────────────────────────────
     // Was 30s, which constantly re-pulled the full /students list (heavy
@@ -574,10 +579,11 @@ function StudentsPageContent() {
                 status: effectiveStatusFilter,
                 sort: sortBy,
                 count: needsExactCount ? undefined : 'false',
+                academic_year_id: selectedYearId || undefined,
             }, needsExactCount ? 30_000 : 60_000).catch(() => null)
         }, 250)
 return () => window.clearTimeout(timeout)
-    }, [currentPage, debouncedSearch, effectiveStatusFilter, loading, rowsPerPage, sortBy, totalPages])
+    }, [currentPage, debouncedSearch, effectiveStatusFilter, loading, rowsPerPage, sortBy, totalPages, selectedYearId])
 
     return (
         <div className="space-y-6">

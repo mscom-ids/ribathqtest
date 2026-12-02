@@ -5,6 +5,7 @@ import path from 'path';
 // Load the root .env.local file used by the web and API development processes.
 // Hosted environments continue to use their injected process variables.
 dotenv.config({ path: path.resolve(__dirname, '../../../.env.local') });
+dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
 const postgresUrl = process.env.POSTGRES_URL || process.env.DATABASE_URL;
 

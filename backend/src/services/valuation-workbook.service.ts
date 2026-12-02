@@ -11,12 +11,31 @@ export async function createValuationWorkbook(data:ValuationWorkbookData, blank 
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'Ribathul Quran';
     workbook.calcProperties.fullCalcOnLoad = true;
+    const studentsByCenter = new Map<string, Student[]>();
+    for (const s of data.students) {
+        const list = studentsByCenter.get(s.center_id);
+        if (list) list.push(s);
+        else studentsByCenter.set(s.center_id, [s]);
+    }
+    const subjectsByStandard = new Map<string, Subject[]>();
+    for (const s of data.subjects) {
+        if (!s.question_count) continue;
+        const list = subjectsByStandard.get(s.standard);
+        if (list) list.push(s);
+        else subjectsByStandard.set(s.standard, [s]);
+    }
+    const valuationsByKey = new Map<string, Valuation>();
+    if (!blank) {
+        for (const v of data.valuations) {
+            valuationsByKey.set(`${v.student_id}\0${v.subject_id}`, v);
+        }
+    }
     const usedNames = new Set<string>();
     for (const center of data.centers) {
-        const students = data.students.filter(s => s.center_id === center.id).sort((a,b) => a.serial_no-b.serial_no);
+        const students = (studentsByCenter.get(center.id) || []).slice().sort((a,b) => a.serial_no-b.serial_no);
         const groups = new Map<string,{name:string;count:number;max:number;rows:{student:Student;subject?:Subject}[]}>();
         for (const student of students) {
-            const subjects = data.subjects.filter(s => s.standard === student.standard && s.question_count);
+            const subjects = subjectsByStandard.get(student.standard) || [];
             for (const subject of subjects.length ? subjects : [undefined]) {
                 const name = subject?.name || 'Unconfigured subject';
                 const count = subject?.question_count || 10;
@@ -47,7 +66,7 @@ export async function createValuationWorkbook(data:ValuationWorkbookData, blank 
             sheet.getRow(3).height = 28;
             group.rows.forEach(({student,subject},index)=>{
                 const rowNo = index+4;
-                const value = !blank && subject ? data.valuations.find(v=>v.student_id===student.student_id && v.subject_id===subject.id) : undefined;
+                const value = !blank && subject ? valuationsByKey.get(`${student.student_id}\0${subject.id}`) : undefined;
                 const marks = Array.from({length:group.count},(_,i)=>value?.marks[i] ?? null);
                 const row = sheet.getRow(rowNo);
                 row.values = [student.serial_no,student.student_id,student.student_name,student.standard,value?.juz || null,...marks];

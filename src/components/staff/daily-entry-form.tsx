@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useForm, useFieldArray } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import * as z from "zod"
@@ -217,6 +217,7 @@ export default function DailyEntryForm({ studentId }: { studentId: string }) {
     const [rangeSaving, setRangeSaving] = useState(false)
     const [rangeError, setRangeError] = useState<string | null>(null)
     const [rangeSuccess, setRangeSuccess] = useState(false)
+    const skipInitialReloadKeyRef = useRef<string | null>(null)
 
     const today = new Date()
     const fallbackMinDate = subDays(today, 6)
@@ -331,8 +332,10 @@ export default function DailyEntryForm({ studentId }: { studentId: string }) {
                         juz_portion: existingLog.juz_portion || undefined,
                     }]
 
+                const resetDate = existingLog.entry_date ? format(new Date(existingLog.entry_date), 'yyyy-MM-dd') : format(today, 'yyyy-MM-dd')
+                skipInitialReloadKeyRef.current = `${resetDate}|${existingLog.mode}`
                 form.reset({
-                    date: existingLog.entry_date ? format(new Date(existingLog.entry_date), 'yyyy-MM-dd') : format(today, 'yyyy-MM-dd'),
+                    date: resetDate,
                     mode: existingLog.mode as any,
                     new_verses: verseEntries,
                     start_page: existingLog.start_page,
@@ -343,6 +346,7 @@ export default function DailyEntryForm({ studentId }: { studentId: string }) {
                 })
             } else {
                 setLogId(null)
+                skipInitialReloadKeyRef.current = `${initialDate}|${resolvedMode}`
                 form.reset({
                     date: initialDate,
                     mode: resolvedMode,
@@ -368,6 +372,12 @@ export default function DailyEntryForm({ studentId }: { studentId: string }) {
         // form.reset() inside loadData would race with this effect and
         // cause an extra fetch + flicker right after open.
         if (!mounted || initialLoading) return
+        const currentKey = `${watchedDate}|${watchedMode}`
+        if (skipInitialReloadKeyRef.current === currentKey) {
+            skipInitialReloadKeyRef.current = null
+            return
+        }
+        skipInitialReloadKeyRef.current = null
         async function reloadLog() {
             const logIdParam = searchParams.get("log_id")
             if (logIdParam) return
@@ -439,7 +449,7 @@ export default function DailyEntryForm({ studentId }: { studentId: string }) {
         // Get my staff profile to know usthad_id
         let targetUsthadId = null
         try {
-            const profileRes = await api.get('/staff/me')
+            const profileRes = await cachedGet('/staff/me', undefined, 60_000)
             if (profileRes.data.success) {
                 const staff = profileRes.data.staff
                 targetUsthadId = staff.id
@@ -600,7 +610,7 @@ export default function DailyEntryForm({ studentId }: { studentId: string }) {
         setRangeSaving(true)
         try {
             let targetUsthadId = null
-            const profileRes = await api.get('/staff/me')
+            const profileRes = await cachedGet('/staff/me', undefined, 60_000)
             if (profileRes.data.success) {
                 const staff = profileRes.data.staff
                 targetUsthadId = staff.id

@@ -19,6 +19,10 @@ async function main() {
         if (!administration.rows[0].installed) await client.query(await fs.readFile(path.resolve(__dirname, '../../..', 'supabase/migrations/20261126010000_exam_administration_access.sql'), 'utf8'));
         const totalColumn = await client.query("SELECT data_type FROM information_schema.columns WHERE table_schema='public' AND table_name='exam_portal_valuations' AND column_name='total'");
         if (totalColumn.rows[0]?.data_type !== 'numeric') await client.query(await fs.readFile(path.resolve(__dirname, '../../..', 'supabase/migrations/20261126020000_decimal_exam_marks.sql'), 'utf8'));
+        const groupColumn = await client.query("SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='exam_subjects' AND column_name='result_group'");
+        if (!groupColumn.rows.length) await client.query(await fs.readFile(path.resolve(__dirname, '../../..', 'supabase/migrations/20261126030000_exam_result_groups.sql'), 'utf8'));
+        const componentColumn = await client.query("SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='exam_subjects' AND column_name='result_component_min_marks'");
+        if (!componentColumn.rows.length) await client.query(await fs.readFile(path.resolve(__dirname, '../../..', 'supabase/migrations/20261126040000_exam_component_minimum.sql'), 'utf8'));
         await client.query('BEGIN');
         await client.query("SELECT pg_advisory_xact_lock(hashtext('prepare-exam-portal-nov26'))");
         const slug = 'half-yearly-hifz-nov26';

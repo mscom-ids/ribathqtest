@@ -1,3 +1,14 @@
+const tableExistsCache = new Map<string, boolean>();
+
+async function hasOptionalTable(client: any, table: string): Promise<boolean> {
+    const cached = tableExistsCache.get(table);
+    if (cached !== undefined) return cached;
+    const exists = await client.query('SELECT to_regclass($1) AS table_name', [`public.${table}`]);
+    const found = Boolean(exists.rows[0]?.table_name);
+    tableExistsCache.set(table, found);
+    return found;
+}
+
 /** Disconnect operational assignments without deleting academic or financial history.
  * Called inside the student's status-change transaction.
  */
@@ -20,8 +31,7 @@ export async function disconnectAlumniAssignments(client: any, studentId: string
     ];
     for (const [table, sql] of operations) {
         // Some older installations do not have every optional module installed.
-        const exists = await client.query('SELECT to_regclass($1) AS table_name', [`public.${table}`]);
-        if (exists.rows[0]?.table_name) {
+        if (await hasOptionalTable(client, table)) {
             await client.query(sql, sql.includes('$2') ? [studentId, exitDate] : [studentId]);
         }
     }

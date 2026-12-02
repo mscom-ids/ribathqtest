@@ -153,6 +153,7 @@ export function ManagementReportPage({ kind }: { kind: ManagementReportKind }) {
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState("")
     const [selectedSchedule, setSelectedSchedule] = useState<string>("")
+    const skipAutoSelectRef = useRef<{ schedule?: string; year?: string } | null>(null)
 
     const endpoint = kind === "faculty"
         ? "/reports/management/faculty"
@@ -160,6 +161,14 @@ export function ManagementReportPage({ kind }: { kind: ManagementReportKind }) {
 
     // Fetch report data on filter changes
     useEffect(() => {
+        if (skipAutoSelectRef.current) {
+            const snap = skipAutoSelectRef.current
+            skipAutoSelectRef.current = null
+            const scheduleMatch = snap.schedule === undefined || snap.schedule === selectedSchedule
+            const yearMatch = snap.year === undefined || snap.year === academicYearId
+            if (scheduleMatch && yearMatch) return
+        }
+
         let active = true
         setLoading(true)
         setError("")
@@ -191,20 +200,31 @@ export function ManagementReportPage({ kind }: { kind: ManagementReportKind }) {
                 }
                 setResponse(normalizedData)
 
+                let nextAutoSchedule: string | undefined
                 if (normalizedData.subjects?.length) {
-                    setSelectedSchedule(prev => {
-                        const exists = normalizedData.subjects.some((s: ReportSubject) => s.id === prev)
-                        return exists ? prev : normalizedData.subjects[0].id
-                    })
+                    const exists = normalizedData.subjects.some((s: ReportSubject) => s.id === selectedSchedule)
+                    if (!exists) {
+                        const firstId = normalizedData.subjects[0].id
+                        if (!selectedSchedule) nextAutoSchedule = firstId
+                        setSelectedSchedule(firstId)
+                    }
                 } else if (normalizedData.schedules?.length) {
-                    setSelectedSchedule(prev => {
-                        const exists = normalizedData.schedules.some((s: any) => s.id === prev)
-                        return exists ? prev : normalizedData.schedules[0].id
-                    })
+                    const exists = normalizedData.schedules.some((s: any) => s.id === selectedSchedule)
+                    if (!exists) {
+                        const firstId = normalizedData.schedules[0].id
+                        if (!selectedSchedule) nextAutoSchedule = firstId
+                        setSelectedSchedule(firstId)
+                    }
                 }
 
+                let nextAutoYear: string | undefined
                 if (!academicYearId && result.data.academic_year?.id) {
+                    if (kind !== "attendance") nextAutoYear = result.data.academic_year.id
                     setAcademicYearId(result.data.academic_year.id)
+                }
+
+                if (nextAutoSchedule !== undefined || nextAutoYear !== undefined) {
+                    skipAutoSelectRef.current = { schedule: nextAutoSchedule, year: nextAutoYear }
                 }
             } catch (requestError: any) {
                 if (!active) return

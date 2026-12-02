@@ -311,6 +311,33 @@ export const deleteCalendarPolicy = async (req: Request, res: Response) => {
     }
 };
 
+function buildCalendarChunkParams(chunk: any[]) {
+    const placeholders: string[] = [];
+    const values: any[] = [];
+    let idx = 1;
+    for (const p of chunk) {
+        placeholders.push(
+            `($${idx},$${idx + 1},$${idx + 2},$${idx + 3},$${idx + 4},$${idx + 5},$${idx + 6},$${idx + 7},$${idx + 8},$${idx + 9},$${idx + 10},$${idx + 11})`
+        );
+        idx += 12;
+        values.push(
+            p.date,
+            p.is_holiday,
+            p.description || null,
+            p.day_mode || 'Normal',
+            p.effective_day_of_week || null,
+            p.allowed_session_types || null,
+            p.allowed_standards || null,
+            p.session_overrides ? JSON.stringify(p.session_overrides) : null,
+            p.cancelled_sessions ? JSON.stringify(p.cancelled_sessions) : '{}',
+            p.leave_standards || '[]',
+            p.cancellation_reason_type || null,
+            p.cancellation_reason_text || null,
+        );
+    }
+    return { placeholders: placeholders.join(','), values };
+}
+
 export const bulkUpsertCalendarPolicies = async (req: Request, res: Response) => {
     const client = await db.getClient();
     try {
@@ -321,27 +348,20 @@ export const bulkUpsertCalendarPolicies = async (req: Request, res: Response) =>
 
         await client.query('BEGIN');
         for (let i = 0; i < entries.length; i += 50) {
-            const chunk = entries.slice(i, i + 50);
-            for (const p of chunk) {
-                await client.query(
-                    `INSERT INTO academic_calendar (date, is_holiday, description, day_mode, effective_day_of_week,
-                     allowed_session_types, allowed_standards, session_overrides, cancelled_sessions, leave_standards,
-                     cancellation_reason_type, cancellation_reason_text)
-                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-                     ON CONFLICT (date) DO UPDATE SET
-                     is_holiday=EXCLUDED.is_holiday, description=EXCLUDED.description, day_mode=EXCLUDED.day_mode,
-                     effective_day_of_week=EXCLUDED.effective_day_of_week, allowed_session_types=EXCLUDED.allowed_session_types,
-                     allowed_standards=EXCLUDED.allowed_standards, session_overrides=EXCLUDED.session_overrides,
-                     cancelled_sessions=EXCLUDED.cancelled_sessions, leave_standards=EXCLUDED.leave_standards,
-                     cancellation_reason_type=EXCLUDED.cancellation_reason_type, cancellation_reason_text=EXCLUDED.cancellation_reason_text`,
-                    [p.date, p.is_holiday, p.description || null, p.day_mode || 'Normal', p.effective_day_of_week || null,
-                     p.allowed_session_types || null, p.allowed_standards || null,
-                     p.session_overrides ? JSON.stringify(p.session_overrides) : null,
-                     p.cancelled_sessions ? JSON.stringify(p.cancelled_sessions) : '{}',
-                     p.leave_standards || '[]',
-                     p.cancellation_reason_type || null, p.cancellation_reason_text || null]
-                );
-            }
+            const { placeholders, values } = buildCalendarChunkParams(entries.slice(i, i + 50));
+            await client.query(
+                `INSERT INTO academic_calendar (date, is_holiday, description, day_mode, effective_day_of_week,
+                 allowed_session_types, allowed_standards, session_overrides, cancelled_sessions, leave_standards,
+                 cancellation_reason_type, cancellation_reason_text)
+                 VALUES ${placeholders}
+                 ON CONFLICT (date) DO UPDATE SET
+                 is_holiday=EXCLUDED.is_holiday, description=EXCLUDED.description, day_mode=EXCLUDED.day_mode,
+                 effective_day_of_week=EXCLUDED.effective_day_of_week, allowed_session_types=EXCLUDED.allowed_session_types,
+                 allowed_standards=EXCLUDED.allowed_standards, session_overrides=EXCLUDED.session_overrides,
+                 cancelled_sessions=EXCLUDED.cancelled_sessions, leave_standards=EXCLUDED.leave_standards,
+                 cancellation_reason_type=EXCLUDED.cancellation_reason_type, cancellation_reason_text=EXCLUDED.cancellation_reason_text`,
+                values
+            );
         }
         await client.query('COMMIT');
         invalidateCalendarCaches();
@@ -367,23 +387,16 @@ export const generateCalendarEntries = async (req: Request, res: Response) => {
         await client.query('BEGIN');
         let inserted = 0;
         for (let i = 0; i < entries.length; i += 50) {
-            const chunk = entries.slice(i, i + 50);
-            for (const p of chunk) {
-                const result = await client.query(
-                    `INSERT INTO academic_calendar (date, is_holiday, description, day_mode, effective_day_of_week,
-                     allowed_session_types, allowed_standards, session_overrides, cancelled_sessions, leave_standards,
-                     cancellation_reason_type, cancellation_reason_text)
-                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-                     ON CONFLICT (date) DO NOTHING`,
-                    [p.date, p.is_holiday, p.description || null, p.day_mode || 'Normal', p.effective_day_of_week || null,
-                     p.allowed_session_types || null, p.allowed_standards || null,
-                     p.session_overrides ? JSON.stringify(p.session_overrides) : null,
-                     p.cancelled_sessions ? JSON.stringify(p.cancelled_sessions) : '{}',
-                     p.leave_standards || '[]',
-                     p.cancellation_reason_type || null, p.cancellation_reason_text || null]
-                );
-                inserted += (result.rowCount || 0);
-            }
+            const { placeholders, values } = buildCalendarChunkParams(entries.slice(i, i + 50));
+            const result = await client.query(
+                `INSERT INTO academic_calendar (date, is_holiday, description, day_mode, effective_day_of_week,
+                 allowed_session_types, allowed_standards, session_overrides, cancelled_sessions, leave_standards,
+                 cancellation_reason_type, cancellation_reason_text)
+                 VALUES ${placeholders}
+                 ON CONFLICT (date) DO NOTHING`,
+                values
+            );
+            inserted += (result.rowCount || 0);
         }
         await client.query('COMMIT');
         invalidateCalendarCaches();

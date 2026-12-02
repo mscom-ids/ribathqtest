@@ -1,4 +1,4 @@
-import api from '@/lib/api'
+import { cachedGet, invalidateCache } from '@/lib/api-cache'
 
 // sessionStorage key for the cached role.
 // Cleared on logout; refreshed on every successful /auth/me response.
@@ -22,15 +22,16 @@ export function clearRoleCache(): void {
     try {
         if (typeof window !== 'undefined') sessionStorage.removeItem(ROLE_CACHE_KEY)
     } catch { /* ignore */ }
+    invalidateCache('/auth/me')
+    invalidateCache('/staff/me')
 }
 
 export async function getUserRole() {
-    // Return the cached role immediately if available; still re-fetches below
-    // so the cache stays fresh, but callers see the value without waiting.
+    // Return the cached role immediately if available; still re-fetches via
+    // shared cachedGet so multiple callers coalesce into one network request.
     const cached = getUserRoleSync()
     if (cached) {
-        // Background refresh — don't await so callers aren't blocked
-        api.get('/auth/me').then(r => {
+        cachedGet('/auth/me', undefined, 30_000).then(r => {
             const fresh = r.data?.user?.role
             if (fresh && fresh !== cached) {
                 try { sessionStorage.setItem(ROLE_CACHE_KEY, fresh) } catch { /* ignore */ }
@@ -40,7 +41,7 @@ export async function getUserRole() {
     }
 
     try {
-        const response = await api.get('/auth/me')
+        const response = await cachedGet('/auth/me', undefined, 30_000)
         if (response.data?.success && response.data?.user?.role) {
             const role: string = response.data.user.role
             try { sessionStorage.setItem(ROLE_CACHE_KEY, role) } catch { /* ignore */ }

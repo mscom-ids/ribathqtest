@@ -3,6 +3,7 @@ import { db } from '../config/db';
 import { getAcademicYearContext } from '../utils/academic-year';
 import { getAcademicYearBounds, resolveStudentReportWindow, studentExitDate } from '../utils/report-window';
 import { calculateCoveredPagesFromLogs } from '../utils/quran-data';
+import { hifzGrade } from '../services/exam-result.service';
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -148,15 +149,16 @@ async function fetchStudentYearlyData(
     ),
     // Exam results for this student (linked to academic year via exam)
     db.query(
-      `SELECT er.id, er.marks_obtained, er.max_marks, er.grade, er.remarks,
-              es.subject_name, e.name AS exam_name, e.department,
+      `SELECT er.id, er.marks_obtained, er.remarks,
+              es.max_marks, es.min_marks, es.name AS subject_name,
+              e.id AS exam_id, e.title AS exam_name, e.department::text AS department,
               e.start_date AS exam_date, e.academic_year_id
        FROM exam_results er
        JOIN exam_subjects es ON es.id = er.subject_id
        JOIN exams e ON e.id = er.exam_id
        WHERE er.student_id = $1
          AND e.start_date >= $2 AND e.start_date <= $3
-       ORDER BY e.start_date ASC, es.subject_name ASC`,
+       ORDER BY e.start_date ASC, es.order_index NULLS LAST, es.name ASC`,
       [studentId, reportStart, reportEnd]
     ),
     // Hifz mentor history during period
@@ -407,32 +409,35 @@ export const getStudentYearlyReport = async (req: Request, res: Response) => {
     const studentId: string = String(req.params.studentId);
     const academicContext = await getAcademicYearContext(db, req.query.academic_year_id);
 
-    // Fetch student
-    const studentRes = await db.query(
-      `SELECT s.adm_no, s.name, s.batch_year, s.standard, s.status, s.photo_url,
-              s.admission_date, s.exit_date, s.comprehensive_details,
-              s.hifz_mentor_id, s.school_mentor_id, s.madrasa_mentor_id,
-              sys.school_standard, sys.school_section,
-              sys.madrasa_standard, sys.madrasa_section,
-              sys.hifz_mentor_id AS snapshot_hifz_mentor_id,
-              sys.status AS snapshot_status,
-              hm.name AS hifz_mentor_name,
-              sm.name AS school_mentor_name,
-              mm.name AS madrasa_mentor_name,
-              ms.madrasa_standard AS madrasa_std_field,
-              s.hifz_standard
-       FROM students s
-       LEFT JOIN student_year_snapshots sys
-              ON sys.student_id = s.adm_no
-             AND sys.academic_year_id = $2
-       LEFT JOIN staff hm ON COALESCE(sys.hifz_mentor_id, s.hifz_mentor_id) = hm.id
-       LEFT JOIN staff sm ON s.school_mentor_id = sm.id
-       LEFT JOIN staff mm ON s.madrasa_mentor_id = mm.id
-       LEFT JOIN student_madrasa_enrollments ms
-              ON ms.student_id = s.adm_no AND ms.academic_year_id = $2
-       WHERE s.adm_no = $1`,
-      [studentId, academicContext.academicYearId]
-    );
+    // Fetch student and academic year bounds in parallel
+    const [studentRes, academicBounds] = await Promise.all([
+      db.query(
+        `SELECT s.adm_no, s.name, s.batch_year, s.standard, s.status, s.photo_url,
+                s.admission_date, s.exit_date, s.comprehensive_details,
+                s.hifz_mentor_id, s.school_mentor_id, s.madrasa_mentor_id,
+                sys.school_standard, sys.school_section,
+                sys.madrasa_standard, sys.madrasa_section,
+                sys.hifz_mentor_id AS snapshot_hifz_mentor_id,
+                sys.status AS snapshot_status,
+                hm.name AS hifz_mentor_name,
+                sm.name AS school_mentor_name,
+                mm.name AS madrasa_mentor_name,
+                ms.madrasa_standard AS madrasa_std_field,
+                s.hifz_standard
+         FROM students s
+         LEFT JOIN student_year_snapshots sys
+                ON sys.student_id = s.adm_no
+               AND sys.academic_year_id = $2
+         LEFT JOIN staff hm ON COALESCE(sys.hifz_mentor_id, s.hifz_mentor_id) = hm.id
+         LEFT JOIN staff sm ON s.school_mentor_id = sm.id
+         LEFT JOIN staff mm ON s.madrasa_mentor_id = mm.id
+         LEFT JOIN student_madrasa_enrollments ms
+                ON ms.student_id = s.adm_no AND ms.academic_year_id = $2
+         WHERE s.adm_no = $1`,
+        [studentId, academicContext.academicYearId]
+      ),
+      getAcademicYearBounds(db, academicContext.academicYearId),
+    ]);
 
     if (studentRes.rows.length === 0) {
       return res.status(404).json({ success: false, error: 'Student not found' });
@@ -445,8 +450,6 @@ export const getStudentYearlyReport = async (req: Request, res: Response) => {
       madrasa_standard: raw.madrasa_standard || raw.madrasa_std_field || raw.madrassa_standard || null,
     };
 
-    // Determine report window
-    const academicBounds = await getAcademicYearBounds(db, academicContext.academicYearId);
     const requestedStart: string = String(Array.isArray(req.query.start_date) ? req.query.start_date[0] : req.query.start_date || academicBounds.start_date || '');
     const requestedEnd: string = String(Array.isArray(req.query.end_date) ? req.query.end_date[0] : req.query.end_date || academicBounds.end_date || '');
 
@@ -531,7 +534,7 @@ export const getStudentYearlyReport = async (req: Request, res: Response) => {
     // Exam results grouped by exam
     const examsByExam = new Map<string, any>();
     for (const result of data.exams) {
-      const key = result.exam_name;
+      const key = result.exam_id || result.exam_name;
       if (!examsByExam.has(key)) {
         examsByExam.set(key, {
           exam_name: result.exam_name,
@@ -543,15 +546,21 @@ export const getStudentYearlyReport = async (req: Request, res: Response) => {
         });
       }
       const exam = examsByExam.get(key);
+      const obtained = Number(result.marks_obtained || 0);
+      const maxMarks = Number(result.max_marks || 0);
+      const minMarks = Number(result.min_marks || 0);
+      const grade = maxMarks > 0
+        ? (obtained < minMarks ? 'F' : hifzGrade((obtained / maxMarks) * 100))
+        : null;
       exam.subjects.push({
         subject_name: result.subject_name,
         marks_obtained: result.marks_obtained,
-        max_marks: result.max_marks,
-        grade: result.grade,
+        max_marks: maxMarks,
+        grade,
         remarks: result.remarks,
       });
-      exam.total_obtained += Number(result.marks_obtained || 0);
-      exam.total_max += Number(result.max_marks || 0);
+      exam.total_obtained += obtained;
+      exam.total_max += maxMarks;
     }
 
     // Mentor history entries (clamped to window)
@@ -704,56 +713,96 @@ export const getClassYearlyReport = async (req: Request, res: Response) => {
       );
     }
 
-    // For each student, compute a quick attendance summary for the year
-    const summaries = await Promise.all(
-      studentsRes.rows.map(async (student: any) => {
-        const exitDate = student.exit_date ? toDateKey(student.exit_date) : studentExitDate(student);
-        const admDate = student.admission_date ? toDateKey(student.admission_date) : null;
-        const effStart = clampDate(requestedStart, admDate, null);
-        const effEnd = clampDate(requestedEnd, null, exitDate);
-        if (effStart > effEnd) {
-          return { ...student, attendance_pct: null, present: null, effective_classes: null, hifz_sessions: null };
-        }
+    // Compute per-student effective windows once, then fetch attendance marks and Hifz counts in bulk.
+    const studentWindows = studentsRes.rows.map((student: any) => {
+      const exitDate = student.exit_date ? toDateKey(student.exit_date) : studentExitDate(student);
+      const admDate = student.admission_date ? toDateKey(student.admission_date) : null;
+      const effStart = clampDate(requestedStart, admDate, null);
+      const effEnd = clampDate(requestedEnd, null, exitDate);
+      return { student, admDate, effStart, effEnd, valid: effStart <= effEnd };
+    });
 
-        // Quick attendance: just count student marks
-        const marksRes = await db.query(
-          `SELECT sam.status, sch.class_type
+    const activeIds = studentWindows.filter(w => w.valid).map(w => w.student.adm_no as string);
+    const minStart = studentWindows.filter(w => w.valid).reduce((min, w) => (w.effStart < min ? w.effStart : min), requestedEnd);
+    const maxEnd = studentWindows.filter(w => w.valid).reduce((max, w) => (w.effEnd > max ? w.effEnd : max), requestedStart);
+    const typeFilter = type === 'madrasa' ? ['madrasa', 'madrassa'] : [type];
+
+    const marksByStudent = new Map<string, Array<{ date: string; status: string }>>();
+    const hifzByStudent = new Map<string, Array<{ date: string; cnt: number }>>();
+
+    if (activeIds.length > 0 && minStart <= maxEnd) {
+      const [marksRes, hifzRes] = await Promise.all([
+        db.query(
+          `SELECT sam.student_id, sam.date::text AS mark_date, sam.status
            FROM student_attendance_marks sam
            JOIN attendance_schedules sch ON sch.id = sam.schedule_id
-           WHERE sam.student_id = $1 AND sam.date >= $2 AND sam.date <= $3`,
-          [student.adm_no, effStart, effEnd]
-        );
-
-        const hifzLogs = type === 'hifz'
-          ? await db.query(
-              `SELECT COUNT(*)::integer AS cnt FROM hifz_logs WHERE student_id = $1 AND entry_date >= $2 AND entry_date <= $3 AND deleted_at IS NULL`,
-              [student.adm_no, effStart, effEnd]
+           WHERE sam.student_id = ANY($1::text[])
+             AND sam.date >= $2 AND sam.date <= $3
+             AND LOWER(COALESCE(sch.class_type, '')) = ANY($4::text[])`,
+          [activeIds, minStart, maxEnd, typeFilter]
+        ),
+        type === 'hifz'
+          ? db.query(
+              `SELECT student_id, entry_date::text AS entry_date, COUNT(*)::integer AS cnt
+               FROM hifz_logs
+               WHERE student_id = ANY($1::text[])
+                 AND entry_date >= $2 AND entry_date <= $3
+                 AND deleted_at IS NULL
+               GROUP BY student_id, entry_date`,
+              [activeIds, minStart, maxEnd]
             )
-          : null;
+          : Promise.resolve(null),
+      ]);
 
-        const typeFilter = type === 'madrasa' ? ['madrasa', 'madrassa'] : [type];
-        const relevant = marksRes.rows.filter((m: any) => typeFilter.includes(String(m.class_type || '').toLowerCase()));
-        const present = relevant.filter((m: any) => ['present', 'late'].includes(String(m.status || '').toLowerCase())).length;
-        const total = relevant.length;
-        const pct = total > 0 ? Math.round((present / total) * 1000) / 10 : null;
+      for (const row of marksRes.rows) {
+        const list = marksByStudent.get(row.student_id) || [];
+        list.push({ date: String(row.mark_date).slice(0, 10), status: String(row.status || '').toLowerCase() });
+        marksByStudent.set(row.student_id, list);
+      }
 
-        return {
-          adm_no: student.adm_no,
-          name: student.name,
-          photo_url: student.photo_url,
-          standard: student.standard,
-          section: student.section,
-          mentor_name: student.hifz_mentor_name || student.school_mentor_name || student.madrasa_mentor_name || null,
-          admission_date: admDate,
-          effective_start: effStart,
-          effective_end: effEnd,
-          present,
-          effective_classes: total,
-          attendance_pct: pct,
-          hifz_sessions: hifzLogs ? Number(hifzLogs.rows[0]?.cnt || 0) : null,
-        };
-      })
-    );
+      if (hifzRes) {
+        for (const row of hifzRes.rows) {
+          const list = hifzByStudent.get(row.student_id) || [];
+          list.push({ date: String(row.entry_date).slice(0, 10), cnt: Number(row.cnt || 0) });
+          hifzByStudent.set(row.student_id, list);
+        }
+      }
+    }
+
+    const summaries = studentWindows.map(({ student, admDate, effStart, effEnd, valid }) => {
+      if (!valid) {
+        return { ...student, attendance_pct: null, present: null, effective_classes: null, hifz_sessions: null };
+      }
+
+      const relevant = (marksByStudent.get(student.adm_no) || [])
+        .filter(m => m.date >= effStart && m.date <= effEnd);
+      const present = relevant.filter(m => m.status === 'present' || m.status === 'late').length;
+      const total = relevant.length;
+      const pct = total > 0 ? Math.round((present / total) * 1000) / 10 : null;
+
+      let hifzSessions: number | null = null;
+      if (type === 'hifz') {
+        hifzSessions = (hifzByStudent.get(student.adm_no) || [])
+          .filter(h => h.date >= effStart && h.date <= effEnd)
+          .reduce((sum, h) => sum + h.cnt, 0);
+      }
+
+      return {
+        adm_no: student.adm_no,
+        name: student.name,
+        photo_url: student.photo_url,
+        standard: student.standard,
+        section: student.section,
+        mentor_name: student.hifz_mentor_name || student.school_mentor_name || student.madrasa_mentor_name || null,
+        admission_date: admDate,
+        effective_start: effStart,
+        effective_end: effEnd,
+        present,
+        effective_classes: total,
+        attendance_pct: pct,
+        hifz_sessions: hifzSessions,
+      };
+    });
 
     res.json({
       success: true,

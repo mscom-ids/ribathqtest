@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import api from "@/lib/api"
+import { cachedGet, invalidateCache } from "@/lib/api-cache"
 import { PersonalLeaveModal } from "@/app/admin/leaves/personal-modal"
 import { InstitutionalExitModal } from "@/app/admin/leaves/institutional-exit-modal"
 import { OutsideStudentsPanel } from "@/app/admin/leaves/tabs/outside-students-panel"
@@ -67,13 +68,32 @@ export default function StaffLeavesPage() {
     const [leaveForExit, setLeaveForExit] = useState<InstitutionalLeave | null>(null)
     const [leaveForEnd, setLeaveForEnd] = useState<StudentLeave | null>(null)
 
-    const fetchLeaves = async () => {
-        setLoading(true)
+    const [institutionalLoaded, setInstitutionalLoaded] = useState(false)
+
+    const fetchInstitutional = async (force = false) => {
         try {
-            const [leavesRes, outsideRes, institutionalRes] = await Promise.allSettled([
-                api.get('/staff/me/leaves'),
-                api.get('/leaves/outside-students'),
-                api.get('/leaves/institutional'),
+            const res = force
+                ? await api.get('/leaves/institutional')
+                : await cachedGet('/leaves/institutional', undefined, 30_000)
+            if (res.data.success) {
+                setInstitutionalWindows(res.data.leaves || [])
+                setInstitutionalLoaded(true)
+            }
+        } catch {
+            // Ignore; panel stays empty if unavailable.
+        }
+    }
+
+    const fetchLeaves = async (force = false) => {
+        setLoading(true)
+        if (force) {
+            invalidateCache('/leaves')
+            invalidateCache('/staff/me/leaves')
+        }
+        try {
+            const [leavesRes, outsideRes] = await Promise.allSettled([
+                force ? api.get('/staff/me/leaves') : cachedGet('/staff/me/leaves', undefined, 15_000),
+                force ? api.get('/leaves/outside-students') : cachedGet('/leaves/outside-students', undefined, 15_000),
             ])
 
             if (leavesRes.status === 'fulfilled' && leavesRes.value.data.success) {
@@ -82,8 +102,8 @@ export default function StaffLeavesPage() {
             if (outsideRes.status === 'fulfilled' && outsideRes.value.data.success) {
                 setOutsideCount(outsideRes.value.data.students?.length || 0)
             }
-            if (institutionalRes.status === 'fulfilled' && institutionalRes.value.data.success) {
-                setInstitutionalWindows(institutionalRes.value.data.leaves || [])
+            if (activeTab === "institutional" || institutionalLoaded) {
+                await fetchInstitutional(force)
             }
 
         } catch {
@@ -98,6 +118,12 @@ export default function StaffLeavesPage() {
         // eslint-disable-next-line react-hooks/set-state-in-effect
         void fetchLeaves()
     }, [])
+
+    useEffect(() => {
+        if (activeTab === "institutional" && !institutionalLoaded) {
+            void fetchInstitutional()
+        }
+    }, [activeTab, institutionalLoaded])
 
     const filtered = leaves.filter(l =>
         l.student?.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -191,7 +217,7 @@ export default function StaffLeavesPage() {
                     <div className="space-y-3">
                         <div className="flex justify-between items-center">
                             <p className="text-xs text-slate-500 dark:text-slate-400">Select an institutional window and record actual student exits.</p>
-                            <Button variant="outline" size="sm" onClick={fetchLeaves} className="gap-2 rounded-lg border-gray-200 dark:border-gray-700">
+                            <Button variant="outline" size="sm" onClick={() => void fetchLeaves(true)} className="gap-2 rounded-lg border-gray-200 dark:border-gray-700">
                                 <RefreshCw className="h-3.5 w-3.5" />
                                 Refresh
                             </Button>
@@ -254,7 +280,7 @@ export default function StaffLeavesPage() {
                         </div>
                         <div className="flex justify-between items-center">
                             <p className="text-xs text-slate-500 dark:text-slate-400">Shows on-campus &amp; internal leaves</p>
-                            <Button variant="outline" size="sm" onClick={fetchLeaves} className="gap-2 rounded-lg border-gray-200 dark:border-gray-700">
+                            <Button variant="outline" size="sm" onClick={() => void fetchLeaves(true)} className="gap-2 rounded-lg border-gray-200 dark:border-gray-700">
                                 <RefreshCw className="h-3.5 w-3.5" />
                                 Refresh
                             </Button>
@@ -274,20 +300,20 @@ export default function StaffLeavesPage() {
                 type="out-campus"
                 open={leaveModalType === 'out-campus'}
                 onOpenChange={(open) => !open && setLeaveModalType(null)}
-                onSuccess={fetchLeaves}
+                onSuccess={() => void fetchLeaves(true)}
             />
             {/* On-Campus Leave Modal */}
             <PersonalLeaveModal
                 type="on-campus"
                 open={leaveModalType === 'on-campus'}
                 onOpenChange={(open) => !open && setLeaveModalType(null)}
-                onSuccess={fetchLeaves}
+                onSuccess={() => void fetchLeaves(true)}
             />
             <InstitutionalExitModal
                 leave={leaveForExit}
                 open={!!leaveForExit}
                 onOpenChange={(open) => !open && setLeaveForExit(null)}
-                onSuccess={fetchLeaves}
+                onSuccess={() => void fetchLeaves(true)}
             />
             {leaveForEnd && (
                 <RecordReturnModal
@@ -296,7 +322,7 @@ export default function StaffLeavesPage() {
                     purpose="end-on-campus"
                     open={!!leaveForEnd}
                     onOpenChange={(open) => !open && setLeaveForEnd(null)}
-                    onSuccess={fetchLeaves}
+                    onSuccess={() => void fetchLeaves(true)}
                 />
             )}
         </div>

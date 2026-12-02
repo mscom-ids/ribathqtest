@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Checkbox } from "@/components/ui/checkbox"
 import api from "@/lib/api"
+import { cachedGet, invalidateCache } from "@/lib/api-cache"
 import { toast } from "sonner"
 
 type Student = {
@@ -50,7 +51,7 @@ export function AssignStudentsModal({
 
     const loadStaff = async () => {
         try {
-            const res = await api.get('/delegations/assignable-mentors')
+            const res = await cachedGet('/delegations/assignable-mentors', undefined, 5 * 60_000)
             if (res.data.success) {
                 // Filter out self
                 setStaffList((res.data.mentors || []).filter((s: any) => s.id !== currentStaffId))
@@ -64,7 +65,7 @@ export function AssignStudentsModal({
 
     const loadMyRequests = async () => {
         try {
-            const res = await api.get('/delegations/my-requests')
+            const res = await cachedGet('/delegations/my-requests', undefined, 30_000)
             if (res.data.success && res.data.requests.length > 0) {
                 // If studentId is provided, look for a request for this specific student
                 // If not, look for a class-wide request (where student_id is null)
@@ -95,6 +96,7 @@ export function AssignStudentsModal({
         try {
             const res = await api.delete(`/delegations/revoke/${pendingRequest.id}`)
             if (res.data.success) {
+                invalidateCache('/delegations/my-requests')
                 toast.success("Assignment revoked successfully")
                 setPendingRequest(null)
                 setSelectedStaff("")
@@ -124,15 +126,16 @@ export function AssignStudentsModal({
                 if (!res.data.success) throw new Error(res.data.error || "Failed to send request")
             } else {
                 // Individual requests for each student
-                for (const sid of selectedStudentIds) {
-                    await api.post('/delegations/request', {
+                await Promise.all(selectedStudentIds.map(sid =>
+                    api.post('/delegations/request', {
                         to_staff_id: selectedStaff,
                         student_id: sid,
                         reason
                     })
-                }
+                ))
             }
             
+            invalidateCache('/delegations/my-requests')
             toast.success("Assignment request(s) sent successfully")
             setOpen(false)
             setReason("")

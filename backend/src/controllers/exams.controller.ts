@@ -2,7 +2,14 @@ import { Request, Response } from 'express';
 import { db } from '../config/db';
 import { getAcademicYearContext } from '../utils/academic-year';
 import { randomUUID } from 'crypto';
-import { portalSlug } from '../services/exam-portal.service';
+import { parseResultGroupInput, PortalError, portalSlug } from '../services/exam-portal.service';
+
+const VALID_DEPARTMENTS: Record<string, 'Hifz' | 'School' | 'Madrassa'> = {
+    hifz: 'Hifz',
+    school: 'School',
+    madrassa: 'Madrassa',
+    madrasa: 'Madrassa',
+};
 
 // --- Global Exams ---
 
@@ -30,14 +37,39 @@ export const getExams = async (req: Request, res: Response) => {
 export const createExam = async (req: Request, res: Response) => {
     try {
         const { title, department, type, start_date, end_date, is_active } = req.body;
-        if (!String(title || '').trim() || !start_date || (end_date && end_date < start_date)) return res.status(400).json({success:false,error:'Provide an exam name and valid dates.'});
+        const normalizedDept = VALID_DEPARTMENTS[String(department || '').trim().toLowerCase()];
+        const normalizedType = type ? VALID_DEPARTMENTS[String(type).trim().toLowerCase()] : normalizedDept;
+        if (!String(title || '').trim() || !start_date || (end_date && end_date < start_date)) {
+            return res.status(400).json({ success: false, error: 'Provide an exam name and valid dates.' });
+        }
+        if (!normalizedDept || !normalizedType) {
+            return res.status(400).json({ success: false, error: 'Choose a valid department (Hifz, School, or Madrassa).' });
+        }
         const examId = randomUUID();
-        
-        const result = await db.query(
-            `INSERT INTO exams (id, title, department, type, start_date, end_date, is_active, portal_slug)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
-            [examId, title.trim(), department, type || department, start_date, end_date || null, is_active ?? true, String(department).toLowerCase() === 'hifz' ? portalSlug(title, examId) : null]
-        );
+        const slug = normalizedDept === 'Hifz' ? portalSlug(title, examId) : null;
+        const hasAcademicYearCol = (await db.query(
+            `SELECT 1 FROM information_schema.columns
+             WHERE table_schema = 'public' AND table_name = 'exams' AND column_name = 'academic_year_id'`
+        )).rows.length > 0;
+        let academicYearId: string | null = null;
+        if (hasAcademicYearCol) {
+            try {
+                academicYearId = (await getAcademicYearContext(db, req.body?.academic_year_id)).academicYearId;
+            } catch {
+                academicYearId = null;
+            }
+        }
+        const result = hasAcademicYearCol
+            ? await db.query(
+                `INSERT INTO exams (id, title, department, type, start_date, end_date, is_active, portal_slug, academic_year_id)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+                [examId, title.trim(), normalizedDept, normalizedType, start_date, end_date || null, is_active ?? true, slug, academicYearId]
+            )
+            : await db.query(
+                `INSERT INTO exams (id, title, department, type, start_date, end_date, is_active, portal_slug)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+                [examId, title.trim(), normalizedDept, normalizedType, start_date, end_date || null, is_active ?? true, slug]
+            );
         
         res.status(201).json({ success: true, exam: result.rows[0] });
     } catch (err) {
@@ -74,11 +106,17 @@ export const updateExamStatus = async (req: Request, res: Response) => {
     try {
         const { id } = req.params;
         const { is_active } = req.body;
+        if (typeof is_active !== 'boolean') {
+            return res.status(400).json({ success: false, error: 'is_active must be a boolean' });
+        }
         
         const result = await db.query(
             'UPDATE exams SET is_active = $1 WHERE id = $2 RETURNING *',
             [is_active, id]
         );
+        if (result.rows.length === 0) {
+            return res.status(404).json({ success: false, error: 'Exam not found' });
+        }
         
         res.json({ success: true, exam: result.rows[0] });
     } catch (err) {
@@ -124,8 +162,13 @@ export const addSubject = async (req: Request, res: Response) => {
         const max = Number(max_marks);
         const min = Number(min_marks);
         const cleanStandard = String(standard || '').trim();
-        if (!cleanName || !cleanStandard || !Number.isFinite(max) || max <= 0 || !Number.isFinite(min) || min < 0 || min > max) {
-            return res.status(400).json({ success: false, error: 'Subject, standard, maximum marks, and a valid pass mark are required' });
+        if (!cleanName || !cleanStandard || !Number.isInteger(max) || max <= 0 || !Number.isInteger(min) || min < 0 || min > max) {
+            return res.status(400).json({ success: false, error: 'Subject, standard, whole-number maximum marks, and a valid pass mark are required' });
+        }
+        const groupConfig = parseResultGroupInput(req.body, max);
+        const examExists = await db.query('SELECT 1 FROM exams WHERE id = $1', [id]);
+        if (!examExists.rows.length) {
+            return res.status(404).json({ success: false, error: 'Exam not found' });
         }
         const duplicate = await db.query(
             'SELECT 1 FROM exam_subjects WHERE exam_id = $1 AND LOWER(name) = LOWER($2) AND standard = $3',
@@ -134,14 +177,44 @@ export const addSubject = async (req: Request, res: Response) => {
         if (duplicate.rows.length) {
             return res.status(409).json({ success: false, error: `${cleanName} is already configured for ${cleanStandard}` });
         }
-        const result = await db.query(
-            `INSERT INTO exam_subjects (exam_id, name, max_marks, min_marks, standard)
-             VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-            [id, cleanName, max, min, cleanStandard]
+        const cols = await db.query(
+            `SELECT column_name FROM information_schema.columns
+             WHERE table_schema = 'public' AND table_name = 'exam_subjects' AND column_name IN ('result_group', 'result_component_min_marks')`
         );
+        const hasGroupCols = cols.rows.some(r => r.column_name === 'result_group');
+        const hasComponentCol = cols.rows.some(r => r.column_name === 'result_component_min_marks');
+        if (hasGroupCols && groupConfig.result_group) {
+            const sibling = await db.query(
+                'SELECT result_group_min_marks FROM exam_subjects WHERE exam_id = $1 AND standard = $2 AND result_group = $3 LIMIT 1',
+                [id, cleanStandard, groupConfig.result_group]
+            );
+            if (sibling.rows.length && Number(sibling.rows[0].result_group_min_marks) !== groupConfig.result_group_min_marks) {
+                return res.status(400).json({ success: false, error: `Other subjects in "${groupConfig.result_group}" for ${cleanStandard} use group pass mark ${sibling.rows[0].result_group_min_marks}.` });
+            }
+        }
+        const result = hasGroupCols && hasComponentCol
+            ? await db.query(
+                `INSERT INTO exam_subjects (exam_id, name, max_marks, min_marks, standard, result_group, result_group_min_marks, result_component_min_marks)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+                [id, cleanName, max, min, cleanStandard, groupConfig.result_group, groupConfig.result_group_min_marks, groupConfig.result_component_min_marks]
+            )
+            : hasGroupCols
+            ? await db.query(
+                `INSERT INTO exam_subjects (exam_id, name, max_marks, min_marks, standard, result_group, result_group_min_marks)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+                [id, cleanName, max, min, cleanStandard, groupConfig.result_group, groupConfig.result_group_min_marks]
+            )
+            : await db.query(
+                `INSERT INTO exam_subjects (exam_id, name, max_marks, min_marks, standard)
+                 VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+                [id, cleanName, max, min, cleanStandard]
+            );
         
         res.status(201).json({ success: true, subject: result.rows[0] });
     } catch (err) {
+        if (err instanceof PortalError) {
+            return res.status(err.status).json({ success: false, error: err.message });
+        }
         console.error('Error adding subject:', err);
         res.status(500).json({ success: false, error: 'Failed to add subject' });
     }
@@ -151,7 +224,10 @@ export const deleteSubject = async (req: Request, res: Response) => {
     try {
         const { subject_id } = req.params;
         
-        await db.query('DELETE FROM exam_subjects WHERE id = $1', [subject_id]);
+        const result = await db.query('DELETE FROM exam_subjects WHERE id = $1 RETURNING id', [subject_id]);
+        if (!result.rows.length) {
+            return res.status(404).json({ success: false, error: 'Subject not found' });
+        }
         
         res.json({ success: true });
     } catch (err) {
@@ -189,18 +265,21 @@ export const upsertExamMarks = async (req: Request, res: Response) => {
         const { updates } = req.body; // Array of marks
         
         if (!Array.isArray(updates) || updates.length === 0) {
-            return res.status(400).json({ success: false, error: 'At least one mark is required' });
+            return res.status(400).json({ success: false, error: 'At least one mark update is required' });
         }
         const client = await db.getClient();
         try {
             await client.query('BEGIN');
 
             // Serialize manual marking with portal submission and administrative changes.
-            await client.query('SELECT id FROM exams WHERE id=$1 FOR UPDATE', [id]);
+            const examRow = (await client.query('SELECT id, is_active FROM exams WHERE id=$1 FOR UPDATE', [id])).rows[0];
+            if (!examRow) throw new PortalError('Exam not found', 404);
+            if (!examRow.is_active) throw new PortalError('Exam is completed. Reopen the exam before editing marks.', 423);
+
             const portalRows = await client.query(`SELECT 1 FROM exam_portal_allocations a JOIN exam_subjects s ON s.exam_id=a.exam_id
                 WHERE a.exam_id=$1 AND s.question_count IS NOT NULL AND a.student_id=ANY($2::text[]) AND s.id=ANY($3::uuid[]) LIMIT 1`,
                 [id, updates.map((u:any)=>u.student_id), updates.map((u:any)=>u.subject_id)]);
-            if (portalRows.rows.length) throw new Error('Use the examiner portal to enter these question marks. Results appear here after final submission.');
+            if (portalRows.rows.length) throw new PortalError('Use the examiner portal to enter these question marks. Results appear here after final submission.', 409);
 
             const subjectIds = [...new Set(updates.map((u: any) => u.subject_id))];
             const subjectResult = await client.query(
@@ -208,29 +287,70 @@ export const upsertExamMarks = async (req: Request, res: Response) => {
                 [id, subjectIds]
             );
             const subjectMap = new Map(subjectResult.rows.map(row => [row.id, row]));
-            if (subjectMap.size !== subjectIds.length) throw new Error('One or more subjects do not belong to this exam');
-            
+            if (subjectMap.size !== subjectIds.length) throw new PortalError('One or more subjects do not belong to this exam', 400);
+
+            const academicContext = await getAcademicYearContext(client);
+            const studentIds = [...new Set(updates.map((u: any) => String(u.student_id || '').trim()).filter(Boolean))];
+            const placementResult = await client.query(
+                `SELECT student_id, standard FROM academic_student_placements
+                 WHERE academic_year_id = $1 AND status = 'active' AND student_id = ANY($2::text[])`,
+                [academicContext.academicYearId, studentIds]
+            );
+            const activePlacements = new Set(placementResult.rows.map(r => `${r.student_id}::${r.standard}`));
+
+            const toDelete: { studentId: string; subjectId: string }[] = [];
+            const toUpsert: { studentId: string; subjectId: string; marks: number; remarks: string | null }[] = [];
             for (const update of updates) {
                 const subject = subjectMap.get(update.subject_id);
+                const studentId = String(update.student_id || '').trim();
+                if (!studentId || !activePlacements.has(`${studentId}::${subject.standard}`)) {
+                    throw new PortalError('Student is not actively placed in the subject standard', 400);
+                }
+                const shouldClear = update.clear === true || update.marks_obtained === null || update.marks_obtained === '';
+                if (shouldClear) {
+                    toDelete.push({ studentId, subjectId: update.subject_id });
+                    continue;
+                }
                 const marks = Number(update.marks_obtained);
                 if (!Number.isFinite(marks) || marks < 0 || marks > Number(subject.max_marks)) {
-                    throw new Error(`Marks must be between 0 and ${subject.max_marks}`);
+                    throw new PortalError(`Marks must be between 0 and ${subject.max_marks}`, 400);
                 }
-                const placement = await client.query(
-                    `SELECT 1 FROM academic_student_placements
-                     WHERE student_id = $1 AND standard = $2 AND status = 'active' LIMIT 1`,
-                    [update.student_id, subject.standard]
+                toUpsert.push({
+                    studentId,
+                    subjectId: update.subject_id,
+                    marks,
+                    remarks: update.remarks ? String(update.remarks) : null,
+                });
+            }
+
+            if (toDelete.length) {
+                await client.query(
+                    `DELETE FROM exam_results er
+                     USING unnest($2::text[], $3::uuid[]) AS t(student_id, subject_id)
+                     WHERE er.exam_id = $1 AND er.student_id = t.student_id AND er.subject_id = t.subject_id`,
+                    [id, toDelete.map(r => r.studentId), toDelete.map(r => r.subjectId)]
                 );
-                if (!placement.rows.length) throw new Error('Student is not actively placed in the subject standard');
+            }
+            if (toUpsert.length) {
+                const graderId = (req as any).user?.profile_id || null;
                 await client.query(
                     `INSERT INTO exam_results (exam_id, subject_id, student_id, marks_obtained, remarks, grader_id)
-                     VALUES ($1, $2, $3, $4, $5, $6)
-                     ON CONFLICT (student_id, subject_id) 
-                     DO UPDATE SET 
+                     SELECT $1, t.subject_id, t.student_id, t.marks_obtained, t.remarks, $6
+                     FROM unnest($2::uuid[], $3::text[], $4::numeric[], $5::text[]) AS t(subject_id, student_id, marks_obtained, remarks)
+                     ON CONFLICT (student_id, subject_id)
+                     DO UPDATE SET
                         marks_obtained = EXCLUDED.marks_obtained,
                         remarks = EXCLUDED.remarks,
-                        grader_id = EXCLUDED.grader_id`,
-                    [id, update.subject_id, update.student_id, marks, update.remarks || null, update.grader_id || null]
+                        grader_id = EXCLUDED.grader_id,
+                        updated_at = now()`,
+                    [
+                        id,
+                        toUpsert.map(r => r.subjectId),
+                        toUpsert.map(r => r.studentId),
+                        toUpsert.map(r => r.marks),
+                        toUpsert.map(r => r.remarks),
+                        graderId,
+                    ]
                 );
             }
             
@@ -243,25 +363,46 @@ export const upsertExamMarks = async (req: Request, res: Response) => {
             client.release();
         }
     } catch (err: any) {
+        if (err instanceof PortalError) {
+            return res.status(err.status).json({ success: false, error: err.message });
+        }
         console.error('Error upserting exam marks:', err);
-        res.status(400).json({ success: false, error: err?.message || 'Failed to save marks' });
+        res.status(500).json({ success: false, error: 'Failed to save marks' });
     }
 };
 
 export const getStudentsForExamMarks = async (req: Request, res: Response) => {
     try {
         const { department, standard } = req.query;
-        if (req.query.exam_id) {
-            const roster = await db.query(`SELECT student_id AS adm_no,student_name AS name,standard FROM exam_portal_allocations WHERE exam_id=$1 AND ($2::text IS NULL OR standard=$2) ORDER BY student_name`, [req.query.exam_id, standard && standard !== 'all' ? standard : null]);
-            const allocated = await db.query('SELECT 1 FROM exam_portal_allocations WHERE exam_id=$1 LIMIT 1',[req.query.exam_id]);
-            if (allocated.rows.length) return res.json({success:true,students:roster.rows});
-        }
-        const academicContext = await getAcademicYearContext(db, req.query.academic_year_id);
-        
         let stdColumn = 'standard';
         if (department === 'school') stdColumn = 'school_standard';
         else if (department === 'hifz') stdColumn = 'hifz_standard';
         else if (department === 'madrassa') stdColumn = 'madrassa_standard';
+
+        if (req.query.exam_id) {
+            const roster = await db.query(
+                `SELECT a.student_id AS adm_no, a.student_name AS name, a.standard,
+                        EXISTS(SELECT 1 FROM exam_portal_allocations any_alloc WHERE any_alloc.exam_id = $1) AS has_roster
+                 FROM exam_portal_allocations a
+                 WHERE a.exam_id = $1 AND ($2::text IS NULL OR a.standard = $2)
+                 ORDER BY a.student_name`,
+                [req.query.exam_id, standard && standard !== 'all' ? standard : null]
+            );
+            if (roster.rows.length) {
+                return res.json({
+                    success: true,
+                    students: roster.rows.map(({ adm_no, name, standard: rowStd }) => ({
+                        adm_no,
+                        name,
+                        standard: rowStd,
+                        [stdColumn]: rowStd,
+                    })),
+                });
+            }
+            const hasAny = await db.query('SELECT 1 FROM exam_portal_allocations WHERE exam_id = $1 LIMIT 1', [req.query.exam_id]);
+            if (hasAny.rows.length) return res.json({ success: true, students: [] });
+        }
+        const academicContext = await getAcademicYearContext(db, req.query.academic_year_id);
         
         // Fetch active students based on active year standard placements
         let query = `

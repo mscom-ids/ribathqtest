@@ -56,21 +56,27 @@ function getReportRange() {
 
 function buildWarmupTasks(): WarmupTask[] {
     const dates = getReportRange()
+    const notificationsEnabled = process.env.NEXT_PUBLIC_ENABLE_ADMIN_NOTIFICATIONS === "true"
 
-    return [
+    const tasks: WarmupTask[] = [
         { url: "/students/counts", ttlMs: 60_000 },
         { url: "/students", params: { light: "true", status: "active", limit: 15, offset: 0, sort: "name", count: "false" }, ttlMs: 60_000 },
         { url: "/staff", ttlMs: 5 * 60_000 },
-        { url: "/events", ttlMs: 60_000 },
         { url: "/classes/academic-years", ttlMs: 5 * 60_000 },
         { url: "/attendance/schedules", ttlMs: 5 * 60_000 },
         { url: "/attendance/breaks", ttlMs: 5 * 60_000 },
         { url: "/leaves/outside-students", ttlMs: 30_000 },
         { url: "/attendance/daily-stats", params: { start_date: dates.today, end_date: dates.today }, ttlMs: 30_000 },
-        { url: "/chat/conversations", ttlMs: 60_000 },
-        { url: "/delegations/admin/all", params: { pending_only: "true", limit: 5 }, ttlMs: 60_000 },
         { url: "/access-control/mentor-policies", ttlMs: 60_000 },
     ]
+    if (notificationsEnabled) {
+        tasks.push(
+            { url: "/events", ttlMs: 60_000 },
+            { url: "/chat/conversations", ttlMs: 60_000 },
+            { url: "/delegations/admin/all", params: { pending_only: "true", limit: 5 }, ttlMs: 60_000 },
+        )
+    }
+    return tasks
 }
 
 function shouldSkipWarmup(pathname?: string | null) {

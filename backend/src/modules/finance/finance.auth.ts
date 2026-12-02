@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response } from 'express';
 import { db } from '../../config/db';
 import { moneyToPaise } from '../../utils/finance-money';
+import { cachedResult, makeCacheKey } from '../../utils/server-cache';
 import {
     FinanceActor,
     FinanceCapability,
@@ -28,18 +29,27 @@ export async function resolveFinanceActor(req: Request): Promise<FinanceActor> {
     const userId = typeof user.id === 'string' && user.id.trim() ? user.id.trim() : null;
     const profileId = typeof user.profile_id === 'string' && user.profile_id.trim() ? user.profile_id.trim() : null;
     const email = typeof user.email === 'string' && user.email.trim() ? user.email.trim() : null;
+    const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    const staffUuid = userId && uuidPattern.test(userId) ? userId : null;
+    const profileUuid = profileId && uuidPattern.test(profileId) ? profileId : null;
 
-    const result = await db.query(
-        `SELECT id, role, name, email, is_active
-         FROM staff
-         WHERE ($1::text IS NOT NULL AND id::text = $1::text)
-            OR ($2::text IS NOT NULL AND profile_id::text = $2::text)
-            OR ($3::text IS NOT NULL AND lower(email) = lower($3::text))
-         ORDER BY CASE WHEN id::text = $1::text THEN 0 ELSE 1 END
-         LIMIT 1`,
-        [userId, profileId, email],
+    const staff = await cachedResult(
+        makeCacheKey('finance:actor:', { staffUuid: staffUuid || '', profileUuid: profileUuid || '', email: (email || '').toLowerCase() }),
+        30_000,
+        async () => {
+            const result = await db.query(
+                `SELECT id, role, name, email, is_active
+                 FROM staff
+                 WHERE ($1::uuid IS NOT NULL AND id = $1::uuid)
+                    OR ($2::uuid IS NOT NULL AND profile_id = $2::uuid)
+                    OR ($3::text IS NOT NULL AND lower(email) = lower($3::text))
+                 ORDER BY CASE WHEN ($1::uuid IS NOT NULL AND id = $1::uuid) THEN 0 ELSE 1 END
+                 LIMIT 1`,
+                [staffUuid, profileUuid, email],
+            );
+            return result.rows[0] || null;
+        },
     );
-    const staff = result.rows[0];
     if (!staff) throw new FinanceError(403, 'A current staff profile is required.', 'STAFF_PROFILE_REQUIRED');
 
     const role = normalizeFinanceRole(staff.role);

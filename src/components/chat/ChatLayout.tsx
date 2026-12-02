@@ -90,7 +90,7 @@ export default function ChatLayout({ isAdmin }: { isAdmin: boolean }) {
 
     // ── Fetch my staff ID once ───────────────────────────────────────────────
     useEffect(() => {
-        api.get('/staff/me').then(res => {
+        cachedGet('/staff/me', undefined, 60_000).then(res => {
             if (res.data.success) setMyStaffId(res.data.staff.id)
         }).catch(() => {})
     }, [])

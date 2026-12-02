@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import api from "@/lib/api"
+import { cachedGet } from "@/lib/api-cache"
 
 type EligibleStudent = {
     adm_no: string
@@ -54,7 +55,7 @@ export function InstitutionalModal({ open, onOpenChange, onSuccess }: { open: bo
         if (open) {
             const fetchStudents = async () => {
                 try {
-                    const res = await api.get('/leaves/eligible-students')
+                    const res = await cachedGet('/leaves/eligible-students', undefined, 30_000)
                     if (res.data.success) {
                         // filter out those currently outside
                         setAllStudents(res.data.students.filter((s: EligibleStudent) => !s.is_outside))
