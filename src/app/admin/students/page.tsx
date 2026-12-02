@@ -606,7 +606,8 @@ return () => window.clearTimeout(timeout)
                     </p>
                 </div>
                 {!isPrincipalPortal && (
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <Button variant="outline" asChild><Link href="/admin/students/guardian-access">Guardian Access</Link></Button>
                         <button
                             onClick={handleExportExcel}
                             disabled={exportLoading}

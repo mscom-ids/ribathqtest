@@ -51,6 +51,7 @@ mockModule('../backend/src/config/db', {
             if (sql.includes('FROM exam_results er')) return { rows: examRows };
             if (sql.includes('FROM hifz_logs')) return { rows: [] };
             if (sql.includes('FROM students s')) {
+                if (params.length === 1 && params[0] === 'PARENT-Z') return { rows: [{ ...roster[0], hifz_standard: 'Hifz' }] };
                 if (sql.includes('s.dob')) {
                     assert(sql.includes('COALESCE(sys.hifz_mentor_id, s.hifz_mentor_id)'));
                     assert.deepEqual(params, ['PARENT-Z', academicYearId]);
@@ -74,7 +75,7 @@ const { getParentDashboard } = require('../backend/src/controllers/parent.contro
 const { calculateBulkMonthlyReport } = require('../backend/src/controllers/hifz.controller');
 const { invalidateCacheByPrefix } = require('../backend/src/utils/server-cache');
 
-async function call(handler, query, user) {
+async function call(handler, query, user, expectedStatus = 200) {
     let response;
     let status = 200;
     const res = {
@@ -82,8 +83,8 @@ async function call(handler, query, user) {
         json(value) { response = value; return res; },
     };
     await handler({ query, user }, res);
-    assert.equal(status, 200, JSON.stringify(response));
-    assert.equal(response.success, true);
+    assert.equal(status, expectedStatus, JSON.stringify(response));
+    assert.equal(response.success, expectedStatus === 200);
     return response;
 }
 
@@ -110,7 +111,7 @@ async function main() {
         const mentor = await call(calculateBulkMonthlyReport, { month: '2026-11', mentor_id: mentorId });
         const ranked = [...mentor.reports].sort((a, b) => b.totalPoints - a.totalPoints || a.name.localeCompare(b.name));
         const own = ranked.find(report => report.adm_no === 'PARENT-Z');
-        assert.deepEqual(hidden.class_rank, { rank: 3, total_students: 3 }, 'Class rank follows mentor points and name order within a tie');
+        assert.equal(hidden.class_rank, null, 'Class rank stays hidden outside checkpoint dates');
         assert.equal(hidden.hifz_report.summary.points.totalPoints, own.totalPoints);
         assert(own.grade, 'The parent release gate leaves the cached mentor grade available');
         assert.equal(hidden.students, undefined, 'Peer records stay out of the parent response');
@@ -124,9 +125,52 @@ async function main() {
         assert.equal(revealed.reports.find(report => report.report_month === '2026-10-01').grade, null);
 
         assert.equal((await dashboard('2026-10')).hifz_report.grade_visible, true, 'Past months remain released');
-        const future = await dashboard('2026-12');
-        assert.equal(future.hifz_report.summary.grade, null, 'Future months remain pending');
-        assert.equal(future.hifz_report.summary.points.grade, null);
+        assert.equal((await dashboard('2026-06')).period.month, '2026-06', 'June 2026 is the first available month');
+        for (const unavailable of ['2026-05', '2026-12', '2026-13']) {
+            await call(getParentDashboard, { month: unavailable }, { studentId: 'PARENT-Z' }, 400);
+        }
+        mock.timers.setTime(Date.parse('2026-11-30T18:30:00Z'));
+        const december = await call(getParentDashboard, {}, { studentId: 'PARENT-Z' });
+        assert.equal(december.period.month, '2026-12', 'The current month rolls over at midnight in India');
+        assert.equal(december.hifz_report.summary.grade, null);
+
+        for (const [month, days] of [
+            ['2026-11', [10, 20, 29, 30]],
+            ['2026-12', [10, 20, 30, 31]],
+            ['2027-02', [10, 20, 27, 28]],
+            ['2028-02', [10, 20, 28, 29]],
+        ]) {
+            for (const day of [...days, days[2] - 1]) {
+                const date = `${month}-${day}`;
+                mock.timers.setTime(Date.parse(`${date}T12:00:00+05:30`));
+                const assessment = await call(getParentDashboard, { month, view: 'assessment' }, { studentId: 'PARENT-Z' });
+                if (days.includes(day)) {
+                    assert.deepEqual(assessment.class_rank, { rank: 3, total_students: 3, points: assessment.points.totalPoints }, date);
+                } else {
+                    assert.equal(assessment.class_rank, null, date);
+                }
+                assert.equal(assessment.attendance, undefined, 'Assessment leaves attendance for the overview request');
+            }
+        }
+        const overview = await call(getParentDashboard, { month: '2028-02', view: 'overview' }, { studentId: 'PARENT-Z' });
+        assert.equal(overview.hifz_report.summary.points, null);
+        assert(overview.attendance, 'Overview can return attendance independently of assessment');
+        for (const [view, field, allowedReads] of [
+            ['home', 'leave_days', /applicable_leaves|exam_results/],
+            ['attendance', 'attendance', /attendance|institutional_leaves/],
+            ['hifz', 'hifz_report', /hifz_logs|monthly_reports/],
+            ['exams', 'exams', /exam_results/],
+            ['profile', 'student', /FROM students s/],
+        ]) {
+            const from = queries.length;
+            const section = await call(getParentDashboard, { month: '2028-02', view }, { studentId: 'PARENT-Z' });
+            assert.equal(section.student_id, 'PARENT-Z');
+            assert(field in section, view);
+            assert(queries.slice(from).every(({ sql }) => allowedReads.test(sql) || sql.includes('FROM students s')), view);
+            assert(!queries.slice(from).some(({ sql }) => sql.includes("mode = 'New Verses'")), 'Section requests skip lifetime logs');
+            assert.equal(section.hifz_report?.summary.points ?? null, null);
+        }
+        mock.timers.setTime(Date.parse('2026-11-16T00:00:00+05:30'));
 
         mentorId = null;
         invalidateCacheByPrefix('hifz:monthly-calculate');

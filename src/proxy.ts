@@ -35,7 +35,7 @@ function decodeTokenRole(tokenValue: string): string | null {
   try {
     const payloadBase64 = tokenValue.split('.')[1];
     if (!payloadBase64) return null;
-    const decoded = JSON.parse(atob(payloadBase64));
+    const decoded = JSON.parse(atob(payloadBase64.replace(/-/g, '+').replace(/_/g, '/')));
     return decoded.role || null;
   } catch {
     return null;
@@ -82,6 +82,10 @@ export async function proxy(request: NextRequest) {
   const parentHost = isParentPortalHost(getRequestHost(request));
   const isInternalParentPath =
     currentPath === '/parent' || currentPath.startsWith('/parent/');
+
+  if (currentPath === '/activate') {
+    return parentHost ? NextResponse.next() : NextResponse.redirect(getParentPortalUrl(request, '/activate'));
+  }
 
   if (parentHost) {
     if (isInternalParentPath) {

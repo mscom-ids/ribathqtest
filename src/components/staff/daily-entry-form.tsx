@@ -17,6 +17,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import api from "@/lib/api"
 import { cachedGet } from "@/lib/api-cache"
+import { getStaffPortalBase } from "@/lib/portal-paths"
 import { cn } from "@/lib/utils"
 import { SURAH_LIST } from "@/lib/data/surah-list"
 type Surah = { id: number; name: string; totalVerses: number };
@@ -661,7 +662,7 @@ export default function DailyEntryForm({ studentId }: { studentId: string }) {
         return (
             <div className="p-4 max-w-lg mx-auto pb-20">
                 <div className="flex items-center mb-4">
-                    <Button variant="ghost" size="icon" onClick={() => router.back()} className="h-8 w-8">
+                    <Button variant="ghost" size="icon" onClick={() => router.push(getStaffPortalBase())} className="h-8 w-8">
                         <ArrowLeft className="w-4 h-4" />
                     </Button>
                     <h1 className="ml-2 text-lg font-bold text-slate-800 dark:text-slate-100">{student?.name || "Student"}</h1>
@@ -673,7 +674,7 @@ export default function DailyEntryForm({ studentId }: { studentId: string }) {
                         Hifz records cannot be added for students who are outside the institution.
                         Please wait until the student returns.
                     </p>
-                    <Button variant="outline" onClick={() => router.back()} className="mt-2 border-orange-300 text-orange-700 hover:bg-orange-100">
+                    <Button variant="outline" onClick={() => router.push(getStaffPortalBase())} className="mt-2 border-orange-300 text-orange-700 hover:bg-orange-100">
                         Go Back
                     </Button>
                 </div>
@@ -684,7 +685,7 @@ export default function DailyEntryForm({ studentId }: { studentId: string }) {
     return (
         <div className="p-4 max-w-lg mx-auto pb-20">
             <div className="flex items-center mb-4">
-                <Button variant="ghost" size="icon" onClick={() => router.back()} className="h-8 w-8">
+                <Button variant="ghost" size="icon" onClick={() => router.push(getStaffPortalBase())} className="h-8 w-8">
                     <ArrowLeft className="w-4 h-4" />
                 </Button>
                 <h1 className="ml-2 text-lg font-bold text-slate-800 dark:text-slate-100">{student?.name || "Loading..."}</h1>

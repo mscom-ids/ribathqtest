@@ -2,7 +2,7 @@ import "server-only"
 
 import { NextRequest, NextResponse } from "next/server"
 
-function getBackendApiBase() {
+export function getBackendApiBase() {
     const configuredUrl = (
         process.env.BACKEND_API_URL ||
         process.env.NEXT_PUBLIC_API_URL ||
@@ -60,7 +60,7 @@ export async function proxyParentApiRequest(
             headers: responseHeaders,
         })
     } catch (error) {
-        console.error("[parent-api-proxy]", error)
+        if (!request.signal.aborted) console.error("[parent-api-proxy]", error)
         return NextResponse.json(
             {
                 success: false,

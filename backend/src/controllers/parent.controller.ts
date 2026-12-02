@@ -9,8 +9,10 @@ import {
 } from '../utils/attendance-report';
 import { calculatePages, getSurahId, calculateCoveredPagesFromLogs } from '../utils/quran-data';
 import { countCompletedJuz } from '../utils/quran-juz';
+import { parentPortrait, parentPortraitVerses } from '../utils/parent-portrait';
 import { getAcademicYearContext } from '../utils/academic-year';
 import { getCalculatedMonthlyReports } from './hifz.controller';
+import { getGuardianChildren, getGuardianSession } from './guardian.controller';
 import { evaluateStudentResult } from '../services/exam-result.service';
 
 const JWT_SECRET = process.env.JWT_SECRET;
@@ -19,6 +21,7 @@ if (!JWT_SECRET) {
 }
 
 const INDIA_TIMEZONE = 'Asia/Kolkata';
+const FIRST_REPORT_MONTH = '2026-06';
 const indiaDateFormatter = new Intl.DateTimeFormat('en-CA', {
     timeZone: INDIA_TIMEZONE,
     year: 'numeric',
@@ -36,22 +39,7 @@ function formatIndiaDate(date: Date): string {
     return indiaDateFormatter.format(date);
 }
 
-function getCurrentMonthRange() {
-    const today = formatIndiaDate(new Date());
-    const [year, month] = today.split('-');
-
-    return {
-        startDate: `${year}-${month}-01`,
-        endDate: today,
-        monthKey: `${year}-${month}`,
-    };
-}
-
-function getMonthRange(month?: string) {
-    const requested = String(month || '').trim();
-    const today = formatIndiaDate(new Date());
-    const fallbackKey = today.slice(0, 7);
-    const monthKey = /^\d{4}-(0[1-9]|1[0-2])$/.test(requested) ? requested : fallbackKey;
+function getMonthRange(monthKey: string) {
     const [yearText, monthText] = monthKey.split('-');
     const year = Number(yearText);
     const monthNumber = Number(monthText);
@@ -60,7 +48,6 @@ function getMonthRange(month?: string) {
     return {
         startDate: `${monthKey}-01`,
         endDate: `${monthKey}-${String(lastDay).padStart(2, '0')}`,
-        monthKey,
     };
 }
 
@@ -85,17 +72,6 @@ function dateRange(startDate: string, endDate: string) {
     }
 
     return days;
-}
-
-function formatMonthEndForDashboard(month?: string) {
-    const selected = getMonthRange(month);
-    const current = getCurrentMonthRange();
-
-    if (selected.monthKey === current.monthKey) {
-        return { ...selected, endDate: current.endDate };
-    }
-
-    return selected;
 }
 
 function getParentStudentId(req: Request): string | null {
@@ -420,22 +396,90 @@ export const parentLogin = async (req: Request, res: Response) => {
     }
 };
 
+async function getParentLeaveDays(studentId: string, startDate: string, endDate: string) {
+    const { rows: [totals] } = await db.query(
+        `WITH days AS (
+            SELECT day AT TIME ZONE 'Asia/Kolkata' AS start_at,
+                   (day + interval '1 day') AT TIME ZONE 'Asia/Kolkata' AS end_at
+            FROM generate_series($2::date::timestamp, $3::date::timestamp, interval '1 day') AS days(day)
+        ), applicable_leaves AS (
+            SELECT il.start_datetime AS start_at, il.end_datetime AS end_at, 'institutional' AS kind
+            FROM institutional_leaves il
+            JOIN students s ON s.adm_no = $1
+            WHERE il.start_datetime < (($3::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')
+              AND il.end_datetime > ($2::date::timestamp AT TIME ZONE 'Asia/Kolkata')
+              AND NOT EXISTS (
+                SELECT 1 FROM leave_exceptions ex WHERE ex.institutional_leave_id = il.id AND ex.student_id = s.adm_no
+            ) AND CASE
+                WHEN jsonb_array_length(il.target_student_ids) > 0 THEN il.target_student_ids ? s.adm_no
+                ELSE il.is_entire_institution OR to_jsonb(il.target_classes) ?| ARRAY[s.standard, s.school_standard, s.hifz_standard, s.madrassa_standard]
+            END
+            UNION ALL
+            SELECT sl.start_datetime,
+                   COALESCE(sl.actual_return_datetime, CASE WHEN sl.status = 'outside' THEN now() ELSE sl.end_datetime END, now()),
+                   CASE WHEN sl.leave_type IN ('on-campus', 'internal') THEN 'on_campus'
+                        WHEN sl.leave_type = 'institutional' THEN 'institutional'
+                        ELSE 'outside' END
+            FROM student_leaves sl
+            WHERE sl.student_id = $1 AND sl.status IN ('approved', 'outside', 'returned', 'completed')
+              AND sl.institutional_leave_id IS NULL
+        )
+        SELECT count(DISTINCT days.start_at) FILTER (WHERE kind = 'institutional')::int AS institutional,
+               count(DISTINCT days.start_at) FILTER (WHERE kind = 'outside')::int AS outside,
+               count(DISTINCT days.start_at) FILTER (WHERE kind = 'on_campus')::int AS on_campus
+        FROM days
+        JOIN applicable_leaves l ON l.start_at < LEAST(days.end_at, now()) AND l.end_at > days.start_at`,
+        [studentId, startDate, endDate]
+    );
+    return totals ?? { institutional: 0, outside: 0, on_campus: 0 };
+}
+
 export const getParentDashboard = async (req: Request, res: Response) => {
     try {
-        const studentId = getParentStudentId(req);
+        const guardian = getGuardianSession(req);
+        const children = guardian ? await getGuardianChildren(guardian) : undefined;
+        if (children === null) {
+            return res.status(401).json({ success: false, error: 'Please sign in again.' });
+        }
+        if (children?.length === 0) {
+            return res.status(403).json({ success: false, error: 'There are no active students linked to this guardian account. Contact the school office.' });
+        }
+        const requestedStudent = req.query.student_id;
+        const studentId = children ? requestedStudent ?? children[0].adm_no : getParentStudentId(req);
         if (!studentId) {
             return res.status(401).json({ success: false, error: 'Unauthorized parent session' });
         }
+        if ((requestedStudent !== undefined && requestedStudent !== studentId)
+            || (children && !children.some(child => child.adm_no === studentId))) {
+            return res.status(403).json({ success: false, error: 'This student is not linked to your account.' });
+        }
 
-        const { startDate, endDate, monthKey } = formatMonthEndForDashboard(String(req.query.month || ''));
-        const fullMonth = getMonthRange(monthKey);
-        const academicContext = await getAcademicYearContext(db);
-        const gradeAvailableOn = `${monthKey}-16`;
         const today = formatIndiaDate(new Date());
+        const currentMonth = today.slice(0, 7);
+        const monthKey = req.query.month ?? currentMonth;
+        if (typeof monthKey !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(monthKey) || monthKey < FIRST_REPORT_MONTH || monthKey > currentMonth) {
+            return res.status(400).json({ success: false, error: 'Choose a report month from June 2026 through the current month.' });
+        }
+        const fullMonth = getMonthRange(monthKey);
+        const { startDate } = fullMonth;
+        const endDate = monthKey === currentMonth ? today : fullMonth.endDate;
+        const gradeAvailableOn = `${monthKey}-16`;
         const gradeVisible = today >= gradeAvailableOn;
+        const day = Number(today.slice(-2));
+        const lastDay = Number(fullMonth.endDate.slice(-2));
+        const rankVisible = monthKey === currentMonth && [10, 20, lastDay - 1, lastDay].includes(day);
+        const view = req.query.view;
+        const assessmentOnly = view === 'assessment';
+        const section = view === 'home' || view === 'attendance' || view === 'hifz' || view === 'exams' || view === 'profile';
+        const wantAttendance = !section || view === 'attendance';
+        const wantHifz = !section || view === 'hifz';
+        const wantExams = !section || view === 'home' || view === 'exams';
+        const wantLeaves = !section || view === 'home';
+        const wantStudentDetails = !section || view === 'profile';
+        const academicYearId = wantStudentDetails || wantAttendance
+            ? (await getAcademicYearContext(db)).academicYearId : null;
+        const studentResult = wantStudentDetails ? db.query(
 
-        const [studentProgress, logsResult, monthLogsResult, lifetimeNewLogsResult, reportsResult, examRowsResult] = await Promise.all([
-            db.query(
                 `SELECT
                     s.adm_no,
                     s.name,
@@ -460,38 +504,63 @@ export const getParentDashboard = async (req: Request, res: Response) => {
                  LEFT JOIN student_hifz_profiles hp ON hp.student_id = s.adm_no
                  WHERE s.adm_no = $1 AND s.status = 'active'
                  LIMIT 1`,
-                [studentId, academicContext.academicYearId]
-            ).then(async ({ rows: [student] }) => {
-                if (!student) return null;
+                [studentId, academicYearId]
+        ) : db.query(
+            `SELECT s.adm_no, s.standard, s.hifz_standard,
+                    COALESCE(hp.hifz_stage, CASE WHEN hp.completed_hifz THEN 'HAFIZ_REVISION' ELSE 'MEMORIZING' END) AS hifz_stage
+             FROM students s
+             LEFT JOIN student_hifz_profiles hp ON hp.student_id = s.adm_no
+             WHERE s.adm_no = $1 AND s.status = 'active'`,
+            [studentId]
+        );
+        const assessment = studentResult.then(async ({ rows: [student] }) => {
+            const monthlyPoints = student && (assessmentOnly || (!section && view !== 'overview'))
+                ? await getCalculatedMonthlyReports(monthKey, student.hifz_mentor_id || undefined, academicYearId)
+                : null;
+            const points = monthlyPoints?.reports.find(report => report.adm_no === student.adm_no);
+            // Match the mentor's point table, including its tie ordering.
+            const ranked = rankVisible && student?.hifz_mentor_id && monthlyPoints
+                ? [...monthlyPoints.reports].sort((a, b) => b.totalPoints - a.totalPoints || a.name.localeCompare(b.name))
+                : [];
+            const position = ranked.findIndex(report => report.adm_no === student.adm_no);
+            return {
+                points,
+                grade: gradeVisible ? points?.grade ?? null : null,
+                class_rank: position < 0 ? null : {
+                    rank: position + 1, total_students: ranked.length, points: ranked[position].totalPoints,
+                },
+            };
+        });
+        if (assessmentOnly) {
+            const [{ rows: [student] }, result] = await Promise.all([studentResult, assessment]);
+            if (!student) return res.status(404).json({ success: false, error: 'Student not found' });
+            const { points, grade, class_rank } = result;
+            return res.json({
+                success: true, month: monthKey, student_id: studentId, as_of: today, class_rank,
+                is_hafiz: (points?.hifz_stage ?? student.hifz_stage) === 'HAFIZ_REVISION',
+                grade, percentage: points?.percentage ?? null, grade_visible: gradeVisible, grade_available_on: gradeAvailableOn,
+                points: points ? {
+                    totalPoints: points.totalPoints, bonusPoints: points.bonusPoints,
+                    expectedNewPages: points.expectedNewPages, newRevisionTarget: points.newRevisionTarget,
+                    oldRevisionTarget: points.oldRevisionTarget,
+                } : null,
+            });
+        }
 
-                // Start attendance and rank as soon as the profile is known.
-                const [attendance, monthlyPoints] = await Promise.all([
-                    getParentAttendanceSummaries(
-                        db,
-                        { adm_no: student.adm_no, standard: student.standard, attendance_standard: student.standard },
-                        student.hifz_standard || student.standard,
-                        startDate,
-                        endDate,
-                        academicContext.academicYearId
-                    ),
-                    getCalculatedMonthlyReports(monthKey, student.hifz_mentor_id || undefined, academicContext.academicYearId),
-                ]);
-                return { student, attendance, monthlyPoints };
+        const [studentProgress, monthLogsResult, lifetimeNewLogsResult, reportsResult, examRowsResult, leaveResult, marks] = await Promise.all([
+            studentResult.then(async ({ rows: [student] }) => {
+                if (!student) return null;
+                const attendance = wantAttendance ? await getParentAttendanceSummaries(
+                    db,
+                    { adm_no: student.adm_no, standard: student.standard, attendance_standard: student.standard },
+                    student.hifz_standard || student.standard,
+                    startDate,
+                    endDate,
+                    academicYearId
+                ) : null;
+                return { student, attendance };
             }),
-            db.query(
-                `SELECT hl.id, hl.student_id, hl.mode, hl.entry_date,
-                        hl.surah_name, hl.start_v, hl.end_v, hl.start_page, hl.end_page,
-                        hl.juz_number, hl.juz_portion, hl.juz_part,
-                        st.name AS usthad_name
-                 FROM hifz_logs hl
-                 LEFT JOIN staff st ON hl.usthad_id = st.id
-                 WHERE hl.student_id = $1
-                   AND hl.deleted_at IS NULL
-                 ORDER BY hl.entry_date DESC, hl.created_at DESC
-                 LIMIT 30`,
-                [studentId]
-            ),
-            db.query(
+            wantHifz ? db.query(
                 `SELECT hl.id, hl.student_id, hl.mode, hl.entry_date,
                         hl.surah_name, hl.start_v, hl.end_v, hl.start_page, hl.end_page,
                         hl.juz_number, hl.juz_portion, hl.juz_part,
@@ -504,25 +573,25 @@ export const getParentDashboard = async (req: Request, res: Response) => {
                    AND hl.deleted_at IS NULL
                  ORDER BY hl.entry_date ASC, hl.created_at ASC`,
                 [studentId, fullMonth.startDate, fullMonth.endDate]
-            ),
-            db.query(
+            ) : null,
+            !section ? db.query(
                 `SELECT surah_name, start_v, end_v, start_page, end_page, entry_date
                  FROM hifz_logs
                  WHERE student_id = $1 AND mode = 'New Verses'
                    AND deleted_at IS NULL
                  ORDER BY entry_date ASC, created_at ASC`,
                 [studentId]
-            ),
-            db.query(
+            ) : null,
+            wantHifz ? db.query(
                 `SELECT report_month, hifz_pages, recent_pages, juz_revision,
                         total_juz, attendance, NULL::text AS grade, updated_at
                  FROM monthly_reports
-                 WHERE student_id = $1
+                 WHERE student_id = $1 AND report_month >= $2::date AND report_month <= $3::date
                  ORDER BY report_month DESC
                  LIMIT 6`,
-                [studentId]
-            ),
-            db.query(
+                [studentId, `${FIRST_REPORT_MONTH}-01`, today]
+            ) : null,
+            wantExams ? db.query(
                 `SELECT
                     e.id AS exam_id,
                     e.title AS exam_title,
@@ -544,30 +613,43 @@ export const getParentDashboard = async (req: Request, res: Response) => {
                  JOIN exam_subjects es ON es.id = er.subject_id
                  JOIN exams e ON e.id = er.exam_id
                  WHERE er.student_id = $1
-                 ORDER BY e.start_date DESC NULLS LAST, e.created_at DESC, es.order_index NULLS LAST, es.created_at`,
+                 ${view === 'home' ? `AND e.id = (
+                     SELECT recent.id FROM exams recent
+                     JOIN exam_subjects subject ON subject.exam_id = recent.id
+                     JOIN exam_results result ON result.subject_id = subject.id AND result.student_id = $1
+                     ORDER BY recent.start_date DESC NULLS LAST, recent.created_at DESC, recent.id
+                     LIMIT 1
+                 )` : ''}
+                 ORDER BY e.start_date DESC NULLS LAST, e.created_at DESC, e.id, es.order_index NULLS LAST, es.created_at`,
                 [studentId]
-            ),
+            ) : null,
+            wantLeaves ? getParentLeaveDays(studentId, startDate, endDate) : null,
+            assessment,
         ]);
 
         if (!studentProgress) {
             return res.status(404).json({ success: false, error: 'Student not found' });
         }
-        const { student, attendance, monthlyPoints } = studentProgress;
+        const { student, attendance } = studentProgress;
 
-        const monthLogs = monthLogsResult.rows;
+        const period = { month: monthKey, start_date: startDate, end_date: endDate };
+        const envelope = { success: true, period, student_id: studentId };
+        const hasCompletedHifz = student.hifz_stage === 'HAFIZ_REVISION';
+        if (view === 'profile') return res.json({ ...envelope, student: { ...student, is_hafiz: hasCompletedHifz } });
+        if (view === 'home') return res.json({ ...envelope, leave_days: leaveResult, exams: groupExamRows(examRowsResult?.rows ?? []) });
+        if (view === 'attendance') return res.json({ ...envelope, attendance: withGroupedAttendanceSessions(attendance?.all) });
+        if (view === 'exams') return res.json({ ...envelope, exams: groupExamRows(examRowsResult?.rows ?? []) });
+
+        const monthLogs = monthLogsResult?.rows ?? [];
         const monthSummary = summarizeHifzLogs(monthLogs);
-        const completedJuz = countCompletedJuz(lifetimeNewLogsResult.rows);
-        const hifzPoints = monthlyPoints.reports.find((report) => report.adm_no === student.adm_no);
-        const visibleGrade = gradeVisible ? hifzPoints?.grade ?? null : null;
-        // The mentor's table orders earned points descending, then names within a tie.
-        const rankedClass = student.hifz_mentor_id ? [...monthlyPoints.reports].sort(
-            (a, b) => b.totalPoints - a.totalPoints || a.name.localeCompare(b.name)
-        ) : [];
-        const classPosition = rankedClass.findIndex((report) => report.adm_no === student.adm_no);
+        const isHafiz = (marks.points?.hifz_stage ?? student.hifz_stage) === 'HAFIZ_REVISION';
+        const completedJuz = hasCompletedHifz ? 30 : lifetimeNewLogsResult ? countCompletedJuz(lifetimeNewLogsResult.rows) : undefined;
+        const hifzPoints = marks.points;
+        const visibleGrade = marks.grade;
 
         const hifzReport = {
-            month: fullMonth.monthKey,
-            is_hafiz: hifzPoints?.hifz_stage === 'HAFIZ_REVISION',
+            month: monthKey,
+            is_hafiz: isHafiz,
             grade_visible: gradeVisible,
             grade_available_on: gradeAvailableOn,
             summary: {
@@ -614,27 +696,23 @@ export const getParentDashboard = async (req: Request, res: Response) => {
             weekly: buildWeeklyHifzReport(monthLogs, fullMonth.startDate, fullMonth.endDate),
         };
 
+        const reports = reportsResult?.rows.map((report) => ({
+            ...report,
+            grade: toDateKey(report.report_month).slice(0, 7) === monthKey ? visibleGrade : null,
+        })) ?? [];
+        if (view === 'hifz') return res.json({ ...envelope, hifz_report: hifzReport, reports });
+
         res.json({
-            success: true,
-            period: {
-                month: monthKey,
-                start_date: startDate,
-                end_date: endDate,
-            },
-            student,
-            attendance: withGroupedAttendanceSessions(attendance.all),
-            hifz_attendance: withGroupedAttendanceSessions(attendance.hifz),
+            ...envelope,
+            student: { ...student, is_hafiz: hasCompletedHifz },
+            children,
+            attendance: withGroupedAttendanceSessions(attendance?.all),
+            hifz_attendance: withGroupedAttendanceSessions(attendance?.hifz),
             hifz_report: hifzReport,
-            class_rank: classPosition >= 0 ? {
-                rank: classPosition + 1,
-                total_students: rankedClass.length,
-            } : null,
-            hifz_logs: logsResult.rows,
-            reports: reportsResult.rows.map((report) => ({
-                ...report,
-                grade: toDateKey(report.report_month).slice(0, 7) === monthKey ? visibleGrade : null,
-            })),
-            exams: groupExamRows(examRowsResult.rows),
+            class_rank: marks.class_rank,
+            leave_days: leaveResult,
+            reports,
+            exams: groupExamRows(examRowsResult?.rows ?? []),
         });
     } catch (err) {
         console.error('Error fetching parent dashboard:', err);
@@ -644,20 +722,29 @@ export const getParentDashboard = async (req: Request, res: Response) => {
 
 export const getMyChildren = async (req: Request, res: Response) => {
     try {
+        const guardian = getGuardianSession(req);
+        if (guardian) {
+            const students = await getGuardianChildren(guardian, true);
+            if (!students) return res.status(401).json({ success: false, error: 'Please sign in again.' });
+            return res.json({ success: true, students });
+        }
         const studentId = getParentStudentId(req);
         if (!studentId) {
             return res.status(401).json({ success: false, error: 'Unauthorized parent session' });
         }
 
         const result = await db.query(
-            `SELECT adm_no, name, photo_url, batch_year, standard, dob
-             FROM students
-             WHERE adm_no = $1 AND status = 'active'
+            `SELECT s.adm_no, s.name, s.photo_url, s.standard, s.hifz_standard,
+                    COALESCE(hp.hifz_stage = 'HAFIZ_REVISION', hp.completed_hifz, false) AS is_hafiz,
+                    ${parentPortraitVerses}
+             FROM students s
+             LEFT JOIN student_hifz_profiles hp ON hp.student_id = s.adm_no
+             WHERE s.adm_no = $1 AND s.status = 'active'
              LIMIT 1`,
             [studentId]
         );
 
-        res.json({ success: true, students: result.rows });
+        res.json({ success: true, students: result.rows.map(parentPortrait) });
     } catch (err) {
         console.error('Error fetching parent children:', err);
         res.status(500).json({ success: false, error: 'Failed to fetch children' });
@@ -666,28 +753,43 @@ export const getMyChildren = async (req: Request, res: Response) => {
 
 export const submitLeaveRequest = async (req: Request, res: Response) => {
     try {
+        const guardian = getGuardianSession(req);
         const sessionStudentId = getParentStudentId(req);
-        const { student_id, leave_type, start_datetime, end_datetime, reason } = req.body;
+        const { student_id, leave_type, start_datetime, end_datetime, reason } = req.body ?? {};
 
-        if (!sessionStudentId || student_id !== sessionStudentId) {
+        if (!guardian && (!sessionStudentId || student_id !== sessionStudentId)) {
             return res.status(403).json({ success: false, error: 'Not authorized to submit leave for this student' });
         }
 
-        if (!student_id || !leave_type || !start_datetime || (leave_type === 'out-campus' && !end_datetime)) {
-            return res.status(400).json({ success: false, error: 'Missing required fields' });
+        if (typeof student_id !== 'string' || !student_id || leave_type !== 'out-campus') {
+            return res.status(400).json({ success: false, error: 'Choose a student and an out-campus leave request.' });
         }
 
-        const allowedParentLeaveTypes = ['out-campus', 'on-campus'];
-        if (!allowedParentLeaveTypes.includes(leave_type)) {
-            return res.status(400).json({ success: false, error: 'Invalid leave type' });
+        const start = typeof start_datetime === 'string' ? Date.parse(start_datetime) : NaN;
+        const end = typeof end_datetime === 'string' ? Date.parse(end_datetime) : NaN;
+        if (!(end > start)) {
+            return res.status(400).json({ success: false, error: 'Enter a start time and an expected return after it.' });
         }
 
-        const result = await db.query(
+        const params = [student_id, leave_type, new Date(start).toISOString(), new Date(end).toISOString(), typeof reason === 'string' ? reason.trim() || null : null, 'pending'];
+        const result = guardian ? await db.query(
+            `INSERT INTO student_leaves (student_id, leave_type, start_datetime, end_datetime, reason, status)
+             SELECT $1, $2, $3, $4, $5, $6
+             FROM parent_guardians g
+             JOIN parent_guardian_students gs ON gs.guardian_id = g.id
+             JOIN students s ON s.adm_no = gs.student_id AND s.status = 'active'
+             WHERE g.id = $7 AND g.session_version = $8 AND g.password_hash IS NOT NULL AND gs.student_id = $1
+             RETURNING student_leaves.*`,
+            [...params, guardian.guardianId, guardian.guardianVersion]
+        ) : await db.query(
             `INSERT INTO student_leaves (student_id, leave_type, start_datetime, end_datetime, reason, status)
              VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-            [student_id, leave_type, start_datetime, leave_type === 'on-campus' ? null : end_datetime, reason || null, 'pending']
+            params
         );
 
+        if (!result.rows.length) {
+            return res.status(403).json({ success: false, error: 'Not authorized to submit leave for this student' });
+        }
         res.json({ success: true, leave: result.rows[0] });
     } catch (err) {
         console.error('Error submitting leave request:', err);

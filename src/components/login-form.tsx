@@ -1,7 +1,7 @@
 "use client"
 
 import Image from "next/image"
-import { FormEvent, useMemo, useState } from "react"
+import { FormEvent, useEffect, useMemo, useState } from "react"
 import ArrowRight from "lucide-react/dist/esm/icons/arrow-right.js"
 import Loader2 from "lucide-react/dist/esm/icons/loader-circle.js"
 import LockKeyhole from "lucide-react/dist/esm/icons/lock-keyhole.js"
@@ -61,6 +61,16 @@ export default function LoginForm({ parentOnly = false, redirectTo }: LoginFormP
     const [password, setPassword] = useState("")
     const [loading, setLoading] = useState(false)
     const [error, setError] = useState<string | null>(null)
+    const [guardianLogin, setGuardianLogin] = useState(false)
+    const studentLogin = parentOnly && !guardianLogin
+
+    useEffect(() => {
+        const recheckSession = (event: PageTransitionEvent) => {
+            if (event.persisted) window.location.reload()
+        }
+        window.addEventListener("pageshow", recheckSession)
+        return () => window.removeEventListener("pageshow", recheckSession)
+    }, [])
 
     const title = parentOnly ? "Parent Portal" : "Welcome back"
     const description = parentOnly
@@ -87,21 +97,21 @@ export default function LoginForm({ parentOnly = false, redirectTo }: LoginFormP
     }
 
     async function handleParentLogin(signal: AbortSignal) {
-        const normalizedDob = normalizeParentDob(password)
-        if (!normalizedDob) {
+        const normalizedDob = studentLogin ? normalizeParentDob(password) : null
+        if (studentLogin && !normalizedDob) {
             throw new Error("For parent login, enter DOB as DD/MM/YYYY.")
         }
 
-        const res = await fetch(`${getApiUrl()}/parent/login`, {
+        const res = await fetch(`${getApiUrl()}/parent/${studentLogin ? "login" : "guardian/login"}`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ admission_no: userId.trim(), dob: normalizedDob }),
+            body: JSON.stringify(studentLogin ? { admission_no: userId.trim(), dob: normalizedDob } : { username: userId.trim(), password }),
             credentials: "include",
             signal,
         })
 
         const data = await readJsonResponse(res)
-        if (!res.ok) throw new Error(data.error || "Invalid admission number or date of birth")
+        if (!res.ok) throw new Error(data.error || "Unable to sign in to the Parent Portal")
         return data
     }
 
@@ -134,7 +144,7 @@ export default function LoginForm({ parentOnly = false, redirectTo }: LoginFormP
                 try { sessionStorage.setItem('__urole', profile.role) } catch { /* ignore */ }
             }
             const examReturn = redirectTo?.startsWith('/hifz/exam/') && ['admin','principal','vice_principal','controller'].includes(profile.role) ? redirectTo : null
-            window.location.href = parentOnly ? "/home" : examReturn || getRedirectPathForRole(profile.role)
+            window.location.replace(parentOnly ? "/home" : examReturn || getRedirectPathForRole(profile.role))
         } catch (err: unknown) {
             const error = err instanceof Error ? err : new Error("Failed to login")
             setError(error.name === "AbortError"
@@ -159,6 +169,17 @@ export default function LoginForm({ parentOnly = false, redirectTo }: LoginFormP
                 </div>
             </CardHeader>
             <CardContent className="login-card-content">
+                {parentOnly && (
+                    <div className="mb-4 grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1" role="group" aria-label="Sign-in method">
+                        {[{ label: "Admission no. & DOB", guardian: false }, { label: "Guardian account", guardian: true }].map(option => (
+                            <button key={option.label} type="button" aria-pressed={guardianLogin === option.guardian} disabled={loading}
+                                className={`rounded-md px-2 py-2 text-xs font-semibold ${guardianLogin === option.guardian ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"}`}
+                                onClick={() => { setGuardianLogin(option.guardian); setUserId(""); setPassword(""); setError(null) }}>
+                                {option.label}
+                            </button>
+                        ))}
+                    </div>
+                )}
                 {error && (
                     <Alert variant="destructive" className="login-alert">
                         <AlertTitle>Error</AlertTitle>
@@ -168,13 +189,13 @@ export default function LoginForm({ parentOnly = false, redirectTo }: LoginFormP
 
                 <form onSubmit={onSubmit} className="login-form">
                     <div className="login-field">
-                        <Label htmlFor="user_id">{parentOnly ? "Admission number" : "Email address"}</Label>
+                        <Label htmlFor="user_id">{studentLogin ? "Admission number" : parentOnly ? "Guardian username" : "Email address"}</Label>
                         <div className="login-input-wrap">
                             <UserRound size={17} aria-hidden />
                             <Input
                                 id="user_id"
                                 type="text"
-                                placeholder={parentOnly ? "Admission number" : "Staff email address"}
+                                placeholder={studentLogin ? "Admission number" : parentOnly ? "Guardian username" : "Staff email address"}
                                 value={userId}
                                 onChange={(event) => {
                                     setUserId(event.target.value)
@@ -186,21 +207,21 @@ export default function LoginForm({ parentOnly = false, redirectTo }: LoginFormP
                         </div>
                     </div>
                     <div className="login-field">
-                        <Label htmlFor="password">{parentOnly ? "Date of birth" : "Password"}</Label>
+                        <Label htmlFor="password">{studentLogin ? "Date of birth" : "Password"}</Label>
                         <div className="login-input-wrap">
                             <LockKeyhole size={17} aria-hidden />
                             <Input
                                 id="password"
-                                type={parentOnly ? "text" : "password"}
-                                inputMode={parentOnly ? "numeric" : undefined}
-                                placeholder={parentOnly ? "DD/MM/YYYY" : "Password"}
+                                type={studentLogin ? "text" : "password"}
+                                inputMode={studentLogin ? "numeric" : undefined}
+                                placeholder={studentLogin ? "DD/MM/YYYY" : "Password"}
                                 value={password}
                                 onChange={(event) => {
                                     setPassword(event.target.value)
                                     setError(null)
                                 }}
                                 className="login-input"
-                                autoComplete={parentOnly ? "bday" : "current-password"}
+                                autoComplete={studentLogin ? "bday" : "current-password"}
                             />
                         </div>
                     </div>
