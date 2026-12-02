@@ -9,7 +9,7 @@ import type { QueryResult } from 'pg';
 import { readAdministrationData, readExaminerSession, readPublicPortal, schedulePortalSessionCleanup } from '../services/exam-portal-read.service';
 import type { ExamAdministrationRequest } from './exam-administration.controller';
 import { createValuationWorkbook } from '../services/valuation-workbook.service';
-import { createResultExportRows } from '../services/exam-result-export.service';
+import { createResultExportRows, createFinalResultWorkbook } from '../services/exam-result-export.service';
 import { summarizeExamFinalization } from '../services/exam-result.service';
 
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
@@ -428,8 +428,32 @@ export const finalizeResults = portalAction(async (req, res) => {
 });
 export const exportPortal = portalAction(async (req, res) => {
     const exam = await examById(req.params.id, db, false, req);
-    const result = await db.query(`SELECT c.code AS center,a.serial_no,a.student_id,a.student_name,a.standard,s.id AS subject_id,s.name AS subject,s.max_marks,s.min_marks,s.result_group,s.result_group_min_marks,s.result_component_min_marks,s.question_count,s.question_max,v.juz,v.marks,v.total,coalesce(v.status,'pending') AS status,v.remarks,v.examiner_name,v.submitted_at
+    const mode = String(req.query.mode || 'register').trim().toLowerCase();
+    const result = await db.query(`SELECT c.id AS center_id,c.code AS center,a.serial_no,a.student_id,a.student_name,a.standard,s.id AS subject_id,s.name AS subject,s.max_marks,s.min_marks,s.result_group,s.result_group_min_marks,s.result_component_min_marks,s.question_count,s.question_max,v.juz,v.marks,v.total,coalesce(v.status,'pending') AS status,v.remarks,v.examiner_name,v.submitted_at
       FROM exam_portal_allocations a JOIN exam_portal_centers c ON c.id=a.center_id LEFT JOIN exam_subjects s ON s.exam_id=a.exam_id AND s.standard=a.standard AND s.question_count IS NOT NULL LEFT JOIN exam_portal_valuations v ON v.exam_id=a.exam_id AND v.student_id=a.student_id AND v.subject_id=s.id WHERE a.exam_id=$1 ORDER BY c.code,a.serial_no,s.created_at`, [exam.id]);
+
+    if (mode === 'final') {
+        const centerId = typeof req.query.center_id === 'string' ? req.query.center_id.trim() : '';
+        const standard = typeof req.query.standard === 'string' ? req.query.standard.trim() : '';
+        const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+        const filteredRows = result.rows.filter(r =>
+            (!centerId || r.center_id === centerId) &&
+            (!standard || r.standard === standard) &&
+            (!search || `${r.student_name} ${r.student_id}`.toLowerCase().includes(search)),
+        );
+        const notes = [
+            standard ? `Class: ${standard}` : 'All classes',
+            exam.results_finalized ? 'Finalized results (borderline round-off applied)' : 'Unfinalized marks',
+        ].join(' · ');
+        const output = await createFinalResultWorkbook(filteredRows, exam.title || 'Exam Results', Boolean(exam.results_finalized), notes);
+        const filename = `${exam.portal_slug || 'exam'}-total-final-report.xlsx`.replace(/[^a-zA-Z0-9_.-]/g, '-');
+        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(output);
+        return;
+    }
+
     const wb = XLSX.utils.book_new();
     const data = createResultExportRows(result.rows, Boolean(exam.results_finalized));
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data), 'Result Register');

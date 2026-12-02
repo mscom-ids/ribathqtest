@@ -230,3 +230,143 @@ export function summarizeExamFinalization(
         roundedStudents,
     };
 }
+
+export type FinalReportStudentInput = {
+    student_id: string;
+    student_name: string;
+    standard: string;
+    center_id?: string;
+    center_code?: string;
+};
+
+export type FinalReportColumn = {
+    key: string;
+    label: string;
+    max: number;
+};
+
+export type FinalReportRow = {
+    slNo: number;
+    student_id: string;
+    student_name: string;
+    standard: string;
+    center_code?: string;
+    groupScores: Record<string, { total: number | null; max: number; rawTotal: number; rounded: boolean }>;
+    total: number | null;
+    rawTotal: number;
+    max: number;
+    percentage: number | null;
+    complete: boolean;
+    passed: boolean;
+    rounded: boolean;
+    statusLabel: 'Pass' | 'Fail' | 'Pending';
+    grade: string;
+};
+
+export type FinalResultReport = {
+    columns: FinalReportColumn[];
+    overallMax: number;
+    rows: FinalReportRow[];
+    summary: {
+        total: number;
+        passed: number;
+        failed: number;
+        pending: number;
+    };
+};
+
+/** Consolidate per-student group totals sorted Pass -> Fail -> Pending by Total descending. */
+export function buildFinalResultReport(
+    students: FinalReportStudentInput[],
+    subjects: ResultSubject[],
+    valuations: ResultValuation[],
+    finalizeRounding = false,
+): FinalResultReport {
+    const columnsMap = new Map<string, FinalReportColumn>();
+    let overallMax = 0;
+
+    type UnsortedRow = Omit<FinalReportRow, 'slNo'> & { bucket: number; sortTotal: number };
+    const entries: UnsortedRow[] = [];
+    let passed = 0;
+    let failed = 0;
+    let pending = 0;
+
+    for (const student of students) {
+        const res = evaluateStudentResult(student, subjects, valuations, { finalizeRounding });
+        const groupScores: FinalReportRow['groupScores'] = {};
+
+        for (const group of res.groups) {
+            const colKey = `${group.label}::${group.max}`;
+            if (!columnsMap.has(colKey)) {
+                columnsMap.set(colKey, { key: colKey, label: group.label, max: group.max });
+            }
+            groupScores[colKey] = {
+                total: group.complete ? group.total : null,
+                max: group.max,
+                rawTotal: group.rawTotal,
+                rounded: group.rounded,
+            };
+        }
+
+        if (res.max > overallMax) overallMax = res.max;
+
+        let statusLabel: FinalReportRow['statusLabel'] = 'Pending';
+        let bucket = 2;
+        if (res.complete) {
+            if (res.passed) {
+                statusLabel = 'Pass';
+                bucket = 0;
+                passed++;
+            } else {
+                statusLabel = 'Fail';
+                bucket = 1;
+                failed++;
+            }
+        } else {
+            pending++;
+        }
+
+        entries.push({
+            student_id: student.student_id,
+            student_name: student.student_name,
+            standard: student.standard,
+            center_code: student.center_code,
+            groupScores,
+            total: res.complete ? res.total : null,
+            rawTotal: res.rawTotal,
+            max: res.max,
+            percentage: res.percentage,
+            complete: res.complete,
+            passed: res.passed,
+            rounded: res.rounded,
+            statusLabel,
+            grade: res.complete ? (res.grade || hifzGrade(res.percentage) || (res.passed ? 'Pass' : 'F')) : '—',
+            bucket,
+            sortTotal: res.complete ? res.total : -1,
+        });
+    }
+
+    entries.sort((a, b) =>
+        a.bucket - b.bucket ||
+        b.sortTotal - a.sortTotal ||
+        a.student_name.localeCompare(b.student_name) ||
+        a.student_id.localeCompare(b.student_id),
+    );
+
+    const rows: FinalReportRow[] = entries.map(({ bucket: _b, sortTotal: _s, ...row }, index) => ({
+        ...row,
+        slNo: index + 1,
+    }));
+
+    return {
+        columns: Array.from(columnsMap.values()),
+        overallMax,
+        rows,
+        summary: {
+            total: rows.length,
+            passed,
+            failed,
+            pending,
+        },
+    };
+}

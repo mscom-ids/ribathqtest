@@ -1,8 +1,104 @@
 "use client"
-import { studentResult, type PortalData } from '@/lib/exam-portal'
+import { buildFinalResultReport, studentResult, type PortalData } from '@/lib/exam-portal'
 export default function PortalReports({ data, center, standard, search, mode }: { data: PortalData; center: string; standard: string; search: string; mode: string }) {
     const finalized = Boolean(data.exam.results_finalized)
     const students = data.students.filter(s => (!center || s.center_id === center) && (!standard || s.standard === standard) && `${s.student_name} ${s.student_id}`.toLowerCase().includes(search.toLowerCase()))
+    if (mode === 'final') {
+        const finalReport = buildFinalResultReport(
+            students.map(s => ({
+                ...s,
+                center_code: data.centers.find(c => c.id === s.center_id)?.code,
+            })),
+            data.subjects,
+            data.valuations,
+            finalized,
+        )
+        return (
+            <div className="overflow-x-auto rounded-xl border border-slate-300 bg-white print:rounded-none print:border-0">
+                <table className="w-full border-collapse text-left text-xs print:text-[10px]">
+                    <thead>
+                        <tr className="bg-[#1B365D] text-white print:bg-[#1B365D] print:text-white">
+                            <th className="border border-slate-600 px-3 py-2.5 text-center font-bold">Sl. No.</th>
+                            <th className="border border-slate-600 px-3 py-2.5 text-center font-bold">Roll / Admission No.</th>
+                            <th className="border border-slate-600 px-3 py-2.5 font-bold">Student Name</th>
+                            {finalReport.columns.map(col => (
+                                <th key={col.key} className="border border-slate-600 px-3 py-2.5 text-center font-bold whitespace-normal">
+                                    {col.label}
+                                    <span className="block text-[11px] font-semibold text-slate-200">(out of {col.max})</span>
+                                </th>
+                            ))}
+                            <th className="border border-slate-600 px-3 py-2.5 text-center font-bold">
+                                Total
+                                <span className="block text-[11px] font-semibold text-slate-200">(out of {finalReport.overallMax})</span>
+                            </th>
+                            <th className="border border-slate-600 px-3 py-2.5 text-center font-bold">Result</th>
+                            <th className="border border-slate-600 px-3 py-2.5 text-center font-bold">Grade</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {finalReport.rows.map(row => {
+                            const isTopPass = row.statusLabel === 'Pass' && row.grade === 'A++'
+                            const isFail = row.statusLabel === 'Fail'
+                            const isPending = row.statusLabel === 'Pending'
+                            return (
+                                <tr
+                                    key={row.student_id}
+                                    className={isTopPass ? 'bg-[#D9EAD3] print:bg-[#D9EAD3]' : 'bg-white'}
+                                >
+                                    <td className="border border-slate-300 px-3 py-2 text-center">{row.slNo}</td>
+                                    <td className="border border-slate-300 px-3 py-2 text-center font-medium">{row.student_id}</td>
+                                    <td className="border border-slate-300 px-3 py-2 font-medium uppercase">{row.student_name}</td>
+                                    {finalReport.columns.map(col => {
+                                        const score = row.groupScores[col.key]
+                                        return (
+                                            <td key={col.key} className="border border-slate-300 px-3 py-2 text-right tabular-nums">
+                                                {score?.total != null ? score.total.toFixed(2) : '—'}
+                                                {score?.rounded && (
+                                                    <span className="ml-1 text-[10px] font-semibold text-indigo-700" title={`Rounded from ${score.rawTotal}`}>
+                                                        *
+                                                    </span>
+                                                )}
+                                            </td>
+                                        )
+                                    })}
+                                    <td className="border border-slate-300 px-3 py-2 text-right font-semibold tabular-nums">
+                                        {row.total != null ? row.total.toFixed(2) : '—'}
+                                    </td>
+                                    <td
+                                        className={`border border-slate-300 px-3 py-2 text-center font-bold ${
+                                            isFail
+                                                ? 'bg-[#FDE8E8] text-[#991B1B] print:bg-[#FDE8E8] print:text-[#991B1B]'
+                                                : isPending
+                                                    ? 'bg-amber-50 text-amber-800'
+                                                    : ''
+                                        }`}
+                                    >
+                                        {row.statusLabel}
+                                    </td>
+                                    <td
+                                        className={`border border-slate-300 px-3 py-2 text-center font-bold ${
+                                            isFail
+                                                ? 'bg-[#FDE8E8] text-[#991B1B] print:bg-[#FDE8E8] print:text-[#991B1B]'
+                                                : isPending
+                                                    ? 'bg-amber-50 text-amber-800'
+                                                    : ''
+                                        }`}
+                                    >
+                                        {row.grade}
+                                    </td>
+                                </tr>
+                            )
+                        })}
+                    </tbody>
+                </table>
+                {finalReport.rows.length === 0 && <p className="p-6 text-sm text-slate-500">No matching students.</p>}
+                <div className="border-t bg-slate-50 p-3 text-xs text-slate-700 print:bg-white">
+                    Total: <strong>{finalReport.summary.total}</strong> · Pass: <strong>{finalReport.summary.passed}</strong> · Fail: <strong>{finalReport.summary.failed}</strong> · Pending: <strong>{finalReport.summary.pending}</strong>
+                    {finalized ? ' · Finalized (borderline round-off applied; * marks rounded groups).' : ' · Unfinalized preview.'}
+                </div>
+            </div>
+        )
+    }
     if (mode === 'individual') return <div className="space-y-5">{students.map(s => {
         const result = studentResult(s, data.subjects, data.valuations, finalized)
         return <article key={s.student_id} className="break-inside-avoid rounded-xl border bg-white p-5">

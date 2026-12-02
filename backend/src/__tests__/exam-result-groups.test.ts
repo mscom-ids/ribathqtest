@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
-import { evaluateStudentResult, hifzGrade, summarizeExamFinalization, type ResultSubject } from '../services/exam-result.service';
+import { buildFinalResultReport, evaluateStudentResult, hifzGrade, summarizeExamFinalization, type ResultSubject } from '../services/exam-result.service';
 import { createResultExportRows } from '../services/exam-result-export.service';
 import { exportPortal } from '../controllers/exam-portal.controller';
 import { db } from '../config/db';
@@ -137,6 +137,42 @@ async function run() {
     assert.equal(summary.draftCount, 1);
     assert.equal(summary.roundedCount, 2);
     assert.equal(summary.roundedPassOverallCount, 1);
+
+    // Consolidated Total Final Report test (Pass sorted descending -> Fail -> Pending, and ?mode=final Excel workbook)
+    const finalReport = buildFinalResultReport(
+        [
+            { student_id: 'S2', student_name: 'Fail Student', standard: '8th' },
+            { student_id: 'S1', student_name: 'Round Pass', standard: '8th' },
+            { student_id: 'S3', student_name: 'Draft Student', standard: '8th' },
+        ],
+        subjects,
+        [
+            { student_id: 'S1', subject_id: 'valuation', total: 27, status: 'submitted' },
+            { student_id: 'S1', subject_id: 'portion', total: 7.5, status: 'submitted' },
+            { student_id: 'S1', subject_id: 'murajaa', total: 40, status: 'submitted' },
+            { student_id: 'S2', subject_id: 'valuation', total: 27, status: 'submitted' },
+            { student_id: 'S2', subject_id: 'portion', total: 7.5, status: 'submitted' },
+            { student_id: 'S2', subject_id: 'murajaa', total: 20, status: 'submitted' },
+            { student_id: 'S3', subject_id: 'valuation', total: 30, status: 'draft' },
+        ],
+        true,
+    );
+    assert.deepEqual(finalReport.rows.map(r => [r.slNo, r.student_id, r.statusLabel, r.total]), [
+        [1, 'S1', 'Pass', 75],
+        [2, 'S2', 'Fail', 55],
+        [3, 'S3', 'Pending', null],
+    ]);
+
+    try {
+        let finalBuf: Buffer | undefined;
+        db.query=(async(sql:string)=>sql.startsWith('SELECT * FROM exams')?{rows:[{id:'exam-1',title:'Test Hifz Exam',department:'Hifz',portal_slug:'test-exam',results_finalized:true}]}:{rows}) as typeof db.query;
+        await exportPortal({params:{id:'exam-1'},query:{mode:'final'}} as any,{
+            setHeader() {}, send(value:Buffer){finalBuf=value;},status(code:number){throw new Error(`Unexpected HTTP error: ${code}`);},json(){throw new Error('Unexpected JSON result');},
+        } as any,()=>{});
+        assert(finalBuf,'Expected a Total Final Report Excel export');
+        const finalWb = XLSX.read(finalBuf, { type: 'buffer' });
+        assert(finalWb.SheetNames.includes('Total Final Report'));
+    } finally { db.query = originalQuery; }
 
     console.log('Exam result groups passed: 35/35 boundaries, no compensation, missing/draft handling, legacy thresholds, unchanged source marks, finalization rounding, and Excel export.');
 }

@@ -1,4 +1,4 @@
-import { evaluateStudentResult, summarizeExamFinalization, type FinalizationSummary } from '../../backend/src/services/exam-result.service'
+import { evaluateStudentResult, summarizeExamFinalization, buildFinalResultReport, type FinalizationSummary, type FinalResultReport } from '../../backend/src/services/exam-result.service'
 
 export type PortalExam = { id: string; title: string; portal_slug: string; portal_enabled: boolean; is_active: boolean; results_finalized?: boolean; finalized_at?: string | null; finalized_by?: string | null }
 export type PortalCenter = { id: string; code: string; name: string; examiner_name: string; locked: boolean; has_passcode: boolean }
@@ -16,7 +16,7 @@ export function studentStatus(student: PortalStudent, subjects: PortalSubject[],
 export function studentResult(student: PortalStudent, subjects: PortalSubject[], valuations: Valuation[], finalizeRounding = false) {
     return evaluateStudentResult(student, subjects, valuations, { finalizeRounding })
 }
-export { summarizeExamFinalization, type FinalizationSummary }
+export { summarizeExamFinalization, buildFinalResultReport, type FinalizationSummary, type FinalResultReport }
 
 type PassSubject = Pick<PortalSubject, 'id' | 'max_marks' | 'min_marks' | 'result_group' | 'result_group_min_marks'> & { standard?: string | null }
 export function subjectPassLabel(subject: PassSubject, subjects: PassSubject[]) {
