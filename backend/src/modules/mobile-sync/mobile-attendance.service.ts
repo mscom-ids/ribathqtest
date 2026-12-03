@@ -6,6 +6,7 @@ import { getActiveMentorStudents } from '../../services/mentor-students.service'
 import { getAcademicYearContext } from '../../utils/academic-year';
 import { getMentorAccessDecision } from '../../utils/mentor-access-policy';
 import { invalidateCacheByPrefix } from '../../utils/server-cache';
+import { notifyParentsAttendanceMarked } from '../../services/parent-push.service';
 import { MobileDevice } from './mobile-sync.service';
 import { MobileAttendanceMutationInput } from './mobile-attendance.validation';
 
@@ -417,6 +418,11 @@ export async function saveMobileAttendance(options: {
     );
     await client.query('COMMIT');
     completed = true;
+    void notifyParentsAttendanceMarked({
+      date: input.date,
+      scheduleId: input.scheduleId,
+      marks: marks.map((mark) => ({ studentId: String(mark.studentId), status: String(mark.status) })),
+    }).catch((err) => console.warn('[FCM] Mobile attendance push failed:', err?.message || err));
 
     invalidateCacheByPrefix('attendance:dashboard');
     invalidateCacheByPrefix('attendance:daily-stats');

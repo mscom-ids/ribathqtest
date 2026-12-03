@@ -3,6 +3,14 @@ import rateLimit from 'express-rate-limit';
 import { getMyChildren, getParentDashboard, parentLogin, submitLeaveRequest } from '../controllers/parent.controller';
 import { verifyToken, requireRole } from '../middleware/auth.middleware';
 import { guardianLogin, redeemGuardianInvitation } from '../controllers/guardian.controller';
+import {
+  deleteParentDevice,
+  postGuardianMobileLogin,
+  postParentMobileLogin,
+  postParentMobileLogout,
+  postParentMobileRefresh,
+  postRegisterParentDevice,
+} from '../controllers/parent-mobile.controller';
 
 const router = Router();
 router.use((_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
@@ -26,6 +34,8 @@ const parentLoginLimiter = rateLimit({
 
 // Public parent login with admission number + DOB.
 router.post('/login', parentLoginLimiter, parentLogin);
+router.post('/mobile/login', parentLoginLimiter, postParentMobileLogin);
+router.post('/mobile/refresh', postParentMobileRefresh);
 const guardianAuthLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 10,
@@ -44,6 +54,7 @@ const guardianRequestLimiter = rateLimit({
 });
 router.use('/guardian', guardianRequestLimiter);
 router.post('/guardian/login', guardianAuthLimiter, guardianLogin);
+router.post('/mobile/guardian/login', guardianAuthLimiter, postGuardianMobileLogin);
 router.post('/guardian/activate', redeemGuardianInvitation);
 router.use('/guardian', (error: unknown, _req: Request, res: Response, _next: NextFunction) => {
   console.error('Guardian sign-in request failed:', error);
@@ -62,5 +73,10 @@ router.get('/children', getMyChildren);
 
 // POST /api/parent/leaves
 router.post('/leaves', submitLeaveRequest);
+
+// Mobile push device registration & sign-out
+router.post('/devices', postRegisterParentDevice);
+router.delete('/devices', deleteParentDevice);
+router.post('/mobile/logout', postParentMobileLogout);
 
 export default router;

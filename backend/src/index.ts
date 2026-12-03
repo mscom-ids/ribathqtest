@@ -7,6 +7,7 @@ import compression from 'compression';
 import { isAllowedApiOrigin } from './utils/api-origin';
 import { db, startDatabaseKeepAlive, warmDatabasePool } from './config/db';
 import { getMovementNotificationConfig, startMovementNotificationWorker } from './services/student-movement-notifications.service';
+import { getFcmStatus } from './services/parent-push.service';
 
 // Load env BEFORE any module that reads process.env
 dotenv.config();
@@ -126,8 +127,24 @@ app.use('/api/discipline', disciplineRoutes);
 app.use('/api/mobile', mobileSyncRoutes);
 app.use('/api/whatsapp-admin', whatsappAdminRoutes);
 
-app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok', message: 'Backend is running', database_pool: db.getPoolStats() });
+app.get('/api/health', async (req, res) => {
+  let dbLatencyMs: number | undefined;
+  if (req.query.ping === 'true') {
+    const t0 = process.hrtime.bigint();
+    try {
+      await db.query('SELECT 1');
+      dbLatencyMs = Number((Number(process.hrtime.bigint() - t0) / 1_000_000).toFixed(1));
+    } catch {
+      dbLatencyMs = -1;
+    }
+  }
+  res.json({
+    status: 'ok',
+    message: 'Backend is running',
+    database_pool: db.getPoolStats(),
+    ...(dbLatencyMs !== undefined ? { db_latency_ms: dbLatencyMs } : {}),
+    fcm: getFcmStatus(),
+  });
 });
 
 async function startServer() {

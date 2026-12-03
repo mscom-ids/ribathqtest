@@ -44,6 +44,7 @@ yarn-error.log*
 !.env.staging.example
 !backend/.env.staging.example
 !backend/.env.notifications.example
+!backend/.env.fcm.example
 /tmp/whatsapp-template-test-state.json*
 
 # vercel

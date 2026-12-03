@@ -7,6 +7,7 @@ import { invalidateCacheByPrefix } from '../../utils/server-cache';
 import { MobileDevice } from './mobile-sync.service';
 import { MobileLeaveMutationInput } from './mobile-leaves.validation';
 import { enqueueMovementNotifications } from '../../services/student-movement-notifications.service';
+import { notifyParentsLeaveMovement } from '../../services/parent-push.service';
 
 type MutationResult = { httpStatus: number; response: Record<string, unknown> };
 const MOBILE_MENTOR_ROLES = new Set(['staff', 'usthad', 'mentor']);
@@ -283,6 +284,16 @@ export async function saveMobileLeave(options: {
     );
     await client.query('COMMIT');
     completed = true;
+    const pushEvent = input.operation === 'return'
+      ? 'student_return'
+      : input.leaveType === 'out-campus'
+        ? 'student_exit'
+        : 'leave_approved';
+    void notifyParentsLeaveMovement({
+      studentIds: [String(savedLeave.student_id)],
+      event: pushEvent,
+      timestamp: input.operation === 'return' ? input.returnDatetime : input.startDatetime,
+    }).catch((err) => console.warn('[FCM] Mobile leave push failed:', err?.message || err));
     invalidateCacheByPrefix('leaves:');
     return { httpStatus: 201, response };
   } catch (error) {

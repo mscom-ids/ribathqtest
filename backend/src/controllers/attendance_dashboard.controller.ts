@@ -8,6 +8,7 @@ import { getAcademicYearContext, getAcademicYearParam } from '../utils/academic-
 import { getActiveMentorStudentIds, getActiveMentorStudents } from '../services/mentor-students.service';
 import { lockAttendanceSessions } from '../services/attendance-session-lock.service';
 import { attendanceRosterStateHash } from '../services/attendance-roster-state.service';
+import { notifyParentsAttendanceMarked } from '../services/parent-push.service';
 
 // All roles treated as a mentor (filtered access)
 const MENTOR_ROLES = ['staff', 'usthad', 'mentor'];
@@ -2497,6 +2498,11 @@ export const markAttendance = async (req: Request, res: Response) => {
                 [schedule_id, date, effectiveMarkedBy, studentIds, statuses, staffId || userId],
             );
             await client.query('COMMIT');
+            void notifyParentsAttendanceMarked({
+                date: String(date),
+                scheduleId: String(schedule_id),
+                marks: marksToPersist.map((mark: any) => ({ studentId: String(mark.student_id), status: String(mark.status) })),
+            }).catch((err) => console.warn('[FCM] Attendance push failed:', err?.message || err));
             // Marks do not change timetable topology or mentor rosters. Keep
             // those safe caches warm and invalidate only mark-derived views.
             invalidateCacheByPrefix('attendance:dashboard');

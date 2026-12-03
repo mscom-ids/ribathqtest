@@ -11,6 +11,7 @@ import type { ExamAdministrationRequest } from './exam-administration.controller
 import { createValuationWorkbook } from '../services/valuation-workbook.service';
 import { createResultExportRows, createFinalResultWorkbook } from '../services/exam-result-export.service';
 import { summarizeExamFinalization } from '../services/exam-result.service';
+import { notifyParentsExamFinalized } from '../services/parent-push.service';
 
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 type CenterRow = {id:string;exam_id:string;code:string;name:string;examiner_name:string;locked:boolean;is_active:boolean;portal_enabled:boolean;passcode_hash:string|null};
@@ -386,7 +387,7 @@ export const finalizeResults = portalAction(async (req, res) => {
     const client = await db.getClient();
     try {
         await client.query('BEGIN');
-        await examById(req.params.id, client, true, req);
+        const exam = await examById(req.params.id, client, true, req);
         const [studentsRes, subjectsRes, valuationsRes] = await Promise.all([
             client.query('SELECT student_id, student_name, standard, center_id FROM exam_portal_allocations WHERE exam_id=$1 ORDER BY center_id, serial_no', [req.params.id]),
             client.query('SELECT * FROM exam_subjects WHERE exam_id=$1 ORDER BY standard, created_at', [req.params.id]),
@@ -423,6 +424,13 @@ export const finalizeResults = portalAction(async (req, res) => {
             ],
         );
         await client.query('COMMIT');
+        if (finalized) {
+            void notifyParentsExamFinalized({
+                examId: String(exam.id),
+                examTitle: String(exam.title || 'Hifz Exam'),
+                studentIds: studentsRes.rows.map((r: any) => String(r.student_id)),
+            }).catch((err) => console.warn('[FCM] Exam finalize push failed:', err?.message || err));
+        }
         res.json({ success: true, finalized, summary });
     } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
 });
