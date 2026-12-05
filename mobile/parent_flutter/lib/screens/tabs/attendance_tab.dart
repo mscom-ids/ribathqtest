@@ -54,8 +54,8 @@ class AttendanceTab extends StatelessWidget {
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    'Attended ${att.attendanceLabel} effective classes'
-                    ' (Planned: ${att.plannedClasses}, Cancelled: ${att.cancelledClasses})',
+                    'Attended ${att.attendedClasses} / ${att.effectiveClasses} classes'
+                    '${att.cancelledClasses > 0 ? ' (${att.cancelledClasses} cancelled)' : ''}',
                     style: const TextStyle(
                       fontSize: 12.5,
                       color: AppColors.textMuted,
@@ -66,10 +66,16 @@ class AttendanceTab extends StatelessWidget {
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      _PillStat('Present', att.presentClasses, AppColors.emerald),
+                      _PillStat('Attended', att.attendedClasses, AppColors.emerald),
+                      _PillStat('Not Attended', att.notAttendedClasses,
+                          const Color(0xFFB3261E)),
                       _PillStat('Late', att.lateClasses, AppColors.gold),
-                      _PillStat('Leave', att.leaveClasses, const Color(0xFF1E6FB8)),
-                      _PillStat('Absent', att.absentClasses, const Color(0xFFB3261E)),
+                      if (att.pendingClasses > 0)
+                        _PillStat('Pending', att.pendingClasses,
+                            const Color(0xFF1E6FB8)),
+                      if (att.leaveClasses > 0)
+                        _PillStat('Leave', att.leaveClasses,
+                            const Color(0xFF5D706A)),
                     ],
                   ),
                 ],
@@ -77,7 +83,7 @@ class AttendanceTab extends StatelessWidget {
             ),
             const SizedBox(height: 14),
             SectionCard(
-              title: 'Session Breakdown',
+              title: 'Class & Session Breakdown',
               child: att.sessions.isEmpty
                   ? const Text(
                       'No session-level records for this month.',
@@ -104,7 +110,7 @@ class AttendanceTab extends StatelessWidget {
                                 children: [
                                   Expanded(
                                     child: Text(
-                                      row.session.toUpperCase(),
+                                      row.session,
                                       style: const TextStyle(
                                         fontWeight: FontWeight.w800,
                                         color: AppColors.textPrimary,
@@ -122,7 +128,8 @@ class AttendanceTab extends StatelessWidget {
                               ),
                               const SizedBox(height: 6),
                               Text(
-                                'Present: ${row.present}  •  Late: ${row.late}  •  Leave: ${row.leave}  •  Absent: ${row.absent}',
+                                'Attended: ${row.attended}  •  Not attended: ${row.notAttended}  •  Late: ${row.late}'
+                                '${row.pending > 0 ? '  •  Pending: ${row.pending}' : ''}',
                                 style: const TextStyle(
                                   fontSize: 12,
                                   color: AppColors.textMuted,

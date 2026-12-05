@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import type { Messaging } from 'firebase-admin/messaging';
 import { db } from '../config/db';
 import {
@@ -9,9 +10,14 @@ import {
   getFcmStatus,
   notifyParentsAttendanceMarked,
   notifyParentsExamFinalized,
+  notifyParentsHifzRecorded,
   notifyParentsLeaveMovement,
   sendParentPushMessages,
 } from '../services/parent-push.service';
+import {
+  getRealtimeSubscriberCount,
+  streamParentUpdates,
+} from '../services/parent-realtime.service';
 
 async function runTests() {
   // 1. parseParentDeviceInput validates required installation_id and cleans fields
@@ -36,6 +42,11 @@ async function runTests() {
   );
 
   // 2. Unconfigured Firebase fails open gracefully without crashing server
+  delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  delete process.env.FIREBASE_SERVICE_ACCOUNT_PATH;
+  delete process.env.FIREBASE_PROJECT_ID;
+  delete process.env.FIREBASE_CLIENT_EMAIL;
+  delete process.env.FIREBASE_PRIVATE_KEY;
   const status = getFcmStatus();
   assert.equal(status.configured, false);
   assert.ok(typeof status.reason === 'string' && status.reason.length > 0);
@@ -72,7 +83,57 @@ async function runTests() {
       examTitle: 'Half Yearly',
       studentIds: ['R101'],
     });
+    await notifyParentsHifzRecorded({
+      studentId: 'R101',
+      entryDate: '2026-12-03',
+      mode: 'New Verses',
+      summaryLabel: 'Al-Hijr 1-15',
+    });
     assert.equal(queryCalls, 0);
+
+    // 2b. Real-time SSE stream receives instant student_update events even without FCM configured
+    const reqMock: any = new EventEmitter();
+    reqMock.user = { studentId: 'R101', role: 'parent' };
+    const writtenChunks: string[] = [];
+    const resMock: any = new EventEmitter();
+    resMock.writableEnded = false;
+    resMock.destroyed = false;
+    resMock.headersSent = false;
+    resMock.status = () => resMock;
+    resMock.setHeader = () => resMock;
+    resMock.flushHeaders = () => undefined;
+    resMock.flush = () => undefined;
+    resMock.write = (chunk: string) => {
+      writtenChunks.push(chunk);
+      return true;
+    };
+
+    await streamParentUpdates(reqMock, resMock);
+    assert.equal(getRealtimeSubscriberCount(), 1);
+    await notifyParentsHifzRecorded({
+      studentId: 'R101',
+      entryDate: '2026-12-04',
+      mode: 'New Verses',
+      summaryLabel: 'Al-Hijr 16-31',
+    });
+    await notifyParentsLeaveMovement({
+      studentIds: ['r101'],
+      event: 'leave_approved',
+      leaveType: 'on-campus',
+      reason: 'Medical Leave',
+    });
+    const combined = writtenChunks.join('');
+    assert.match(combined, /event: connected/);
+    assert.match(combined, /event: student_update/);
+    assert.match(combined, /"student_id":"R101"/);
+    assert.match(combined, /"type":"hifz"/);
+    assert.match(combined, /Al-Hijr 16-31/);
+    assert.match(combined, /"type":"leave"/);
+    assert.match(combined, /"screen":"leaves"/);
+    assert.match(combined, /Medical Leave/);
+
+    reqMock.emit('close');
+    assert.equal(getRealtimeSubscriberCount(), 0);
   } finally {
     (db as any).query = originalQuery;
   }

@@ -5,6 +5,7 @@ import { getMentorAccessDecision } from '../../utils/mentor-access-policy';
 import { invalidateCacheByPrefix } from '../../utils/server-cache';
 import { MobileDevice } from './mobile-sync.service';
 import { MobileHifzMutationInput } from './mobile-hifz.validation';
+import { notifyParentsHifzRecorded } from '../../services/parent-push.service';
 
 type MutationResult = { httpStatus: number; response: Record<string, unknown> };
 
@@ -165,6 +166,14 @@ export async function createMobileHifzEntry(options: {
 
     invalidateCacheByPrefix('hifz:');
     invalidateCacheByPrefix('reports:students');
+    void notifyParentsHifzRecorded({
+      studentId: String(entry.student_id),
+      entryDate: String(entry.entry_date).slice(0, 10),
+      mode: entry.mode,
+      summaryLabel: entry.surah_name && entry.start_v && entry.end_v
+        ? `${entry.surah_name} ${entry.start_v}-${entry.end_v}`
+        : null,
+    }).catch((err) => console.warn('[FCM] Mobile Hifz push failed:', err?.message || err));
     return { httpStatus: 201, response };
   } catch (error) {
     if (!committed) await client.query('ROLLBACK').catch(() => undefined);

@@ -1,6 +1,7 @@
 .dart_tool/
 .packages
 build/
+.idea/
 .flutter-plugins
 .flutter-plugins-dependencies
 *.iml

@@ -1,3 +1,5 @@
+import 'package:intl/intl.dart';
+
 class ChildSummary {
   final String admNo;
   final String name;
@@ -23,9 +25,9 @@ class ChildSummary {
     return ChildSummary(
       admNo: (json['adm_no'] ?? '').toString(),
       name: (json['name'] ?? '').toString(),
-      photoUrl: json['photo_url']?.toString(),
-      standard: json['standard']?.toString(),
-      hifzStandard: json['hifz_standard']?.toString(),
+      photoUrl: _cleanString(json['photo_url']),
+      standard: _cleanString(json['standard']),
+      hifzStandard: _cleanString(json['hifz_standard']),
       isHafiz: json['is_hafiz'] == true,
       completedJuz: _asInt(json['completed_juz']),
       totalPages: _asDouble(json['total_pages']),
@@ -51,6 +53,7 @@ class StudentProfileData {
   final String? batchYear;
   final String? standard;
   final String? hifzStandard;
+  final String? hifzStage;
   final bool isHafiz;
   final String? dob;
   final String? hifzMentor;
@@ -64,6 +67,7 @@ class StudentProfileData {
     this.batchYear,
     this.standard,
     this.hifzStandard,
+    this.hifzStage,
     this.isHafiz = false,
     this.dob,
     this.hifzMentor,
@@ -71,19 +75,36 @@ class StudentProfileData {
     this.madrasaMentor,
   });
 
+  String get formattedDob {
+    if (dob == null || dob!.trim().isEmpty) return '—';
+    final raw = dob!.trim();
+    if (RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(raw)) {
+      final parsed = DateTime.tryParse(raw);
+      if (parsed != null) return DateFormat('dd MMM yyyy').format(parsed);
+    }
+    final parsed = DateTime.tryParse(raw);
+    if (parsed != null) {
+      // Shift UTC timestamp to IST (+05:30) so DB midnight IST date matches birthday.
+      final ist = parsed.toUtc().add(const Duration(hours: 5, minutes: 30));
+      return DateFormat('dd MMM yyyy').format(ist);
+    }
+    return raw;
+  }
+
   factory StudentProfileData.fromJson(Map<String, dynamic> json) {
     return StudentProfileData(
       admNo: (json['adm_no'] ?? '').toString(),
       name: (json['name'] ?? '').toString(),
-      photoUrl: json['photo_url']?.toString(),
-      batchYear: json['batch_year']?.toString(),
-      standard: json['standard']?.toString(),
-      hifzStandard: json['hifz_standard']?.toString(),
+      photoUrl: _cleanString(json['photo_url']),
+      batchYear: _cleanString(json['batch_year']),
+      standard: _cleanString(json['standard']),
+      hifzStandard: _cleanString(json['hifz_standard']),
+      hifzStage: _cleanString(json['hifz_stage']),
       isHafiz: json['is_hafiz'] == true,
-      dob: json['dob']?.toString(),
-      hifzMentor: json['hifz_mentor']?.toString(),
-      schoolMentor: json['school_mentor']?.toString(),
-      madrasaMentor: json['madrasa_mentor']?.toString(),
+      dob: _cleanString(json['dob']),
+      hifzMentor: _cleanString(json['hifz_mentor']),
+      schoolMentor: _cleanString(json['school_mentor']),
+      madrasaMentor: _cleanString(json['madrasa_mentor']),
     );
   }
 }
@@ -206,6 +227,8 @@ class AttendanceSessionRow {
   final String session;
   final int effectiveTotal;
   final int attended;
+  final int notAttended;
+  final int pending;
   final int present;
   final int late;
   final int absent;
@@ -215,6 +238,8 @@ class AttendanceSessionRow {
     required this.session,
     required this.effectiveTotal,
     required this.attended,
+    required this.notAttended,
+    required this.pending,
     required this.present,
     required this.late,
     required this.absent,
@@ -226,6 +251,8 @@ class AttendanceSessionRow {
       session: (json['session'] ?? 'Session').toString(),
       effectiveTotal: _asInt(json['effective_total']) ?? 0,
       attended: _asInt(json['attended']) ?? 0,
+      notAttended: _asInt(json['not_attended']) ?? 0,
+      pending: _asInt(json['pending']) ?? 0,
       present: _asInt(json['present']) ?? 0,
       late: _asInt(json['late']) ?? 0,
       absent: _asInt(json['absent']) ?? 0,
@@ -239,6 +266,8 @@ class AttendanceSectionData {
   final int cancelledClasses;
   final int effectiveClasses;
   final int attendedClasses;
+  final int notAttendedClasses;
+  final int pendingClasses;
   final int presentClasses;
   final int lateClasses;
   final int absentClasses;
@@ -251,6 +280,8 @@ class AttendanceSectionData {
     required this.cancelledClasses,
     required this.effectiveClasses,
     required this.attendedClasses,
+    required this.notAttendedClasses,
+    required this.pendingClasses,
     required this.presentClasses,
     required this.lateClasses,
     required this.absentClasses,
@@ -268,16 +299,104 @@ class AttendanceSectionData {
     return AttendanceSectionData(
       plannedClasses: _asInt(att['plannedClasses']) ?? 0,
       cancelledClasses: _asInt(att['cancelledClasses']) ?? 0,
-      effectiveClasses: _asInt(att['effectiveClasses']) ?? 0,
+      effectiveClasses: _asInt(att['effectiveClasses']) ??
+          _asInt(att['totalClasses']) ??
+          0,
       attendedClasses: _asInt(att['attendedClasses']) ?? 0,
+      notAttendedClasses: _asInt(att['notAttendedClasses']) ?? 0,
+      pendingClasses: _asInt(att['pendingClasses']) ?? 0,
       presentClasses: _asInt(att['presentClasses']) ?? 0,
       lateClasses: _asInt(att['lateClasses']) ?? 0,
       absentClasses: _asInt(att['absentClasses']) ?? 0,
       leaveClasses: _asInt(att['leaveClasses']) ?? 0,
-      attendanceLabel: (att['attendanceLabel'] ?? '0 / 0').toString(),
+      attendanceLabel: (att['attendanceLabel'] ?? '-').toString(),
       sessions: rawSessions
           .whereType<Map<String, dynamic>>()
           .map(AttendanceSessionRow.fromJson)
+          .toList(),
+    );
+  }
+}
+
+class HifzDayEntry {
+  final String date;
+  final String day;
+  final List<String> newVerses;
+  final List<String> recentRevision;
+  final List<String> juzRevision;
+  final List<String> newRevision;
+  final List<String> oldRevision;
+  final List<String> recordedBy;
+
+  HifzDayEntry({
+    required this.date,
+    required this.day,
+    required this.newVerses,
+    required this.recentRevision,
+    required this.juzRevision,
+    required this.newRevision,
+    required this.oldRevision,
+    required this.recordedBy,
+  });
+
+  bool get hasAny =>
+      newVerses.isNotEmpty ||
+      recentRevision.isNotEmpty ||
+      juzRevision.isNotEmpty ||
+      newRevision.isNotEmpty ||
+      oldRevision.isNotEmpty;
+
+  factory HifzDayEntry.fromJson(Map<String, dynamic> json) {
+    List<String> strList(dynamic v) =>
+        (v as List<dynamic>?)?.map((e) => e.toString()).toList() ?? const [];
+    return HifzDayEntry(
+      date: (json['date'] ?? '').toString(),
+      day: (json['day'] ?? '').toString(),
+      newVerses: strList(json['new_verses']),
+      recentRevision: strList(json['recent_revision']),
+      juzRevision: strList(json['juz_revision']),
+      newRevision: strList(json['new_revision']),
+      oldRevision: strList(json['old_revision']),
+      recordedBy: strList(json['recorded_by']),
+    );
+  }
+}
+
+class HifzWeekEntry {
+  final int week;
+  final double newPages;
+  final double recentPages;
+  final int recentDays;
+  final double juzRevision;
+  final double newRevision;
+  final double oldRevision;
+  final List<HifzDayEntry> days;
+
+  HifzWeekEntry({
+    required this.week,
+    required this.newPages,
+    required this.recentPages,
+    required this.recentDays,
+    required this.juzRevision,
+    required this.newRevision,
+    required this.oldRevision,
+    required this.days,
+  });
+
+  factory HifzWeekEntry.fromJson(Map<String, dynamic> json) {
+    final summary = (json['summary'] as Map<String, dynamic>?) ?? const {};
+    final daysRaw = (json['days'] as List<dynamic>?) ?? const [];
+    return HifzWeekEntry(
+      week: _asInt(json['week']) ?? 0,
+      newPages: _asDouble(summary['new_pages']) ?? 0,
+      recentPages: _asDouble(summary['recent_pages']) ?? 0,
+      recentDays: _asInt(summary['recent_days']) ?? 0,
+      juzRevision: _asDouble(summary['juz_revision']) ?? 0,
+      newRevision: _asDouble(summary['new_revision']) ?? 0,
+      oldRevision: _asDouble(summary['old_revision']) ?? 0,
+      days: daysRaw
+          .whereType<Map<String, dynamic>>()
+          .map(HifzDayEntry.fromJson)
           .toList(),
     );
   }
@@ -294,7 +413,7 @@ class HifzSectionData {
   final double oldRevision;
   final double totalRecited;
   final int? completedJuz;
-  final List<Map<String, dynamic>> weekly;
+  final List<HifzWeekEntry> weekly;
   final List<Map<String, dynamic>> pastReports;
 
   HifzSectionData({
@@ -312,6 +431,21 @@ class HifzSectionData {
     required this.pastReports,
   });
 
+  int get hafizRevisionDays {
+    var count = 0;
+    for (final w in weekly) {
+      for (final d in w.days) {
+        if (d.newRevision.isNotEmpty || d.oldRevision.isNotEmpty) {
+          count += 1;
+        }
+      }
+    }
+    return count;
+  }
+
+  double get totalHafizRevised =>
+      double.parse((newRevision + oldRevision).toStringAsFixed(2));
+
   factory HifzSectionData.fromJson(Map<String, dynamic> json) {
     final report = (json['hifz_report'] as Map<String, dynamic>?) ?? const {};
     final summary = (report['summary'] as Map<String, dynamic>?) ?? const {};
@@ -328,38 +462,334 @@ class HifzSectionData {
       oldRevision: _asDouble(summary['old_revision']) ?? 0,
       totalRecited: _asDouble(summary['total_recited']) ?? 0,
       completedJuz: _asInt(summary['completed_juz']),
-      weekly: weeklyRaw.whereType<Map<String, dynamic>>().toList(),
+      weekly: weeklyRaw
+          .whereType<Map<String, dynamic>>()
+          .map(HifzWeekEntry.fromJson)
+          .toList(),
       pastReports: reportsRaw.whereType<Map<String, dynamic>>().toList(),
+    );
+  }
+}
+
+class LeaveRecord {
+  final String id;
+  final String leaveType;
+  final String categoryKind;
+  final String status;
+  final bool isActive;
+  final String? reason;
+  final String? reasonCategory;
+  final String? remarks;
+  final String? companionName;
+  final String? companionRelationship;
+  final String? startDatetime;
+  final String? endDatetime;
+  final String? actualExitDatetime;
+  final String? actualReturnDatetime;
+  final String? returnStatus;
+  final String? institutionalLeaveName;
+  final String? campusLocation;
+
+  LeaveRecord({
+    required this.id,
+    required this.leaveType,
+    required this.categoryKind,
+    required this.status,
+    required this.isActive,
+    this.reason,
+    this.reasonCategory,
+    this.remarks,
+    this.companionName,
+    this.companionRelationship,
+    this.startDatetime,
+    this.endDatetime,
+    this.actualExitDatetime,
+    this.actualReturnDatetime,
+    this.returnStatus,
+    this.institutionalLeaveName,
+    this.campusLocation,
+  });
+
+  bool get isOnCampusLeave =>
+      categoryKind == 'on_campus' ||
+      leaveType == 'on-campus' ||
+      leaveType == 'internal';
+
+  bool get isInstitutional =>
+      categoryKind == 'institutional' || leaveType == 'institutional';
+
+  bool get isOutsideNow => status.toLowerCase() == 'outside';
+
+  bool get isOnCampusLeaveActive =>
+      isOnCampusLeave && status.toLowerCase() == 'approved';
+
+  String get displayTitle {
+    if (reasonCategory != null && reasonCategory!.isNotEmpty) {
+      return reasonCategory!;
+    }
+    if (reason != null && reason!.isNotEmpty) return reason!;
+    if (institutionalLeaveName != null && institutionalLeaveName!.isNotEmpty) {
+      return institutionalLeaveName!;
+    }
+    return typeLabel;
+  }
+
+  String get typeLabel {
+    if (isOnCampusLeave) return 'On-Campus Leave';
+    if (isInstitutional) return 'Institutional Leave';
+    return 'Out-Campus Leave';
+  }
+
+  String get statusLabel {
+    switch (status.toLowerCase()) {
+      case 'outside':
+        return 'OUTSIDE';
+      case 'approved':
+        return isOnCampusLeave ? 'ACTIVE ON-CAMPUS' : 'APPROVED';
+      case 'returned':
+        return returnStatus?.toLowerCase() == 'late'
+            ? 'RETURNED (LATE)'
+            : 'RETURNED';
+      case 'completed':
+        return 'COMPLETED';
+      case 'pending':
+        return 'PENDING APPROVAL';
+      case 'cancelled':
+        return 'CANCELLED';
+      case 'rejected':
+        return 'REJECTED';
+      default:
+        return status.toUpperCase();
+    }
+  }
+
+  static String? formatIstDateTime(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    final parsed = DateTime.tryParse(raw.trim());
+    if (parsed == null) return raw;
+    final ist = parsed.toUtc().add(const Duration(hours: 5, minutes: 30));
+    return DateFormat('dd MMM yyyy, hh:mm a').format(ist);
+  }
+
+  String? get formattedStart =>
+      formatIstDateTime(actualExitDatetime ?? startDatetime);
+  String? get formattedEnd => formatIstDateTime(endDatetime);
+  String? get formattedReturn => formatIstDateTime(actualReturnDatetime);
+
+  factory LeaveRecord.fromJson(Map<String, dynamic> json) {
+    final leaveType =
+        (_cleanString(json['leave_type']) ?? 'out-campus').toLowerCase();
+    final rawKind = _cleanString(json['category_kind'])?.toLowerCase();
+    final kind = rawKind ??
+        (leaveType == 'on-campus' || leaveType == 'internal'
+            ? 'on_campus'
+            : leaveType == 'institutional'
+                ? 'institutional'
+                : 'outside');
+    final status = (_cleanString(json['status']) ?? 'pending').toLowerCase();
+    return LeaveRecord(
+      id: (json['id'] ?? '').toString(),
+      leaveType: leaveType,
+      categoryKind: kind,
+      status: status,
+      isActive: json['is_active'] == true ||
+          status == 'outside' ||
+          (status == 'approved' && kind == 'on_campus'),
+      reason: _cleanString(json['reason']),
+      reasonCategory: _cleanString(json['reason_category']),
+      remarks: _cleanString(json['remarks']),
+      companionName: _cleanString(json['companion_name']),
+      companionRelationship: _cleanString(json['companion_relationship']),
+      startDatetime: _cleanString(json['start_datetime']),
+      endDatetime: _cleanString(json['end_datetime']),
+      actualExitDatetime: _cleanString(json['actual_exit_datetime']),
+      actualReturnDatetime: _cleanString(json['actual_return_datetime']),
+      returnStatus: _cleanString(json['return_status']),
+      institutionalLeaveName: _cleanString(json['institutional_leave_name']),
+      campusLocation: _cleanString(json['campus_location']),
+    );
+  }
+}
+
+class LeaveStatusInfo {
+  final String campusStatus; // 'outside' | 'on_campus_leave' | 'on_campus'
+  final bool isOutside;
+  final bool isOnCampusLeave;
+  final LeaveRecord? activeLeave;
+  final List<LeaveRecord> activeLeaves;
+
+  const LeaveStatusInfo({
+    this.campusStatus = 'on_campus',
+    this.isOutside = false,
+    this.isOnCampusLeave = false,
+    this.activeLeave,
+    this.activeLeaves = const [],
+  });
+
+  factory LeaveStatusInfo.fromJson(Map<String, dynamic>? json) {
+    if (json == null || json.isEmpty) return const LeaveStatusInfo();
+    final rawList = (json['active_leaves'] as List<dynamic>?) ?? const [];
+    final parsedList = rawList
+        .whereType<Map<String, dynamic>>()
+        .map(LeaveRecord.fromJson)
+        .toList();
+    final activeMap = json['active_leave'] as Map<String, dynamic>?;
+    final primary = activeMap != null
+        ? LeaveRecord.fromJson(activeMap)
+        : (parsedList.isNotEmpty ? parsedList.first : null);
+    final isOutside = json['is_outside'] == true ||
+        (primary?.isOutsideNow ?? false) ||
+        parsedList.any((l) => l.isOutsideNow);
+    final isOnCampus = json['is_on_campus_leave'] == true ||
+        (primary?.isOnCampusLeaveActive ?? false) ||
+        parsedList.any((l) => l.isOnCampusLeaveActive);
+    final status = _cleanString(json['campus_status']) ??
+        (isOutside
+            ? 'outside'
+            : isOnCampus
+                ? 'on_campus_leave'
+                : 'on_campus');
+    return LeaveStatusInfo(
+      campusStatus: status,
+      isOutside: isOutside,
+      isOnCampusLeave: isOnCampus,
+      activeLeave: primary,
+      activeLeaves: parsedList,
+    );
+  }
+}
+
+class LeavesSectionData {
+  final int leaveDays;
+  final int outsideLeaves;
+  final int onCampusLeaves;
+  final int institutionalLeaves;
+  final LeaveStatusInfo leaveStatus;
+  final List<LeaveRecord> history;
+
+  LeavesSectionData({
+    required this.leaveDays,
+    required this.outsideLeaves,
+    required this.onCampusLeaves,
+    required this.institutionalLeaves,
+    this.leaveStatus = const LeaveStatusInfo(),
+    this.history = const [],
+  });
+
+  factory LeavesSectionData.fromJson(Map<String, dynamic> json) {
+    final leaves = (json['leave_days'] as Map<String, dynamic>?) ?? const {};
+    final outside = _asInt(leaves['outside'] ?? leaves['personal']) ?? 0;
+    final onCampus = _asInt(leaves['on_campus']) ?? 0;
+    final institutional = _asInt(leaves['institutional']) ?? 0;
+    final total = _asInt(leaves['total'] ?? leaves['leave_days']) ??
+        (outside + onCampus + institutional);
+    final rawHistory = (json['leaves'] as List<dynamic>?) ?? const [];
+    return LeavesSectionData(
+      leaveDays: total,
+      outsideLeaves: outside,
+      onCampusLeaves: onCampus,
+      institutionalLeaves: institutional,
+      leaveStatus: LeaveStatusInfo.fromJson(
+        json['leave_status'] as Map<String, dynamic>?,
+      ),
+      history: rawHistory
+          .whereType<Map<String, dynamic>>()
+          .map(LeaveRecord.fromJson)
+          .toList(),
     );
   }
 }
 
 class HomeSectionData {
   final int leaveDays;
-  final int personalLeaves;
+  final int outsideLeaves;
+  final int onCampusLeaves;
   final int institutionalLeaves;
+  final LeaveStatusInfo leaveStatus;
   final List<ExamRecord> recentExams;
 
   HomeSectionData({
     required this.leaveDays,
-    required this.personalLeaves,
+    required this.outsideLeaves,
+    required this.onCampusLeaves,
     required this.institutionalLeaves,
+    this.leaveStatus = const LeaveStatusInfo(),
     required this.recentExams,
   });
 
   factory HomeSectionData.fromJson(Map<String, dynamic> json) {
     final leaves = (json['leave_days'] as Map<String, dynamic>?) ?? const {};
     final examsRaw = (json['exams'] as List<dynamic>?) ?? const [];
+    final outside = _asInt(leaves['outside'] ?? leaves['personal']) ?? 0;
+    final onCampus = _asInt(leaves['on_campus']) ?? 0;
+    final institutional = _asInt(leaves['institutional']) ?? 0;
+    final total = _asInt(leaves['total'] ?? leaves['leave_days']) ??
+        (outside + onCampus + institutional);
     return HomeSectionData(
-      leaveDays: _asInt(leaves['total'] ?? leaves['leave_days']) ?? 0,
-      personalLeaves: _asInt(leaves['personal']) ?? 0,
-      institutionalLeaves: _asInt(leaves['institutional']) ?? 0,
+      leaveDays: total,
+      outsideLeaves: outside,
+      onCampusLeaves: onCampus,
+      institutionalLeaves: institutional,
+      leaveStatus: LeaveStatusInfo.fromJson(
+        json['leave_status'] as Map<String, dynamic>?,
+      ),
       recentExams: examsRaw
           .whereType<Map<String, dynamic>>()
           .map(ExamRecord.fromJson)
           .toList(),
     );
   }
+}
+
+class StudentBadge {
+  final String id;
+  final String category;
+  final String style;
+  final String? ribbon;
+  final String shortLabel;
+  final String title;
+  final String? subtitle;
+  final String description;
+  final String? awardedOn;
+  final String awardedLabel;
+  final String icon;
+
+  const StudentBadge({
+    required this.id,
+    required this.category,
+    required this.style,
+    this.ribbon,
+    required this.shortLabel,
+    required this.title,
+    this.subtitle,
+    required this.description,
+    this.awardedOn,
+    required this.awardedLabel,
+    required this.icon,
+  });
+
+  factory StudentBadge.fromJson(Map<String, dynamic> json) {
+    return StudentBadge(
+      id: (json['id'] ?? '').toString(),
+      category: (json['category'] ?? 'juz_milestone').toString(),
+      style: (json['style'] ?? 'navy_gold').toString(),
+      ribbon: _cleanString(json['ribbon']),
+      shortLabel: (json['short_label'] ?? json['title'] ?? 'Badge').toString(),
+      title: (json['title'] ?? 'Achievement Badge').toString(),
+      subtitle: _cleanString(json['subtitle']),
+      description: (json['description'] ?? '').toString(),
+      awardedOn: _cleanString(json['awarded_on']),
+      awardedLabel:
+          (_cleanString(json['awarded_label']) ?? 'Achieved').toString(),
+      icon: (json['icon'] ?? 'trophy').toString(),
+    );
+  }
+}
+
+String? _cleanString(dynamic value) {
+  if (value == null) return null;
+  final s = value.toString().trim();
+  return s.isEmpty || s.toLowerCase() == 'null' ? null : s;
 }
 
 int? _asInt(dynamic value) {

@@ -1,42 +1,79 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 
+import '../../models/parent_models.dart';
 import '../../services/parent_repository.dart';
+import '../../widgets/leave_widgets.dart';
 import '../../widgets/status_widgets.dart';
 
 class HomeTab extends StatelessWidget {
   final ParentRepository repository;
   final VoidCallback onOpenExams;
   final VoidCallback onOpenAttendance;
+  final VoidCallback onOpenLeaves;
+  final VoidCallback onOpenProfile;
 
   const HomeTab({
     super.key,
     required this.repository,
     required this.onOpenExams,
     required this.onOpenAttendance,
+    required this.onOpenLeaves,
+    required this.onOpenProfile,
   });
 
   @override
   Widget build(BuildContext context) {
     final child = repository.activeChild;
+    final profile = repository.profileData;
     final assessment = repository.assessmentData;
     final home = repository.homeData;
     final attendance = repository.attendanceData;
+    final hifz = repository.hifzData;
 
-    final rankLabel = assessment?.rank != null
-        ? '#${assessment!.rank} / ${assessment.totalStudents ?? '-'}'
+    final isHafiz = profile?.isHafiz ?? child?.isHafiz ?? false;
+    final academicClass = profile?.standard ?? child?.standard;
+    final hifzClass = profile?.hifzStandard ?? child?.hifzStandard;
+    final classLabel = (hifzClass != null &&
+            hifzClass.isNotEmpty &&
+            academicClass != null &&
+            academicClass.isNotEmpty &&
+            hifzClass != academicClass)
+        ? '$academicClass • Hifz: $hifzClass'
+        : (hifzClass?.isNotEmpty == true
+            ? hifzClass!
+            : (academicClass?.isNotEmpty == true ? academicClass! : '—'));
+
+    final completedJuz =
+        isHafiz ? 30 : (child?.completedJuz ?? hifz?.completedJuz);
+    final juzLabel = completedJuz != null ? '$completedJuz / 30' : '— / 30';
+    final mentorLabel = (profile?.hifzMentor?.trim().isNotEmpty == true)
+        ? profile!.hifzMentor!
         : '—';
-    final pointsSub = assessment?.totalPoints != null
-        ? '${assessment!.totalPoints!.toStringAsFixed(1)} pts'
-        : 'Monthly evaluation';
+
+    final String scoreTitle;
+    final String scoreValue;
+    final String scoreSub;
+    if (assessment?.rank != null) {
+      scoreTitle = 'Class Rank';
+      scoreValue = '#${assessment!.rank} / ${assessment.totalStudents ?? '-'}';
+      scoreSub = assessment.totalPoints != null
+          ? '${assessment.totalPoints!.toStringAsFixed(1)} pts'
+          : 'Published rank';
+    } else {
+      scoreTitle = 'Monthly Score';
+      scoreValue = assessment?.totalPoints != null
+          ? '${assessment!.totalPoints!.toStringAsFixed(1)} pts'
+          : (repository.isPrefetchingSecondary ? 'Syncing…' : '—');
+      scoreSub = 'Rank opens 10th, 20th & month-end';
+    }
 
     final gradeValue = assessment == null
-        ? '—'
+        ? (repository.isPrefetchingSecondary ? 'Syncing…' : '—')
         : (assessment.gradeVisible
             ? (assessment.grade ?? '-')
-            : 'Locked');
+            : 'Pending');
     final gradeSub = assessment == null
-        ? 'Syncing...'
+        ? 'Checking monthly grade'
         : (assessment.gradeVisible
             ? (assessment.percentage != null
                 ? '${assessment.percentage!.toStringAsFixed(1)}% score'
@@ -45,13 +82,19 @@ class HomeTab extends StatelessWidget {
 
     final leaveTotal = home?.leaveDays ?? 0;
     final leaveSub = home != null
-        ? 'Personal: ${home.personalLeaves} • Official: ${home.institutionalLeaves}'
-        : 'Current month';
+        ? 'Out: ${home.outsideLeaves} • Campus: ${home.onCampusLeaves} • Off: ${home.institutionalLeaves}'
+        : 'Tap for history';
+    final leaveStatus = home?.leaveStatus ??
+        repository.leavesData?.leaveStatus ??
+        const LeaveStatusInfo();
+    final photoUrl = profile?.photoUrl ?? child?.photoUrl;
 
     final attPct = attendance != null
         ? '${attendance.percentage.toStringAsFixed(1)}%'
         : '—';
-    final attSub = attendance?.attendanceLabel ?? 'Tap to view sessions';
+    final attSub = attendance != null
+        ? '${attendance.attendedClasses} / ${attendance.effectiveClasses} attended'
+        : 'Tap for sessions';
 
     return RefreshIndicator(
       onRefresh: repository.refreshInBackground,
@@ -69,74 +112,97 @@ class HomeTab extends StatelessWidget {
                 ),
                 borderRadius: BorderRadius.circular(20),
               ),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  CircleAvatar(
-                    radius: 26,
-                    backgroundColor: Colors.white.withValues(alpha: 0.2),
-                    child: Text(
-                      child.name.isNotEmpty ? child.name[0].toUpperCase() : 'S',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 22,
-                        fontWeight: FontWeight.w800,
+                  Row(
+                    children: [
+                      GestureDetector(
+                        onTap: onOpenProfile,
+                        child: StudentAvatar(
+                          name: profile?.name ?? child.name,
+                          photoUrl: photoUrl,
+                          apiBaseUrl: repository.apiClient.baseUrl,
+                          size: 56,
+                          backgroundColor: Colors.white.withValues(alpha: 0.2),
+                          foregroundColor: Colors.white,
+                          borderColor: Colors.white.withValues(alpha: 0.45),
+                          borderWidth: 2,
+                        ),
                       ),
-                    ),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          child.name,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 17,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          '${child.admNo} • ${child.standard ?? child.hifzStandard ?? 'Student'}'
-                          '${child.isHafiz ? ' • Hafiz' : ''}',
-                          style: const TextStyle(
-                            color: Color(0xFFD6EDE7),
-                            fontSize: 12.5,
-                          ),
-                        ),
-                        if (child.completedJuz != null ||
-                            child.totalPages != null) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            'Juz Completed: ${child.completedJuz ?? 0}'
-                            '${child.totalPages != null ? ' • Total Pages: ${child.totalPages!.toStringAsFixed(0)}' : ''}',
-                            style: const TextStyle(
-                              color: Color(0xFFF6E7B4),
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              profile?.name ?? child.name,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 17,
+                                fontWeight: FontWeight.w800,
+                              ),
                             ),
-                          ),
-                        ],
-                      ],
-                    ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Adm No: ${child.admNo} • ${isHafiz ? '✦ Hafiz' : 'Memorizing'}',
+                              style: const TextStyle(
+                                color: Color(0xFFD6EDE7),
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _HeroInfoBox(
+                          label: 'Class',
+                          value: classLabel,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _HeroInfoBox(
+                          label: 'Total Juz Memorized',
+                          value: juzLabel,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  _HeroInfoBox(
+                    label: 'Hifz Mentor',
+                    value: mentorLabel,
                   ),
                 ],
               ),
             ),
-          const SizedBox(height: 14),
-          GridView.count(
-            crossAxisCount: 2,
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            childAspectRatio: 1.38,
+          const SizedBox(height: 12),
+          CampusPresenceCard(
+            status: leaveStatus,
+            onViewLeaves: onOpenLeaves,
+          ),
+          const SizedBox(height: 12),
+          GridView(
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 10,
+              mainAxisExtent: 128,
+            ),
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
             children: [
               MetricTile(
-                label: 'Class Rank',
-                value: rankLabel,
-                subtitle: pointsSub,
+                label: scoreTitle,
+                value: scoreValue,
+                subtitle: scoreSub,
                 icon: Icons.emoji_events_outlined,
                 accent: AppColors.gold,
               ),
@@ -158,18 +224,22 @@ class HomeTab extends StatelessWidget {
                   accent: const Color(0xFF1E6FB8),
                 ),
               ),
-              MetricTile(
-                label: 'Leaves This Month',
-                value: '$leaveTotal',
-                subtitle: leaveSub,
-                icon: Icons.event_busy_outlined,
-                accent: const Color(0xFFB55D1B),
+              InkWell(
+                onTap: onOpenLeaves,
+                borderRadius: BorderRadius.circular(16),
+                child: MetricTile(
+                  label: 'Leaves This Month',
+                  value: '$leaveTotal',
+                  subtitle: leaveSub,
+                  icon: Icons.event_busy_outlined,
+                  accent: const Color(0xFFB55D1B),
+                ),
               ),
             ],
           ),
           const SizedBox(height: 14),
           FilledButton.icon(
-            onPressed: () => _openLeaveSheet(context),
+            onPressed: () => openOutCampusLeaveSheet(context, repository),
             style: FilledButton.styleFrom(
               backgroundColor: AppColors.emeraldDark,
               padding: const EdgeInsets.symmetric(vertical: 14),
@@ -261,163 +331,47 @@ class HomeTab extends StatelessWidget {
       ),
     );
   }
+}
 
-  Future<void> _openLeaveSheet(BuildContext context) async {
-    var start = DateTime.now().add(const Duration(hours: 2));
-    var end = start.add(const Duration(days: 1));
-    final reasonCtrl = TextEditingController();
-    var submitting = false;
+class _HeroInfoBox extends StatelessWidget {
+  final String label;
+  final String value;
 
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+  const _HeroInfoBox({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.13),
+        borderRadius: BorderRadius.circular(12),
       ),
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            Future<void> pickStart() async {
-              final d = await showDatePicker(
-                context: ctx,
-                initialDate: start,
-                firstDate: DateTime.now().subtract(const Duration(days: 1)),
-                lastDate: DateTime.now().add(const Duration(days: 90)),
-              );
-              if (d == null) return;
-              if (!ctx.mounted) return;
-              final t = await showTimePicker(
-                context: ctx,
-                initialTime: TimeOfDay.fromDateTime(start),
-              );
-              setModalState(() {
-                start = DateTime(
-                  d.year,
-                  d.month,
-                  d.day,
-                  t?.hour ?? start.hour,
-                  t?.minute ?? start.minute,
-                );
-                if (!end.isAfter(start)) {
-                  end = start.add(const Duration(hours: 12));
-                }
-              });
-            }
-
-            Future<void> pickEnd() async {
-              final d = await showDatePicker(
-                context: ctx,
-                initialDate: end.isAfter(start) ? end : start,
-                firstDate: start,
-                lastDate: DateTime.now().add(const Duration(days: 120)),
-              );
-              if (d == null) return;
-              if (!ctx.mounted) return;
-              final t = await showTimePicker(
-                context: ctx,
-                initialTime: TimeOfDay.fromDateTime(end),
-              );
-              setModalState(() {
-                end = DateTime(
-                  d.year,
-                  d.month,
-                  d.day,
-                  t?.hour ?? end.hour,
-                  t?.minute ?? end.minute,
-                );
-              });
-            }
-
-            return Padding(
-              padding: EdgeInsets.fromLTRB(
-                18,
-                18,
-                18,
-                MediaQuery.of(ctx).viewInsets.bottom + 20,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text(
-                    'Out-Campus Leave Request',
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
-                  ),
-                  const SizedBox(height: 12),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.schedule_rounded),
-                    title: const Text('Exit Date & Time'),
-                    subtitle: Text(DateFormat('dd MMM yyyy, hh:mm a').format(start)),
-                    trailing: TextButton(
-                      onPressed: pickStart,
-                      child: const Text('Change'),
-                    ),
-                  ),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.event_available_rounded),
-                    title: const Text('Expected Return'),
-                    subtitle: Text(DateFormat('dd MMM yyyy, hh:mm a').format(end)),
-                    trailing: TextButton(
-                      onPressed: pickEnd,
-                      child: const Text('Change'),
-                    ),
-                  ),
-                  TextField(
-                    controller: reasonCtrl,
-                    maxLines: 2,
-                    decoration: const InputDecoration(
-                      labelText: 'Reason (optional)',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  FilledButton(
-                    onPressed: submitting
-                        ? null
-                        : () async {
-                            setModalState(() => submitting = true);
-                            try {
-                              final msg = await repository.submitLeaveRequest(
-                                start: start,
-                                end: end,
-                                reason: reasonCtrl.text,
-                              );
-                              if (!ctx.mounted) return;
-                              Navigator.of(ctx).pop();
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text(msg)),
-                              );
-                            } catch (e) {
-                              setModalState(() => submitting = false);
-                              if (!ctx.mounted) return;
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text(e.toString())),
-                              );
-                            }
-                          },
-                    style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.emeraldDark,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                    ),
-                    child: submitting
-                        ? const SizedBox(
-                            height: 18,
-                            width: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Text('Submit Leave Request'),
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(
+              color: Color(0xFFD6EDE7),
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            value,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w800,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ),
     );
   }
 }

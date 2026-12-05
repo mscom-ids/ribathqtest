@@ -108,6 +108,48 @@ function getSurahId(name: string): number {
     return 0;
 }
 
+function mergeCoverageRanges(ranges: { start: number; end: number }[]) {
+    if (ranges.length === 0) return [];
+    const sorted = [...ranges].sort((a, b) => a.start - b.start);
+    const merged: { start: number; end: number }[] = [{ ...sorted[0] }];
+    for (let i = 1; i < sorted.length; i++) {
+        const cur = merged[merged.length - 1];
+        const nxt = sorted[i];
+        if (nxt.start <= cur.end + 1) {
+            cur.end = Math.max(cur.end, nxt.end);
+        } else {
+            merged.push({ ...nxt });
+        }
+    }
+    return merged;
+}
+
+function countCoveredJuz(merged: { start: number; end: number }[]): number {
+    let count = 0;
+    for (const juz of JUZ_BOUNDARIES) {
+        const jStart = toGlobal(juz.startSurah, juz.startVerse);
+        const jEnd = toGlobal(juz.endSurah, juz.endVerse);
+        if (merged.some(r => r.start <= jStart && r.end >= jEnd)) {
+            count++;
+        }
+    }
+    return count;
+}
+
+function toIstDateString(value: string | Date): string {
+    if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())) {
+        return value.trim();
+    }
+    const parsed = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(parsed.getTime())) return String(value).slice(0, 10);
+    return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+    }).format(parsed);
+}
+
 /**
  * Given all New Verses hifz_logs rows for a student,
  * returns the count of fully completed Juz.
@@ -124,28 +166,58 @@ export function countCompletedJuz(logs: { surah_name: string | null; start_v: nu
         if (s >= 0 && e >= s) ranges.push({ start: s, end: e });
     }
 
-    if (ranges.length === 0) return 0;
+    return countCoveredJuz(mergeCoverageRanges(ranges));
+}
 
-    ranges.sort((a, b) => a.start - b.start);
-    const merged: { start: number; end: number }[] = [{ ...ranges[0] }];
-    for (let i = 1; i < ranges.length; i++) {
-        const cur = merged[merged.length - 1];
-        const nxt = ranges[i];
-        if (nxt.start <= cur.end + 1) {
-            cur.end = Math.max(cur.end, nxt.end);
-        } else {
-            merged.push({ ...nxt });
+/**
+ * Walks cumulative New Verses logs in chronological order and records the first date
+ * each completed-Juz milestone (e.g. [1], [5, 10, 15, 20, 25, 30]) was crossed.
+ */
+export function getJuzMilestoneDates(
+    logs: {
+        surah_name: string | null;
+        start_v: number | null;
+        end_v: number | null;
+        entry_date: string | Date;
+    }[],
+    milestones: readonly number[] = [5, 10, 15, 20, 25, 30],
+): Map<number, string> {
+    const reached = new Map<number, string>();
+    const targets = [...milestones].filter(m => m > 0).sort((a, b) => a - b);
+    if (targets.length === 0) return reached;
+
+    const datedRanges = logs
+        .map(log => {
+            if (!log.surah_name || !log.start_v || !log.end_v || !log.entry_date) return null;
+            const sid = getSurahId(log.surah_name);
+            if (!sid) return null;
+            const start = toGlobal(sid, log.start_v);
+            const end = toGlobal(sid, log.end_v);
+            const date = toIstDateString(log.entry_date);
+            if (start < 0 || end < start || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+            return { date, start, end };
+        })
+        .filter((range): range is { date: string; start: number; end: number } => range !== null)
+        .sort((a, b) => a.date.localeCompare(b.date));
+
+    let coverage: { start: number; end: number }[] = [];
+    let nextTargetIdx = 0;
+
+    for (let index = 0; index < datedRanges.length && nextTargetIdx < targets.length;) {
+        const date = datedRanges[index].date;
+        while (index < datedRanges.length && datedRanges[index].date === date) {
+            coverage.push({ start: datedRanges[index].start, end: datedRanges[index].end });
+            index += 1;
+        }
+        coverage = mergeCoverageRanges(coverage);
+        const completed = countCoveredJuz(coverage);
+        while (nextTargetIdx < targets.length && completed >= targets[nextTargetIdx]) {
+            reached.set(targets[nextTargetIdx], date);
+            nextTargetIdx += 1;
         }
     }
 
-    let count = 0;
-    for (const juz of JUZ_BOUNDARIES) {
-        const jStart = toGlobal(juz.startSurah, juz.startVerse);
-        const jEnd = toGlobal(juz.endSurah, juz.endVerse);
-        const covered = merged.some(r => r.start <= jStart && r.end >= jEnd);
-        if (covered) count++;
-    }
-    return count;
+    return reached;
 }
 
 /**
@@ -160,49 +232,5 @@ export function getFirstJuzCompletionDate(logs: {
     end_v: number | null;
     entry_date: string | Date;
 }[]): string | null {
-    const datedRanges = logs
-        .map(log => {
-            if (!log.surah_name || !log.start_v || !log.end_v || !log.entry_date) return null;
-            const sid = getSurahId(log.surah_name);
-            if (!sid) return null;
-            const start = toGlobal(sid, log.start_v);
-            const end = toGlobal(sid, log.end_v);
-            const date = log.entry_date instanceof Date
-                ? log.entry_date.toISOString().slice(0, 10)
-                : String(log.entry_date).slice(0, 10);
-            if (start < 0 || end < start || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
-            return { date, start, end };
-        })
-        .filter((range): range is { date: string; start: number; end: number } => range !== null)
-        .sort((a, b) => a.date.localeCompare(b.date));
-
-    const coverage: { start: number; end: number }[] = [];
-    for (let index = 0; index < datedRanges.length;) {
-        const date = datedRanges[index].date;
-        while (index < datedRanges.length && datedRanges[index].date === date) {
-            coverage.push({ start: datedRanges[index].start, end: datedRanges[index].end });
-            index += 1;
-        }
-
-        coverage.sort((a, b) => a.start - b.start);
-        const merged: { start: number; end: number }[] = [];
-        for (const range of coverage) {
-            const current = merged[merged.length - 1];
-            if (current && range.start <= current.end + 1) {
-                current.end = Math.max(current.end, range.end);
-            } else {
-                merged.push({ ...range });
-            }
-        }
-        coverage.splice(0, coverage.length, ...merged);
-
-        const completedAnyJuz = JUZ_BOUNDARIES.some(juz => {
-            const juzStart = toGlobal(juz.startSurah, juz.startVerse);
-            const juzEnd = toGlobal(juz.endSurah, juz.endVerse);
-            return coverage.some(range => range.start <= juzStart && range.end >= juzEnd);
-        });
-        if (completedAnyJuz) return date;
-    }
-
-    return null;
+    return getJuzMilestoneDates(logs, [1]).get(1) ?? null;
 }

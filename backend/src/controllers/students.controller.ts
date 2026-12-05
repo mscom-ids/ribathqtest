@@ -7,6 +7,7 @@ import { cachedResult, invalidateCacheByPrefix, makeCacheKey } from '../utils/se
 import { applyAcademicSnapshot, getAcademicYearContext, getStudentYearSnapshotMap } from '../utils/academic-year';
 import { addReadmittedStudentToCurrentBilling } from '../modules/finance/finance.billing';
 import { disconnectAlumniAssignments } from '../services/student-exit.service';
+import { emitParentStudentUpdate } from '../services/parent-realtime.service';
 
 const MENTOR_ROLES = ['staff', 'usthad', 'mentor'];
 const ALUMNI_STATUSES = ['completed', 'dropout', 'stopped', 'higher_education'];
@@ -815,6 +816,14 @@ export const updateStudent = async (req: Request, res: Response) => {
         : null;
 
       await client.query('COMMIT');
+
+      emitParentStudentUpdate({
+        studentId,
+        type: 'profile',
+        screen: 'profile',
+        title: 'Student Profile Updated',
+        body: 'Updated student profile information is now live.',
+      });
 
       invalidateCacheByPrefix('students:');
       invalidateCacheByPrefix('hifz:');

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { addMonths, format, startOfMonth, subMonths } from "date-fns"
-import { BookOpen, Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, LayoutGrid, Loader2, Maximize2, Minimize2, Plus, RotateCcw, Save, Table2, Trash2, X } from "lucide-react"
+import { BookOpen, Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, LayoutGrid, Loader2, Maximize2, Minimize2, Plus, RefreshCw, RotateCcw, Save, Table2, Trash2, X } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
@@ -11,6 +11,8 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import api from "@/lib/api"
+import { invalidateCache } from "@/lib/api-cache"
+import { getCachedHifzMonth, invalidateHifzMonthCache, setCachedHifzMonth } from "@/lib/hifz-month-cache"
 import { cn, resolveBackendUrl } from "@/lib/utils"
 import { SURAH_LIST } from "@/lib/data/surah-list"
 import { getArabic, toArabicNum, calculateCoveredPagesFromLogs } from "@/lib/hifz-progress"
@@ -54,7 +56,6 @@ type Props = { open: boolean; onClose: () => void; student: Student; onChange?: 
 type EditorTarget = { day: Day; activity: Activity } | null
 type ViewMode = "weekly" | "cards"
 
-const MONTH_CACHE = new Map<string, MonthRegister>()
 const IN_FLIGHT_MONTHS = new Map<string, Promise<MonthRegister>>()
 const PORTIONS = ["Full", "1st Half", "2nd Half", "Q1", "Q2", "Q3", "Q4"]
 const JUZ_OPTIONS = Array.from({ length: 30 }, (_, index) => ({ value: String(index + 1), label: `Juz ${index + 1}` }))
@@ -914,25 +915,45 @@ export function HifzMonthlyRegister({ open, onClose, student, onChange }: Props)
     try { window.localStorage.setItem(VIEW_STORAGE_KEY, next) } catch { /* ignore */ }
   }
 
-  const loadMonth = useCallback(async () => {
+  const loadMonth = useCallback(async ({ force = false }: { force?: boolean } = {}) => {
     if (!student || !open) return
-    const cached = MONTH_CACHE.get(cacheKey)
-    if (cached) { setRegister(cached); return }
-    const inFlight = IN_FLIGHT_MONTHS.get(cacheKey)
-    if (inFlight) {
-      try { setRegister(await inFlight) } catch (error) { if ((error as { name?: string })?.name !== "CanceledError") setRegister(null) }
-      return
+    const cached = force ? undefined : getCachedHifzMonth<MonthRegister>(student.adm_no, month)
+    if (cached) {
+      setRegister(cached)
+    }
+    if (!force) {
+      const inFlight = IN_FLIGHT_MONTHS.get(cacheKey)
+      if (inFlight) {
+        try { setRegister(await inFlight) } catch (error) { if ((error as { name?: string })?.name !== "CanceledError" && !cached) setRegister(null) }
+        return
+      }
+    } else {
+      IN_FLIGHT_MONTHS.delete(cacheKey)
     }
     requestRef.current?.abort()
     const controller = new AbortController()
     requestRef.current = controller
-    setLoading(true)
-    const request = api.get(`/hifz/students/${student.adm_no}/month`, { params: { month }, signal: controller.signal })
+    if (!cached) setLoading(true)
+    const request = api.get(`/hifz/students/${student.adm_no}/month`, {
+      params: { month },
+      headers: { "Cache-Control": "no-cache" },
+      signal: controller.signal,
+    })
       .then((response) => response.data as MonthRegister)
-      .then((data) => { MONTH_CACHE.set(cacheKey, data); return data })
+      .then((data) => {
+        setCachedHifzMonth(student.adm_no, month, data)
+        return data
+      })
       .finally(() => IN_FLIGHT_MONTHS.delete(cacheKey))
     IN_FLIGHT_MONTHS.set(cacheKey, request)
-    try { setRegister(await request) } catch (error) { if ((error as { name?: string })?.name !== "CanceledError") setRegister(null) } finally { if (!controller.signal.aborted) setLoading(false) }
+    try {
+      const fresh = await request
+      if (!controller.signal.aborted) setRegister(fresh)
+    } catch (error) {
+      if ((error as { name?: string })?.name !== "CanceledError" && !cached) setRegister(null)
+    } finally {
+      if (!controller.signal.aborted) setLoading(false)
+    }
   }, [cacheKey, month, open, student])
 
   useEffect(() => { if (open && student) setMonthDate(startOfMonth(new Date())) }, [open, student?.adm_no])
@@ -941,7 +962,7 @@ export function HifzMonthlyRegister({ open, onClose, student, onChange }: Props)
   // Persist the last monthRegister returned by a write so the UI updates without a dashboard reload.
   const applyRegister = (updated?: MonthRegister) => {
     if (!updated || !student) return
-    MONTH_CACHE.set(`${student.adm_no}:${updated.month}`, updated)
+    setCachedHifzMonth(student.adm_no, updated.month, updated)
     setRegister(updated)
   }
 
@@ -987,23 +1008,36 @@ export function HifzMonthlyRegister({ open, onClose, student, onChange }: Props)
 
     if (creates.length === 0 && updates.length === 0 && deleteIds.length === 0) return
 
-    const response = await api.post("/hifz/entries/batch", {
-      student_id: student.adm_no,
-      entry_date: targetCell.day.date,
-      session_id: targetCell.day.eligibility.sessionId,
-      mode: meta.mode,
-      creates,
-      updates,
-      delete_ids: deleteIds,
-    })
+    let response
+    try {
+      response = await api.post("/hifz/entries/batch", {
+        student_id: student.adm_no,
+        entry_date: targetCell.day.date,
+        session_id: targetCell.day.eligibility.sessionId,
+        mode: meta.mode,
+        creates,
+        updates,
+        delete_ids: deleteIds,
+      })
+    } catch (cause) {
+      const status = (cause as { response?: { status?: number } })?.response?.status
+      if (status === 409) {
+        // Stale cache or entry edited/deleted on another portal/device: drop local cache and sync from server.
+        invalidateHifzMonthCache(student.adm_no, month)
+        void loadMonth({ force: true })
+        onChange?.()
+      }
+      throw cause
+    }
+    invalidateCache('/hifz/monthly-reports')
     const updated = response.data?.monthRegister as MonthRegister | undefined
     if (updated) {
       applyRegister(updated)
     } else {
       // The write is already committed. A rare hydration failure should refresh
       // the view, never make the user retry a successful save.
-      MONTH_CACHE.delete(cacheKey)
-      await loadMonth()
+      invalidateHifzMonthCache(student.adm_no, month)
+      await loadMonth({ force: true })
     }
     onChange?.()
   }
@@ -1109,7 +1143,7 @@ export function HifzMonthlyRegister({ open, onClose, student, onChange }: Props)
       <div className="flex items-center justify-between border-b bg-slate-50/50 px-4 py-2">
         <Button variant="ghost" size="icon" onClick={() => setMonthDate((value) => subMonths(value, 1))} aria-label="Previous month"><ChevronLeft className="h-4 w-4 text-slate-600" /></Button>
         <div className="flex items-center gap-2 text-sm font-semibold text-slate-700"><Calendar className="h-4 w-4 text-slate-500" />{format(monthDate, "MMMM yyyy")}</div>
-        <div className="flex items-center gap-1"><Button variant="ghost" size="sm" className="text-slate-600 text-xs font-semibold" onClick={() => setMonthDate(startOfMonth(new Date()))}>Today</Button><Button variant="ghost" size="icon" onClick={() => setMonthDate((value) => addMonths(value, 1))} aria-label="Next month"><ChevronRight className="h-4 w-4 text-slate-600" /></Button></div>
+        <div className="flex items-center gap-1"><Button variant="ghost" size="icon" onClick={() => void loadMonth({ force: true })} disabled={loading} aria-label="Refresh month register" title="Refresh from server"><RefreshCw className={cn("h-3.5 w-3.5 text-slate-600", loading && "animate-spin")} /></Button><Button variant="ghost" size="sm" className="text-slate-600 text-xs font-semibold" onClick={() => setMonthDate(startOfMonth(new Date()))}>Today</Button><Button variant="ghost" size="icon" onClick={() => setMonthDate((value) => addMonths(value, 1))} aria-label="Next month"><ChevronRight className="h-4 w-4 text-slate-600" /></Button></div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5 [touch-action:pan-y]">
         {loading && !register ? <div className="flex h-64 items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-blue-600" /></div> : register ? <>

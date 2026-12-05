@@ -4,9 +4,9 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "dev": "nodemon --watch src --exec ts-node src/index.ts",
+    "dev": "nodemon --watch src --exec node --use-system-ca -r ts-node/register src/index.ts",
     "build": "tsc",
-    "start": "node dist/index.js",
+    "start": "node --use-system-ca dist/index.js",
     "seed:mobile:staging": "ts-node src/scripts/seed-mobile-staging.ts",
     "smoke:mobile:student": "ts-node src/scripts/smoke-mobile-student.ts",
     "test:movement-notifications": "ts-node src/__tests__/student-movement-notifications.test.ts",

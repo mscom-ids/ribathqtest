@@ -168,14 +168,16 @@ class MetricTile extends StatelessWidget {
           ),
           if (subtitle != null && subtitle!.isNotEmpty) ...[
             const SizedBox(height: 3),
-            Text(
-              subtitle!,
-              style: const TextStyle(
-                fontSize: 11.5,
-                color: AppColors.textMuted,
+            Flexible(
+              child: Text(
+                subtitle!,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  color: AppColors.textMuted,
+                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
               ),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
             ),
           ],
         ],
@@ -277,6 +279,88 @@ class EmptySectionCard extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+String? resolveMediaUrl(String? rawUrl, String apiBaseUrl) {
+  final cleaned = rawUrl?.trim() ?? '';
+  if (cleaned.isEmpty || cleaned.toLowerCase() == 'null') return null;
+  if (cleaned.startsWith('http://') || cleaned.startsWith('https://')) {
+    return cleaned;
+  }
+  final base = apiBaseUrl.trim();
+  final origin = base.endsWith('/api')
+      ? base.substring(0, base.length - 4)
+      : base.replaceAll(RegExp(r'/+$'), '');
+  if (cleaned.startsWith('/')) {
+    return '$origin$cleaned';
+  }
+  return '$origin/$cleaned';
+}
+
+class StudentAvatar extends StatelessWidget {
+  final String name;
+  final String? photoUrl;
+  final String apiBaseUrl;
+  final double size;
+  final Color backgroundColor;
+  final Color foregroundColor;
+  final Color? borderColor;
+  final double borderWidth;
+
+  const StudentAvatar({
+    super.key,
+    required this.name,
+    this.photoUrl,
+    required this.apiBaseUrl,
+    this.size = 48,
+    this.backgroundColor = AppColors.emeraldSoft,
+    this.foregroundColor = AppColors.emeraldDark,
+    this.borderColor,
+    this.borderWidth = 0,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final resolved = resolveMediaUrl(photoUrl, apiBaseUrl);
+    final initial = name.trim().isNotEmpty ? name.trim()[0].toUpperCase() : 'S';
+
+    Widget fallback() => Center(
+          child: Text(
+            initial,
+            style: TextStyle(
+              color: foregroundColor,
+              fontSize: size * 0.42,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        );
+
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: backgroundColor,
+        border: borderColor != null && borderWidth > 0
+            ? Border.all(color: borderColor!, width: borderWidth)
+            : null,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: resolved == null
+          ? fallback()
+          : Image.network(
+              resolved,
+              width: size,
+              height: size,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => fallback(),
+              loadingBuilder: (context, child, progress) {
+                if (progress == null) return child;
+                return fallback();
+              },
+            ),
     );
   }
 }

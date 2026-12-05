@@ -11,12 +11,14 @@ class PushTapNavigation {
   final String? studentId;
   final String? month;
   final String type;
+  final bool openProfile;
 
   const PushTapNavigation({
     required this.tabIndex,
     this.studentId,
     this.month,
     required this.type,
+    this.openProfile = false,
   });
 }
 
@@ -47,6 +49,16 @@ class PushNotificationService {
   bool _initialized = false;
   bool isConfigured = false;
   String statusMessage = 'Checking Firebase config...';
+  DateTime? _lastForegroundPushAt;
+  String? _lastForegroundPushKey;
+
+  bool wasRecentlyReceivedViaFcm(String type, String studentId) {
+    final at = _lastForegroundPushAt;
+    if (at == null) return false;
+    if (DateTime.now().difference(at).inSeconds > 8) return false;
+    return _lastForegroundPushKey ==
+        '${type.toLowerCase()}::${studentId.trim().toUpperCase()}';
+  }
 
   Stream<PushTapNavigation> get onNotificationTap => _tapController.stream;
 
@@ -110,6 +122,11 @@ class PushNotificationService {
       });
 
       FirebaseMessaging.onMessage.listen((message) {
+        final msgType = (message.data['type'] ?? '').toString().toLowerCase();
+        final msgStudent =
+            (message.data['student_id'] ?? '').toString().trim().toUpperCase();
+        _lastForegroundPushAt = DateTime.now();
+        _lastForegroundPushKey = '$msgType::$msgStudent';
         _showForegroundBanner(message);
         onForegroundDataMessage?.call();
       });
@@ -154,6 +171,7 @@ class PushNotificationService {
         _localNotifications.resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin>();
     await androidPlugin?.createNotificationChannel(_channel);
+    await androidPlugin?.requestNotificationsPermission();
   }
 
   Future<void> _showForegroundBanner(RemoteMessage message) async {
@@ -162,22 +180,38 @@ class PushNotificationService {
     final body = notification?.body ?? message.data['body']?.toString();
     if (title == null && body == null) return;
 
-    await _localNotifications.show(
-      DateTime.now().millisecondsSinceEpoch ~/ 1000,
-      title ?? 'Ribath Parent Portal',
-      body ?? '',
-      NotificationDetails(
-        android: AndroidNotificationDetails(
-          _channel.id,
-          _channel.name,
-          channelDescription: _channel.description,
-          importance: Importance.high,
-          priority: Priority.high,
-        ),
-        iOS: const DarwinNotificationDetails(),
-      ),
-      payload: jsonEncode(message.data),
+    await showLocalNotification(
+      title: title ?? 'Ribath Parent Portal',
+      body: body ?? '',
+      data: message.data,
     );
+  }
+
+  Future<void> showLocalNotification({
+    required String title,
+    required String body,
+    Map<String, dynamic>? data,
+  }) async {
+    try {
+      await _localNotifications.show(
+        DateTime.now().millisecondsSinceEpoch ~/ 1000,
+        title,
+        body,
+        NotificationDetails(
+          android: AndroidNotificationDetails(
+            _channel.id,
+            _channel.name,
+            channelDescription: _channel.description,
+            importance: Importance.high,
+            priority: Priority.high,
+          ),
+          iOS: const DarwinNotificationDetails(),
+        ),
+        payload: data != null ? jsonEncode(data) : null,
+      );
+    } catch (_) {
+      // Non-fatal if plugin channel unavailable during tests.
+    }
   }
 
   void _emitNavigationFromData(Map<String, dynamic> data) {
@@ -187,14 +221,19 @@ class PushNotificationService {
     final month = data['month']?.toString();
 
     int tabIndex = 0;
-    if (screen == 'exams' || type == 'exam_finalized') {
+    var openProfile = false;
+    if (screen == 'exams' || type == 'exam' || type == 'exam_finalized') {
       tabIndex = 3;
-    } else if (screen == 'attendance' || type == 'attendance_marked') {
+    } else if (screen == 'attendance' ||
+        type == 'attendance' ||
+        type == 'attendance_marked') {
       tabIndex = 1;
-    } else if (screen == 'hifz') {
+    } else if (screen == 'hifz' || type == 'hifz') {
       tabIndex = 2;
-    } else if (screen == 'profile') {
+    } else if (screen == 'leaves' || screen == 'leave' || type == 'leave') {
       tabIndex = 4;
+    } else if (screen == 'profile' || type == 'profile') {
+      openProfile = true;
     }
 
     _tapController.add(
@@ -203,6 +242,7 @@ class PushNotificationService {
         studentId: studentId,
         month: month,
         type: type,
+        openProfile: openProfile,
       ),
     );
   }

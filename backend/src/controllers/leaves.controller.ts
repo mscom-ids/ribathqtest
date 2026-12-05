@@ -543,8 +543,13 @@ export const markInstitutionalExit = async (req: Request, res: Response) => {
 
             await enqueueMovementNotifications(client, movementLeaveIds, 'student_exit', exit_datetime);
             await client.query('COMMIT');
-            void notifyParentsLeaveMovement({ studentIds: movementStudentIds, event: 'student_exit', timestamp: exit_datetime })
-                .catch((err) => console.warn('[FCM] Institutional exit push failed:', err?.message || err));
+            void notifyParentsLeaveMovement({
+                studentIds: movementStudentIds,
+                event: 'student_exit',
+                leaveType: 'institutional',
+                reason: inst.name,
+                timestamp: exit_datetime,
+            }).catch((err) => console.warn('[FCM] Institutional exit push failed:', err?.message || err));
             invalidateLeaveCaches();
             res.status(201).json({
                 success: true,
@@ -740,8 +745,12 @@ export const bulkRecordReturn = async (req: Request, res: Response) => {
 
             await enqueueMovementNotifications(client, leaveIds, 'student_return', return_datetime);
             await client.query('COMMIT');
-            void notifyParentsLeaveMovement({ studentIds, event: 'student_return', timestamp: return_datetime })
-                .catch((err) => console.warn('[FCM] Bulk return push failed:', err?.message || err));
+            void notifyParentsLeaveMovement({
+                studentIds,
+                event: 'student_return',
+                leaveType: 'institutional',
+                timestamp: return_datetime,
+            }).catch((err) => console.warn('[FCM] Bulk return push failed:', err?.message || err));
             invalidateLeaveCaches();
             res.json({ success: true, count: pending.rows.length });
         } catch (e: any) {
@@ -857,8 +866,12 @@ export const bulkRecordGroupReturn = async (req: Request, res: Response) => {
 
             await enqueueMovementNotifications(client, leaveIds, 'student_return', return_datetime);
             await client.query('COMMIT');
-            void notifyParentsLeaveMovement({ studentIds, event: 'student_return', timestamp: return_datetime })
-                .catch((err) => console.warn('[FCM] Bulk return push failed:', err?.message || err));
+            void notifyParentsLeaveMovement({
+                studentIds,
+                event: 'student_return',
+                leaveType: 'institutional',
+                timestamp: return_datetime,
+            }).catch((err) => console.warn('[FCM] Bulk return push failed:', err?.message || err));
             invalidateLeaveCaches();
             res.json({ success: true, count: pending.rows.length });
         } catch (e: any) {
@@ -977,11 +990,21 @@ export const createPersonalLeave = async (req: Request, res: Response) => {
 
             await client.query('COMMIT');
             if (initialStatus === 'outside') {
-                void notifyParentsLeaveMovement({ studentIds: [student_id], event: 'student_exit', timestamp: start_datetime })
-                    .catch((err) => console.warn('[FCM] Personal leave exit push failed:', err?.message || err));
+                void notifyParentsLeaveMovement({
+                    studentIds: [student_id],
+                    event: 'student_exit',
+                    leaveType: leave_type,
+                    reason: finalReasonCategory || finalReason || remarks || undefined,
+                    timestamp: start_datetime,
+                }).catch((err) => console.warn('[FCM] Personal leave exit push failed:', err?.message || err));
             } else if (initialStatus === 'approved') {
-                void notifyParentsLeaveMovement({ studentIds: [student_id], event: 'leave_approved', timestamp: start_datetime })
-                    .catch((err) => console.warn('[FCM] Personal leave approval push failed:', err?.message || err));
+                void notifyParentsLeaveMovement({
+                    studentIds: [student_id],
+                    event: 'leave_approved',
+                    leaveType: leave_type,
+                    reason: finalReasonCategory || finalReason || remarks || undefined,
+                    timestamp: start_datetime,
+                }).catch((err) => console.warn('[FCM] Personal leave approval push failed:', err?.message || err));
             }
             invalidateLeaveCaches();
             res.status(201).json({ success: true, leave_id });
@@ -1085,6 +1108,8 @@ export const createGroupLeave = async (req: Request, res: Response) => {
                 void notifyParentsLeaveMovement({
                     studentIds: slBulk.rows.map((r: any) => String(r.student_id)),
                     event: 'student_exit',
+                    leaveType: leave_type,
+                    reason: reason_category || remarks || undefined,
                     timestamp: start_datetime,
                 }).catch((err) => console.warn('[FCM] Group exit push failed:', err?.message || err));
             }
@@ -1287,8 +1312,13 @@ export const recordReturn = async (req: Request, res: Response) => {
 
             await enqueueMovementNotifications(client, [leave_id], 'student_return', return_datetime);
             await client.query('COMMIT');
-            void notifyParentsLeaveMovement({ studentIds: [String(leave.student_id)], event: 'student_return', timestamp: return_datetime })
-                .catch((err) => console.warn('[FCM] Return push failed:', err?.message || err));
+            void notifyParentsLeaveMovement({
+                studentIds: [String(leave.student_id)],
+                event: 'student_return',
+                leaveType: String(leave.leave_type || ''),
+                reason: leave.reason_category || leave.reason || undefined,
+                timestamp: return_datetime,
+            }).catch((err) => console.warn('[FCM] Return push failed:', err?.message || err));
             invalidateLeaveCaches();
             res.json({ success: true });
         } catch (e: any) {

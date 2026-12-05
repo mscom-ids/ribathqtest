@@ -3,6 +3,7 @@ import { db } from '../config/db';
 import { getStaffId } from '../utils/staff.utils';
 import { invalidateCacheByPrefix } from '../utils/server-cache';
 import { refreshPendingMovementNotifications } from '../services/student-movement-notifications.service';
+import { emitParentStudentUpdate } from '../services/parent-realtime.service';
 
 const ADMIN_LEAVE_ROLES = ['admin', 'principal', 'vice_principal', 'controller'];
 const MENTOR_ROLES = ['staff', 'usthad', 'mentor'];
@@ -267,6 +268,13 @@ export const correctStudentLeave = async (req: Request, res: Response) => {
 
         await refreshPendingMovementNotifications(client, leaveId);
         await client.query('COMMIT');
+        emitParentStudentUpdate({
+            studentId: String(leave.student_id),
+            type: 'leave',
+            screen: 'leaves',
+            title: 'Leave Record Updated',
+            body: 'Leave details were updated by administration.',
+        });
         invalidateLeaveCaches();
         return res.json({ success: true });
     } catch (error: any) {

@@ -6,6 +6,7 @@
 /backend/src/services/*
 !/backend/src/services/exam-result.service.ts
 /server/
+/mobile/
 /backup_*/
 /.snapshots/
 /.claude/

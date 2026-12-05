@@ -16,7 +16,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import api from "@/lib/api"
-import { cachedGet } from "@/lib/api-cache"
+import { cachedGet, invalidateCache } from "@/lib/api-cache"
+import { invalidateHifzMonthCache } from "@/lib/hifz-month-cache"
 import { getStaffPortalBase } from "@/lib/portal-paths"
 import { cn } from "@/lib/utils"
 import { SURAH_LIST } from "@/lib/data/surah-list"
@@ -512,6 +513,8 @@ export default function DailyEntryForm({ studentId }: { studentId: string }) {
                 }
             }
 
+            invalidateHifzMonthCache(studentId)
+            invalidateCache('/hifz/monthly-reports')
             if (returnTo) {
                 router.push(returnTo)
             } else {
@@ -538,6 +541,8 @@ export default function DailyEntryForm({ studentId }: { studentId: string }) {
         setLoading(true)
         try {
             await api.delete(`/hifz/logs/${logId}`)
+            invalidateHifzMonthCache(studentId)
+            invalidateCache('/hifz/monthly-reports')
             alert("Entry deleted.")
             if (returnTo) {
                 router.push(returnTo)
@@ -636,6 +641,8 @@ export default function DailyEntryForm({ studentId }: { studentId: string }) {
                 }
             }
             await api.post('/hifz/logs/bulk', { logs: allLogs })
+            invalidateHifzMonthCache(studentId)
+            invalidateCache('/hifz/monthly-reports')
             setRangeSuccess(true)
             setRanges([{ fromSurah: undefined, fromAyah: undefined, toSurah: undefined, toAyah: undefined }])
             setTimeout(() => setRangeSuccess(false), 3000)

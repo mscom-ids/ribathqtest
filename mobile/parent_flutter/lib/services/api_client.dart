@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
@@ -65,9 +66,11 @@ class ApiClient {
   Completer<bool>? _refreshCompleter;
 
   String get baseUrl {
-    final custom = _customBaseUrl?.trim() ?? '';
-    if (custom.isNotEmpty) {
-      return custom.endsWith('/') ? custom.substring(0, custom.length - 1) : custom;
+    if (!kReleaseMode) {
+      final custom = _customBaseUrl?.trim() ?? '';
+      if (custom.isNotEmpty) {
+        return custom.endsWith('/') ? custom.substring(0, custom.length - 1) : custom;
+      }
     }
     return AppConfig.apiBaseUrl;
   }
@@ -75,6 +78,7 @@ class ApiClient {
   String? get userName => _userName;
   String? get userMode => _userMode;
   String? get customBaseUrl => _customBaseUrl;
+  String? get accessToken => _accessToken;
 
   Future<void> init() async {
     final values = await _secure.readAll();

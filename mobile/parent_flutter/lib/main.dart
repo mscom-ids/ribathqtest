@@ -7,6 +7,7 @@ import 'screens/parent_shell.dart';
 import 'services/api_client.dart';
 import 'services/parent_repository.dart';
 import 'services/push_notification_service.dart';
+import 'services/realtime_service.dart';
 import 'storage/local_cache_db.dart';
 import 'widgets/status_widgets.dart';
 
@@ -18,6 +19,7 @@ Future<void> main() async {
   await Future.wait([cacheDb.init(), apiClient.init()]);
 
   final pushService = PushNotificationService();
+  final realtimeService = RealtimeService(apiClient: apiClient);
   final repository = ParentRepository(
     apiClient: apiClient,
     cacheDb: cacheDb,
@@ -32,14 +34,8 @@ Future<void> main() async {
   // Initialize FCM push notifications asynchronously without blocking app startup.
   unawaited(
     pushService.initialize(
-      onTokenAvailable: (token) async {
-        if (apiClient.hasSession) {
-          try {
-            await apiClient.registerDevicePushToken(token);
-          } catch (_) {
-            // Will retry on next refresh or login.
-          }
-        }
+      onTokenAvailable: (_) async {
+        await repository.ensurePushTokenRegistered();
       },
       onForegroundDataMessage: () {
         if (apiClient.hasSession) {
@@ -54,6 +50,7 @@ Future<void> main() async {
       apiClient: apiClient,
       repository: repository,
       pushService: pushService,
+      realtimeService: realtimeService,
     ),
   );
 }
@@ -62,12 +59,14 @@ class RibathParentApp extends StatefulWidget {
   final ApiClient apiClient;
   final ParentRepository repository;
   final PushNotificationService pushService;
+  final RealtimeService realtimeService;
 
   const RibathParentApp({
     super.key,
     required this.apiClient,
     required this.repository,
     required this.pushService,
+    required this.realtimeService,
   });
 
   @override
@@ -101,6 +100,7 @@ class _RibathParentAppState extends State<RibathParentApp> {
               repository: widget.repository,
               apiClient: widget.apiClient,
               pushService: widget.pushService,
+              realtimeService: widget.realtimeService,
               onSignedOut: () => setState(() => _signedIn = false),
             )
           : LoginScreen(

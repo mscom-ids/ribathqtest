@@ -292,6 +292,8 @@ export async function saveMobileLeave(options: {
     void notifyParentsLeaveMovement({
       studentIds: [String(savedLeave.student_id)],
       event: pushEvent,
+      leaveType: String(savedLeave.leave_type || ''),
+      reason: savedLeave.reason_category || savedLeave.reason || undefined,
       timestamp: input.operation === 'return' ? input.returnDatetime : input.startDatetime,
     }).catch((err) => console.warn('[FCM] Mobile leave push failed:', err?.message || err));
     invalidateCacheByPrefix('leaves:');

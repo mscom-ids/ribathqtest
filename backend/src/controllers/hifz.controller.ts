@@ -9,6 +9,21 @@ import { getMentorAccessDecision, isMentorAccessRole } from '../utils/mentor-acc
 import { getAcademicYearContext } from '../utils/academic-year';
 import { getHifzStudentMonthRegister, resolveHifzEntryEligibility } from '../services/hifz-monthly-register.service';
 import { getDelegationContext, getStaffId } from '../utils/staff.utils';
+import { notifyParentsHifzRecorded } from '../services/parent-push.service';
+
+function formatHifzPushSummary(log: any): string | null {
+    if (!log) return null;
+    if (log.juz_number) {
+        return `Juz ${log.juz_number}${log.juz_portion ? ` ${log.juz_portion}` : ''}`.trim();
+    }
+    if (log.surah_name && log.start_v && log.end_v) {
+        return `${log.surah_name} ${log.start_v}-${log.end_v}`;
+    }
+    if (log.start_page && log.end_page) {
+        return `Pages ${log.start_page}-${log.end_page}`;
+    }
+    return null;
+}
 
 const HIFZ_SUMMARY_TTL_MS = 5 * 60_000;
 const HIFZ_MONTHLY_TTL_MS = 10 * 60_000;
@@ -533,7 +548,16 @@ export const createHifzLog = async (req: Request, res: Response) => {
         );
         invalidateCacheByPrefix('hifz:');
         invalidateCacheByPrefix('reports:students');
-        res.json({ success: true, log: result.rows[0] });
+        const created = result.rows[0];
+        if (created?.student_id) {
+            void notifyParentsHifzRecorded({
+                studentId: String(created.student_id),
+                entryDate: toDateKey(created.entry_date),
+                mode: created.mode,
+                summaryLabel: formatHifzPushSummary(created),
+            }).catch((e) => console.warn('[FCM] Hifz create push failed:', e?.message || e));
+        }
+        res.json({ success: true, log: created });
     } catch (err) {
         console.error('Error creating hifz log:', err);
         res.status((err as any).statusCode || 500).json({
@@ -577,7 +601,16 @@ export const updateHifzLog = async (req: Request, res: Response) => {
         if (result.rows.length === 0) return res.status(404).json({ success: false, error: 'Not found' });
         invalidateCacheByPrefix('hifz:');
         invalidateCacheByPrefix('reports:students');
-        res.json({ success: true, log: result.rows[0] });
+        const updated = result.rows[0];
+        if (updated?.student_id) {
+            void notifyParentsHifzRecorded({
+                studentId: String(updated.student_id),
+                entryDate: toDateKey(updated.entry_date),
+                mode: updated.mode,
+                summaryLabel: formatHifzPushSummary(updated),
+            }).catch((e) => console.warn('[FCM] Hifz update push failed:', e?.message || e));
+        }
+        res.json({ success: true, log: updated });
     } catch (err) {
         console.error('Error updating hifz log:', err);
         res.status((err as any).statusCode || 500).json({
@@ -680,6 +713,19 @@ export const bulkCreateHifzLogs = async (req: Request, res: Response) => {
 
         invalidateCacheByPrefix('hifz:');
         invalidateCacheByPrefix('reports:students');
+        const byStudent = new Map<string, any>();
+        for (const row of result.rows) {
+            const sid = String(row.student_id || '');
+            if (sid && !byStudent.has(sid)) byStudent.set(sid, row);
+        }
+        for (const [sid, sample] of byStudent.entries()) {
+            void notifyParentsHifzRecorded({
+                studentId: sid,
+                entryDate: toDateKey(sample.entry_date),
+                mode: sample.mode,
+                summaryLabel: formatHifzPushSummary(sample),
+            }).catch((e) => console.warn('[FCM] Bulk Hifz push failed:', e?.message || e));
+        }
         res.json({ success: true, logs: result.rows });
     } catch (err) {
         console.error('Error bulk creating hifz logs:', err);
@@ -712,6 +758,14 @@ export const deleteHifzLog = async (req: Request, res: Response) => {
         }
         invalidateCacheByPrefix('hifz:');
         invalidateCacheByPrefix('reports:students');
+        if (existing.rows[0]?.student_id) {
+            void notifyParentsHifzRecorded({
+                studentId: String(existing.rows[0].student_id),
+                entryDate: toDateKey(existing.rows[0].entry_date),
+                mode: existing.rows[0].mode,
+                notifyPush: false,
+            }).catch(() => undefined);
+        }
         res.json({ success: true });
     } catch (err) {
         console.error('Error deleting hifz log:', err);
@@ -1388,6 +1442,7 @@ export const getHifzStudentMonth = async (req: Request, res: Response) => {
         // Mentor assignment controls normal rosters. Entry eligibility requires a
         // matching PRESENT mark on class days and permits genuine no-class days.
         const register = await getMonthlyRegister(req, studentId, month);
+        res.setHeader('Cache-Control', 'no-store');
         res.json({ success: true, ...register });
     } catch (error: any) {
         res.status(error.statusCode || 500).json({ success: false, error: error.message || 'Failed to load Hifz month.' });
@@ -1463,11 +1518,20 @@ const saveMonthlyHifzEntry = async (req: Request, res: Response, existingId?: st
 
         invalidateCacheByPrefix('hifz:');
         invalidateCacheByPrefix('reports:students');
+        const savedEntry = result.rows[0];
+        if (savedEntry?.student_id) {
+            void notifyParentsHifzRecorded({
+                studentId: String(savedEntry.student_id),
+                entryDate: toDateKey(savedEntry.entry_date),
+                mode: savedEntry.mode,
+                summaryLabel: formatHifzPushSummary(savedEntry),
+            }).catch((e) => console.warn('[FCM] Monthly Hifz entry push failed:', e?.message || e));
+        }
         const month = getRegisterMonth(log.entry_date);
         const monthRegister = await getMonthlyRegister(req, log.student_id, month);
         res.json({
             success: true,
-            entry: result.rows[0],
+            entry: savedEntry,
             day: monthRegister.days.find((day: any) => day.date === toDateKey(log.entry_date)) || null,
             summary: monthRegister.summary,
             monthRegister,
@@ -1820,6 +1884,16 @@ export const batchSaveMonthlyHifzEntries = async (req: Request, res: Response) =
 
         invalidateCacheByPrefix('hifz:');
         invalidateCacheByPrefix('reports:students');
+        const batchSample = [...updatedRows, ...createdRows][0];
+        if (studentId) {
+            void notifyParentsHifzRecorded({
+                studentId,
+                entryDate: toDateKey(entryDate),
+                mode,
+                summaryLabel: batchSample ? formatHifzPushSummary(batchSample) : null,
+                notifyPush: updatedRows.length + createdRows.length > 0,
+            }).catch((e) => console.warn('[FCM] Batch Hifz push failed:', e?.message || e));
+        }
 
         let monthRegister: any = null;
         let refreshRequired = false;
@@ -1876,6 +1950,11 @@ export const deleteMonthlyHifzEntry = async (req: Request, res: Response) => {
         await db.query('DELETE FROM hifz_logs WHERE id = $1', [id]);
         invalidateCacheByPrefix('hifz:');
         invalidateCacheByPrefix('reports:students');
+        void notifyParentsHifzRecorded({
+            studentId: String(log.student_id),
+            entryDate: toDateKey(log.entry_date),
+            notifyPush: false,
+        }).catch(() => undefined);
         const monthRegister = await getMonthlyRegister(req, log.student_id, getRegisterMonth(log.entry_date));
         res.json({
             success: true,

@@ -1,0 +1,160 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ribath_parent/models/parent_models.dart';
+import 'package:ribath_parent/utils/hifz_formatter.dart';
+import 'package:ribath_parent/widgets/status_widgets.dart';
+
+void main() {
+  test('ChildSummary, Profile DOB, Attendance, and Hifz JSON parsing', () {
+    final child = ChildSummary.fromJson({
+      'adm_no': 'R263',
+      'name': 'AADIL ABDUL AZEEZ',
+      'standard': '10th',
+      'is_hafiz': true,
+      'completed_juz': 30,
+    });
+    expect(child.admNo, 'R263');
+    expect(child.isHafiz, true);
+
+    final profile = StudentProfileData.fromJson({
+      'adm_no': 'R263',
+      'name': 'AADIL ABDUL AZEEZ',
+      'standard': '10th',
+      'dob': '2011-07-15T18:30:00.000Z',
+      'is_hafiz': true,
+      'hifz_mentor': 'Hafiz Naeem Adany Kuttur',
+    });
+    expect(profile.formattedDob, '16 Jul 2011');
+
+    final hifz = HifzSectionData.fromJson({
+      'hifz_report': {
+        'month': '2026-12',
+        'is_hafiz': true,
+        'summary': {
+          'new_pages': 0,
+          'recent_pages': 0,
+          'recent_days': 0,
+          'juz_revision': 0,
+          'new_revision': 3.5,
+          'old_revision': 6.0,
+          'total_recited': 9.5,
+          'completed_juz': 30,
+        },
+        'weekly': [
+          {
+            'week': 1,
+            'summary': {'new_revision': 2.0, 'old_revision': 4.0},
+            'days': [
+              {
+                'date': '2026-12-01',
+                'day': 'Tue',
+                'new_verses': [],
+                'recent_revision': [],
+                'juz_revision': [],
+                'new_revision': ['Juz 5 Full'],
+                'old_revision': ['Juz 2 1st Half'],
+                'recorded_by': ['Usthad'],
+              }
+            ],
+          }
+        ],
+      },
+      'reports': const [],
+    });
+    expect(hifz.isHafiz, true);
+    expect(hifz.newRevision, 3.5);
+    expect(hifz.oldRevision, 6.0);
+    expect(hifz.hafizRevisionDays, 1);
+    expect(hifz.weekly.first.newRevision, 2.0);
+  });
+
+  test('Arabic Hifz entry formatter converts Surahs, Juz, and Pages', () {
+    expect(formatWeeklyHifzEntry('Al-Hijr 1-15'), 'الحجر ١ - ١٥');
+    expect(formatWeeklyHifzEntry('Juz 3 Half 1'), 'جزء ٣ نصف ١');
+    expect(formatWeeklyHifzEntry('Juz 3 1st Half'), 'جزء ٣ نصف ١');
+    expect(formatWeeklyHifzEntry('Juz 5 Full'), 'جزء ٥ كامل');
+    expect(formatWeeklyHifzEntry('Pages 10-12'), 'ص ١٠ - ١٢');
+  });
+
+  test('LeavesSectionData, LeaveStatusInfo and resolveMediaUrl parse accurately', () {
+    final section = LeavesSectionData.fromJson({
+      'leave_days': {'outside': 1, 'on_campus': 2, 'institutional': 0},
+      'leave_status': {
+        'campus_status': 'outside',
+        'is_outside': true,
+        'is_on_campus_leave': false,
+        'active_leave': {
+          'id': 'lv-1',
+          'leave_type': 'out-campus',
+          'category_kind': 'outside',
+          'status': 'outside',
+          'reason': 'Function Leave',
+          'reason_category': 'Function Leave',
+          'companion_name': 'FATHER',
+          'companion_relationship': 'Father',
+          'start_datetime': '2026-12-05T06:11:00.000Z',
+          'end_datetime': '2026-12-06T06:11:00.000Z',
+        },
+      },
+      'leaves': [
+        {
+          'id': 'lv-1',
+          'leave_type': 'out-campus',
+          'status': 'outside',
+          'reason_category': 'Function Leave',
+          'start_datetime': '2026-12-05T06:11:00.000Z',
+        },
+        {
+          'id': 'lv-2',
+          'leave_type': 'on-campus',
+          'status': 'approved',
+          'reason_category': 'Medical Leave',
+          'start_datetime': '2026-12-04T04:30:00.000Z',
+        },
+      ],
+    });
+
+    expect(section.leaveDays, 3);
+    expect(section.leaveStatus.isOutside, true);
+    expect(section.leaveStatus.activeLeave?.displayTitle, 'Function Leave');
+    expect(section.leaveStatus.activeLeave?.formattedStart, '05 Dec 2026, 11:41 AM');
+    expect(section.history.length, 2);
+    expect(section.history[1].isOnCampusLeaveActive, true);
+    expect(section.history[1].statusLabel, 'ACTIVE ON-CAMPUS');
+
+    expect(
+      resolveMediaUrl('https://pub.r2.dev/students/r263.jpg', 'http://127.0.0.1:5000/api'),
+      'https://pub.r2.dev/students/r263.jpg',
+    );
+    expect(
+      resolveMediaUrl('/uploads/r263.jpg', 'http://127.0.0.1:5000/api'),
+      'http://127.0.0.1:5000/uploads/r263.jpg',
+    );
+
+    final badge = StudentBadge.fromJson({
+      'id': 'top10-2026-11',
+      'category': 'top_10',
+      'style': 'navy_gold',
+      'ribbon': 'TOP 10',
+      'short_label': 'Top 10\nNov 2026',
+      'title': 'Top 10 Performer — November 2026',
+      'subtitle': '4th Place • 102.50 pts',
+      'description': 'Ranked 4th on Top Performers leaderboard.',
+      'awarded_on': '2026-12-05',
+      'awarded_label': '05 Dec 2026',
+      'icon': 'trophy',
+    });
+    expect(badge.ribbon, 'TOP 10');
+    expect(badge.awardedLabel, '05 Dec 2026');
+    expect(badge.category, 'top_10');
+
+    final lateLeave = LeaveRecord.fromJson({
+      'id': 'lv-late',
+      'leave_type': 'institutional',
+      'status': 'returned',
+      'return_status': 'late',
+      'actual_return_datetime': '2026-11-30T12:16:00.000Z',
+    });
+    expect(lateLeave.statusLabel, 'RETURNED (LATE)');
+    expect(lateLeave.returnStatus, 'late');
+  });
+}

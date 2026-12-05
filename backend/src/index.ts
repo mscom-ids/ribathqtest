@@ -1,3 +1,4 @@
+import tls from 'node:tls';
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
@@ -8,6 +9,22 @@ import { isAllowedApiOrigin } from './utils/api-origin';
 import { db, startDatabaseKeepAlive, warmDatabasePool } from './config/db';
 import { getMovementNotificationConfig, startMovementNotificationWorker } from './services/student-movement-notifications.service';
 import { getFcmStatus } from './services/parent-push.service';
+import { warmMonthlyBadgeHonours } from './services/parent-badges.service';
+import { getCalculatedMonthlyReports } from './controllers/hifz.controller';
+
+// Include OS-trusted root CAs (Windows/macOS) when Node runtime supports it so outbound HTTPS
+// calls (such as Firebase OAuth2 token exchange behind corporate/antivirus inspection) succeed.
+const tlsAny = tls as any;
+if (typeof tlsAny.getCACertificates === 'function' && typeof tlsAny.setDefaultCACertificates === 'function') {
+  try {
+    tlsAny.setDefaultCACertificates([
+      ...tlsAny.getCACertificates('default'),
+      ...tlsAny.getCACertificates('system'),
+    ]);
+  } catch {
+    // Keep Node default CAs if OS store merge is unsupported in this environment.
+  }
+}
 
 // Load env BEFORE any module that reads process.env
 dotenv.config();
@@ -70,7 +87,12 @@ app.use(cors({
   },
   credentials: true
 }));
-app.use(compression());
+app.use(compression({
+  filter: (req, res) => {
+    if (req.path.endsWith('/parent/stream')) return false;
+    return compression.filter(req, res);
+  },
+}));
 app.use((req, res, next) => {
   const start = process.hrtime.bigint();
   const requestPath = req.originalUrl.split('?')[0] || req.path;
@@ -83,6 +105,7 @@ app.use((req, res, next) => {
     return originalWriteHead.apply(res, args as any);
   };
   res.on('finish', () => {
+    if (requestPath.endsWith('/parent/stream')) return;
     const durationMs = Number(process.hrtime.bigint() - start) / 1_000_000;
     if (durationMs >= SLOW_API_THRESHOLD_MS) {
       console.warn(`[SLOW API] ${req.method} ${requestPath} ${res.statusCode} ${durationMs.toFixed(1)}ms`);
@@ -171,6 +194,9 @@ async function startServer() {
   app.listen(PORT, () => {
     startDatabaseKeepAlive();
     startMovementNotificationWorker(db);
+    setTimeout(() => {
+      void warmMonthlyBadgeHonours(getCalculatedMonthlyReports);
+    }, 2000);
     console.log(`[STARTUP] Server is running on port ${PORT}`);
   });
 }

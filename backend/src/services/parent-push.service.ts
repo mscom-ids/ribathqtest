@@ -1,7 +1,26 @@
 import fs from 'node:fs';
+import tls from 'node:tls';
 import { App, cert, getApps, initializeApp, type ServiceAccount } from 'firebase-admin/app';
 import { getMessaging, type Messaging, type SendResponse } from 'firebase-admin/messaging';
 import { db } from '../config/db';
+import { emitParentStudentUpdate } from './parent-realtime.service';
+
+let systemCaMerged = false;
+function ensureSystemCaCertificates() {
+  if (systemCaMerged) return;
+  systemCaMerged = true;
+  const tlsAny = tls as any;
+  if (typeof tlsAny.getCACertificates === 'function' && typeof tlsAny.setDefaultCACertificates === 'function') {
+    try {
+      tlsAny.setDefaultCACertificates([
+        ...tlsAny.getCACertificates('default'),
+        ...tlsAny.getCACertificates('system'),
+      ]);
+    } catch {
+      // Ignore if unavailable in constrained runtimes.
+    }
+  }
+}
 
 let initializedApp: App | null = null;
 let initAttempted = false;
@@ -47,6 +66,7 @@ function loadServiceAccount(): ServiceAccount | null {
 }
 
 export function getFirebaseMessaging(): Messaging | null {
+  ensureSystemCaCertificates();
   if (initializedApp) return getMessaging(initializedApp);
   if (initAttempted) return null;
   initAttempted = true;
@@ -218,7 +238,20 @@ export async function notifyParentsAttendanceMarked(options: {
   scheduleId: string;
   marks: Array<{ studentId: string; status: string }>;
 }) {
-  if (!options.marks.length || !getFirebaseMessaging()) return;
+  if (!options.marks.length) return;
+  const month = options.date ? options.date.slice(0, 7) : undefined;
+  for (const mark of options.marks) {
+    emitParentStudentUpdate({
+      studentId: mark.studentId,
+      type: 'attendance',
+      screen: 'attendance',
+      month,
+      title: `Attendance: ${mark.status}`,
+      body: `Marked ${mark.status} on ${options.date}.`,
+    });
+  }
+
+  if (!getFirebaseMessaging()) return;
   const studentIds = Array.from(new Set(options.marks.map(m => m.studentId)));
   const [studentsRes, scheduleRes] = await Promise.all([
     db.query(`SELECT adm_no, name FROM students WHERE adm_no = ANY($1::text[])`, [studentIds]),
@@ -250,29 +283,53 @@ export async function notifyParentsAttendanceMarked(options: {
 export async function notifyParentsLeaveMovement(options: {
   studentIds: string[];
   event: 'student_exit' | 'student_return' | 'leave_requested' | 'leave_approved';
+  leaveType?: string;
+  reason?: string;
   timestamp?: string;
 }) {
-  const uniqueIds = Array.from(new Set(options.studentIds.filter(Boolean)));
-  if (!uniqueIds.length || !getFirebaseMessaging()) return;
+  const uniqueIds = Array.from(
+    new Set(
+      options.studentIds
+        .map(id => String(id || '').trim().toUpperCase())
+        .filter(Boolean),
+    ),
+  );
+  if (!uniqueIds.length) return;
 
-  const studentsRes = await db.query(`SELECT adm_no, name FROM students WHERE adm_no = ANY($1::text[])`, [uniqueIds]);
-  const names = new Map<string, string>(studentsRes.rows.map((r: any) => [r.adm_no, r.name]));
+  const isOnCampus = ['on-campus', 'internal'].includes(String(options.leaveType || '').trim().toLowerCase());
+  const reasonText = String(options.reason || '').trim();
+  const reasonSuffix = reasonText ? ` (${reasonText})` : '';
 
   const label = options.event === 'student_exit'
     ? 'Campus Exit Recorded'
     : options.event === 'student_return'
-      ? 'Campus Return Recorded'
+      ? (isOnCampus ? 'On-Campus Leave Completed' : 'Campus Return Recorded')
       : options.event === 'leave_approved'
-        ? 'Leave Request Approved'
+        ? (isOnCampus ? 'On-Campus Leave Recorded' : 'Leave Request Approved')
         : 'Leave Update';
 
   const actionText = options.event === 'student_exit'
-    ? 'checked out from campus'
+    ? `checked out from campus${reasonSuffix}`
     : options.event === 'student_return'
-      ? 'returned safely to campus'
+      ? (isOnCampus ? `completed on-campus leave${reasonSuffix}` : `returned to campus${reasonSuffix}`)
       : options.event === 'leave_approved'
-        ? 'had a leave request approved'
-        : 'has a campus leave update';
+        ? (isOnCampus ? `is on an on-campus leave${reasonSuffix}` : `had a leave request approved${reasonSuffix}`)
+        : `has a campus leave update${reasonSuffix}`;
+
+  for (const studentId of uniqueIds) {
+    emitParentStudentUpdate({
+      studentId,
+      type: 'leave',
+      screen: 'leaves',
+      title: label,
+      body: `${studentId} ${actionText}.`,
+    });
+  }
+
+  if (!getFirebaseMessaging()) return;
+
+  const studentsRes = await db.query(`SELECT adm_no, name FROM students WHERE adm_no = ANY($1::text[])`, [uniqueIds]);
+  const names = new Map<string, string>(studentsRes.rows.map((r: any) => [String(r.adm_no || '').toUpperCase(), r.name]));
 
   const messages: PushStudentMessage[] = uniqueIds.map(studentId => {
     const studentName = names.get(studentId) || studentId;
@@ -282,9 +339,10 @@ export async function notifyParentsLeaveMovement(options: {
       body: `${studentName} ${actionText}.`,
       data: {
         type: 'leave',
-        screen: 'home',
+        screen: 'leaves',
         event: options.event,
         student_id: studentId,
+        ...(options.leaveType ? { leave_type: options.leaveType } : {}),
         ...(options.timestamp ? { timestamp: options.timestamp } : {}),
       },
     };
@@ -299,7 +357,19 @@ export async function notifyParentsExamFinalized(options: {
   studentIds: string[];
 }) {
   const uniqueIds = Array.from(new Set(options.studentIds.filter(Boolean)));
-  if (!uniqueIds.length || !getFirebaseMessaging()) return;
+  if (!uniqueIds.length) return;
+
+  for (const studentId of uniqueIds) {
+    emitParentStudentUpdate({
+      studentId,
+      type: 'exam',
+      screen: 'exams',
+      title: 'Exam Results Published',
+      body: `Finalized results for ${options.examTitle} are now available.`,
+    });
+  }
+
+  if (!getFirebaseMessaging()) return;
 
   const messages: PushStudentMessage[] = uniqueIds.map(studentId => ({
     studentId,
@@ -314,4 +384,54 @@ export async function notifyParentsExamFinalized(options: {
   }));
 
   await sendParentPushMessages(messages);
+}
+
+export async function notifyParentsHifzRecorded(options: {
+  studentId: string;
+  entryDate: string;
+  mode?: string | null;
+  summaryLabel?: string | null;
+  notifyPush?: boolean;
+}) {
+  const studentId = String(options.studentId || '').trim().toUpperCase();
+  if (!studentId) return;
+
+  const dateText = String(options.entryDate || '').slice(0, 10);
+  const month = dateText.length >= 7 ? dateText.slice(0, 7) : undefined;
+  const modeText = String(options.mode || '').trim();
+  const detailText = options.summaryLabel?.trim()
+    ? `${options.summaryLabel.trim()}${modeText ? ` (${modeText})` : ''}`
+    : (modeText || 'Daily Hifz');
+
+  emitParentStudentUpdate({
+    studentId,
+    type: 'hifz',
+    screen: 'hifz',
+    month,
+    title: 'Hifz Progress Recorded',
+    body: `${detailText} updated${dateText ? ` for ${dateText}` : ''}.`,
+  });
+
+  if (options.notifyPush === false || !getFirebaseMessaging()) return;
+
+  const studentRes = await db.query(
+    `SELECT name FROM students WHERE adm_no = $1 LIMIT 1`,
+    [studentId],
+  );
+  const studentName = String(studentRes.rows[0]?.name || studentId);
+
+  await sendParentPushMessages([
+    {
+      studentId,
+      title: 'Hifz Progress Recorded',
+      body: `${studentName}: ${detailText}${dateText ? ` on ${dateText}` : ''}.`,
+      data: {
+        type: 'hifz',
+        screen: 'hifz',
+        student_id: studentId,
+        ...(month ? { month } : {}),
+        ...(dateText ? { date: dateText } : {}),
+      },
+    },
+  ]);
 }

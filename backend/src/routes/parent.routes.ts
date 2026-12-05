@@ -11,6 +11,7 @@ import {
   postParentMobileRefresh,
   postRegisterParentDevice,
 } from '../controllers/parent-mobile.controller';
+import { streamParentUpdates } from '../services/parent-realtime.service';
 
 const router = Router();
 router.use((_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
@@ -70,6 +71,9 @@ router.get('/dashboard', getParentDashboard);
 
 // GET /api/parent/children
 router.get('/children', getMyChildren);
+
+// GET /api/parent/stream (Real-time SSE updates)
+router.get('/stream', streamParentUpdates);
 
 // POST /api/parent/leaves
 router.post('/leaves', submitLeaveRequest);

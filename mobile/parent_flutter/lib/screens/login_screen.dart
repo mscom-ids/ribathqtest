@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -78,9 +79,11 @@ class _LoginScreenState extends State<LoginScreen> {
     });
 
     try {
-      final serverUrl = _serverUrlController.text.trim();
-      if (serverUrl.isNotEmpty && serverUrl != widget.apiClient.baseUrl) {
-        await widget.apiClient.setCustomBaseUrl(serverUrl);
+      if (!kReleaseMode) {
+        final serverUrl = _serverUrlController.text.trim();
+        if (serverUrl.isNotEmpty && serverUrl != widget.apiClient.baseUrl) {
+          await widget.apiClient.setCustomBaseUrl(serverUrl);
+        }
       }
 
       final pushToken = widget.pushService.currentToken.value;
@@ -350,30 +353,32 @@ class _LoginScreenState extends State<LoginScreen> {
                                   ),
                                 ),
                         ),
-                        const SizedBox(height: 10),
-                        TextButton.icon(
-                          onPressed: () => setState(
-                              () => _showServerSettings = !_showServerSettings),
-                          icon: const Icon(Icons.dns_outlined, size: 17),
-                          label: Text(
-                            _showServerSettings
-                                ? 'Hide Server URL'
-                                : 'Server URL Settings',
-                            style: const TextStyle(fontSize: 12.5),
-                          ),
-                        ),
-                        if (_showServerSettings) ...[
-                          const SizedBox(height: 8),
-                          TextField(
-                            controller: _serverUrlController,
-                            keyboardType: TextInputType.url,
-                            decoration: const InputDecoration(
-                              labelText: 'Backend API Base URL',
-                              hintText: 'https://your-server.com/api',
-                              border: OutlineInputBorder(),
-                              isDense: true,
+                        if (!kReleaseMode) ...[
+                          const SizedBox(height: 10),
+                          TextButton.icon(
+                            onPressed: () => setState(
+                                () => _showServerSettings = !_showServerSettings),
+                            icon: const Icon(Icons.dns_outlined, size: 17),
+                            label: Text(
+                              _showServerSettings
+                                  ? 'Hide Server URL'
+                                  : 'Server URL Settings',
+                              style: const TextStyle(fontSize: 12.5),
                             ),
                           ),
+                          if (_showServerSettings) ...[
+                            const SizedBox(height: 8),
+                            TextField(
+                              controller: _serverUrlController,
+                              keyboardType: TextInputType.url,
+                              decoration: const InputDecoration(
+                                labelText: 'Backend API Base URL',
+                                hintText: 'https://api.ribathulquran.in/api',
+                                border: OutlineInputBorder(),
+                                isDense: true,
+                              ),
+                            ),
+                          ],
                         ],
                       ],
                     ),

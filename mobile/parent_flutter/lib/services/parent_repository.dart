@@ -31,7 +31,9 @@ class ParentRepository extends ChangeNotifier {
   AssessmentData? assessmentData;
   AttendanceSectionData? attendanceData;
   HifzSectionData? hifzData;
+  LeavesSectionData? leavesData;
   List<ExamRecord> examsData = const [];
+  List<StudentBadge> badgesData = const [];
   StudentProfileData? profileData;
 
   bool isHydratedFromCache = false;
@@ -43,6 +45,7 @@ class ParentRepository extends ChangeNotifier {
   DateTime? lastSyncedAt;
 
   int _syncGeneration = 0;
+  String? _registeredPushToken;
 
   ChildSummary? get activeChild {
     if (children.isEmpty) return null;
@@ -80,8 +83,11 @@ class ParentRepository extends ChangeNotifier {
   }
 
   /// Phase 1 (0ms Instant Open): loads saved SQLite snapshot immediately,
-  /// then Phase 2 runs background refresh starting with home + assessment.
-  Future<void> openInstantAndSync({String? overrideStudentId, String? overrideMonth}) async {
+  /// then Phase 2 fetches the unified fast bundle (?view=quick) and assessment in parallel.
+  Future<void> openInstantAndSync({
+    String? overrideStudentId,
+    String? overrideMonth,
+  }) async {
     sessionExpired = false;
     await _hydrateFromLocalDb(
       overrideStudentId: overrideStudentId,
@@ -90,7 +96,6 @@ class ParentRepository extends ChangeNotifier {
     isHydratedFromCache = true;
     notifyListeners();
 
-    // Background refresh without blocking UI rendering.
     await refreshInBackground();
   }
 
@@ -200,10 +205,25 @@ class ParentRepository extends ChangeNotifier {
     hifzData = sections.containsKey('hifz')
         ? HifzSectionData.fromJson(sections['hifz']!.payload)
         : null;
+    if (sections.containsKey('leaves')) {
+      leavesData = LeavesSectionData.fromJson(sections['leaves']!.payload);
+    } else if (sections.containsKey('home')) {
+      leavesData = LeavesSectionData.fromJson(sections['home']!.payload);
+    } else {
+      leavesData = null;
+    }
     if (sections.containsKey('exams')) {
       examsData = _parseExams(sections['exams']!.payload);
     } else {
       examsData = const [];
+    }
+    if (sections.containsKey('badges')) {
+      badgesData = _parseBadges(sections['badges']!.payload);
+    } else if (sections.containsKey('profile') &&
+        sections['profile']!.payload['badges'] is List) {
+      badgesData = _parseBadges(sections['profile']!.payload);
+    } else {
+      badgesData = const [];
     }
     profileData = sections.containsKey('profile')
         ? StudentProfileData.fromJson(
@@ -230,7 +250,7 @@ class ParentRepository extends ChangeNotifier {
     notifyListeners();
 
     try {
-      // Step 1: Ensure we have the child list quickly
+      // Ensure we know the selected student first if login didn't seed children
       if (children.isEmpty || selectedStudentId == null) {
         final childrenPayload = await apiClient.getJson('/parent/children');
         if (generation != _syncGeneration) return;
@@ -249,7 +269,6 @@ class ParentRepository extends ChangeNotifier {
           await cacheDb.putChildren(parsed);
         }
       } else {
-        // Refresh children quietly alongside priority views
         unawaited(_refreshChildrenQuietly(generation));
       }
 
@@ -261,28 +280,43 @@ class ParentRepository extends ChangeNotifier {
         return;
       }
 
-      // Step 2: Priority calls (home + assessment) finish in ~50-150ms on low latency backend
-      await Future.wait([
-        _fetchAndCacheSection(studentId, month, 'home', generation),
-        _fetchAndCacheSection(studentId, month, 'assessment', generation),
-      ]);
+      // Launch slower assessment & badges in parallel without blocking quick bundle!
+      isPrefetchingSecondary = true;
+      final assessmentFuture = _fetchAndCacheSectionSafe(
+        studentId,
+        month,
+        'assessment',
+        generation,
+      );
+      final badgesFuture = _fetchAndCacheSectionSafe(
+        studentId,
+        month,
+        'badges',
+        generation,
+      );
 
+      // Fetch unified quick bundle (home + attendance + hifz + exams + profile in ONE HTTP request!)
+      final quickPayload = await apiClient.getJson(
+        '/parent/dashboard',
+        query: {
+          'student_id': studentId,
+          'month': month,
+          'view': 'quick',
+        },
+      );
       if (generation != _syncGeneration) return;
+
+      await _applyAndCacheQuickBundle(studentId, month, quickPayload);
       isOffline = false;
       lastSyncedAt = DateTime.now();
       isSyncingPriority = false;
-      isPrefetchingSecondary = true;
       notifyListeners();
 
-      // Step 3: Prefetch remaining tabs quietly so tab switches are instant too
-      await Future.wait([
-        _fetchAndCacheSectionSafe(studentId, month, 'attendance', generation),
-        _fetchAndCacheSectionSafe(studentId, month, 'hifz', generation),
-        _fetchAndCacheSectionSafe(studentId, month, 'exams', generation),
-        _fetchAndCacheSectionSafe(studentId, month, 'profile', generation),
-      ]);
+      unawaited(ensurePushTokenRegistered());
 
+      await Future.wait([assessmentFuture, badgesFuture]);
       if (generation != _syncGeneration) return;
+      isPrefetchingSecondary = false;
       lastSyncedAt = DateTime.now();
     } on ApiException catch (e) {
       if (generation != _syncGeneration) return;
@@ -302,6 +336,49 @@ class ParentRepository extends ChangeNotifier {
         notifyListeners();
       }
     }
+  }
+
+  Future<void> _applyAndCacheQuickBundle(
+    String studentId,
+    String month,
+    Map<String, dynamic> payload,
+  ) async {
+    if (selectedStudentId == studentId && selectedMonth == month) {
+      homeData = HomeSectionData.fromJson(payload);
+      attendanceData = AttendanceSectionData.fromJson(payload);
+      hifzData = HifzSectionData.fromJson(payload);
+      leavesData = LeavesSectionData.fromJson(payload);
+      examsData = _parseExams(payload);
+      profileData = StudentProfileData.fromJson(
+        (payload['student'] as Map<String, dynamic>?) ?? const {},
+      );
+    }
+
+    await Future.wait([
+      cacheDb.putSection(studentId, month, 'home', {
+        'leave_days': payload['leave_days'],
+        'leave_status': payload['leave_status'],
+        'exams': payload['exams'],
+      }),
+      cacheDb.putSection(studentId, month, 'attendance', {
+        'attendance': payload['attendance'],
+      }),
+      cacheDb.putSection(studentId, month, 'hifz', {
+        'hifz_report': payload['hifz_report'],
+        'reports': payload['reports'],
+      }),
+      cacheDb.putSection(studentId, month, 'leaves', {
+        'leave_days': payload['leave_days'],
+        'leave_status': payload['leave_status'],
+        'leaves': payload['leaves'],
+      }),
+      cacheDb.putSection(studentId, month, 'exams', {
+        'exams': payload['exams'],
+      }),
+      cacheDb.putSection(studentId, month, 'profile', {
+        'student': payload['student'],
+      }),
+    ]);
   }
 
   Future<void> _refreshChildrenQuietly(int generation) async {
@@ -332,10 +409,13 @@ class ParentRepository extends ChangeNotifier {
     try {
       await _fetchAndCacheSection(studentId, month, view, generation);
     } on ApiException catch (e) {
-      if (e.isUnauthorized) rethrow;
-      if (e.isNetworkError) isOffline = true;
+      if (e.isUnauthorized) {
+        sessionExpired = true;
+      } else if (e.isNetworkError) {
+        isOffline = true;
+      }
     } catch (_) {
-      // Keep cached data if single secondary view fails.
+      // Keep cached data if secondary assessment fails.
     }
   }
 
@@ -372,13 +452,22 @@ class ParentRepository extends ChangeNotifier {
       case 'hifz':
         hifzData = HifzSectionData.fromJson(payload);
         break;
+      case 'leaves':
+        leavesData = LeavesSectionData.fromJson(payload);
+        break;
       case 'exams':
         examsData = _parseExams(payload);
+        break;
+      case 'badges':
+        badgesData = _parseBadges(payload);
         break;
       case 'profile':
         profileData = StudentProfileData.fromJson(
           (payload['student'] as Map<String, dynamic>?) ?? const {},
         );
+        if (payload['badges'] is List) {
+          badgesData = _parseBadges(payload);
+        }
         break;
     }
     notifyListeners();
@@ -406,16 +495,33 @@ class ParentRepository extends ChangeNotifier {
     return res['message']?.toString() ?? 'Leave request submitted.';
   }
 
+  Future<void> ensurePushTokenRegistered() async {
+    if (!apiClient.hasSession) return;
+    final token = pushService.currentToken.value?.trim();
+    if (token == null || token.isEmpty || token == _registeredPushToken) {
+      return;
+    }
+    try {
+      await apiClient.registerDevicePushToken(token);
+      _registeredPushToken = token;
+    } catch (_) {
+      // Keeps _registeredPushToken unchanged so next refresh/reconnect retries.
+    }
+  }
+
   Future<void> signOut() async {
     await apiClient.logout();
     await cacheDb.clearAll();
+    _registeredPushToken = null;
     children = const [];
     selectedStudentId = null;
     homeData = null;
     assessmentData = null;
     attendanceData = null;
     hifzData = null;
+    leavesData = null;
     examsData = const [];
+    badgesData = const [];
     profileData = null;
     isOffline = false;
     sessionExpired = false;
@@ -429,6 +535,14 @@ class ParentRepository extends ChangeNotifier {
     return raw
         .whereType<Map<String, dynamic>>()
         .map(ExamRecord.fromJson)
+        .toList();
+  }
+
+  List<StudentBadge> _parseBadges(Map<String, dynamic> payload) {
+    final raw = (payload['badges'] as List<dynamic>?) ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(StudentBadge.fromJson)
         .toList();
   }
 }

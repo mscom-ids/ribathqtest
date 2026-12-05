@@ -14,6 +14,8 @@ import { getAcademicYearContext } from '../utils/academic-year';
 import { getCalculatedMonthlyReports } from './hifz.controller';
 import { getGuardianChildren, getGuardianSession } from './guardian.controller';
 import { evaluateStudentResult, hifzGrade } from '../services/exam-result.service';
+import { getStudentBadges } from '../services/parent-badges.service';
+import { emitParentStudentUpdate } from '../services/parent-realtime.service';
 
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) {
@@ -417,42 +419,140 @@ export const parentLogin = async (req: Request, res: Response) => {
     }
 };
 
-async function getParentLeaveDays(studentId: string, startDate: string, endDate: string) {
-    const { rows: [totals] } = await db.query(
-        `WITH days AS (
-            SELECT day AT TIME ZONE 'Asia/Kolkata' AS start_at,
-                   (day + interval '1 day') AT TIME ZONE 'Asia/Kolkata' AS end_at
-            FROM generate_series($2::date::timestamp, $3::date::timestamp, interval '1 day') AS days(day)
-        ), applicable_leaves AS (
-            SELECT il.start_datetime AS start_at, il.end_datetime AS end_at, 'institutional' AS kind
-            FROM institutional_leaves il
-            JOIN students s ON s.adm_no = $1
-            WHERE il.start_datetime < (($3::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')
-              AND il.end_datetime > ($2::date::timestamp AT TIME ZONE 'Asia/Kolkata')
-              AND NOT EXISTS (
-                SELECT 1 FROM leave_exceptions ex WHERE ex.institutional_leave_id = il.id AND ex.student_id = s.adm_no
-            ) AND CASE
-                WHEN jsonb_array_length(il.target_student_ids) > 0 THEN il.target_student_ids ? s.adm_no
-                ELSE il.is_entire_institution OR to_jsonb(il.target_classes) ?| ARRAY[s.standard, s.school_standard, s.hifz_standard, s.madrassa_standard]
-            END
-            UNION ALL
-            SELECT sl.start_datetime,
-                   COALESCE(sl.actual_return_datetime, CASE WHEN sl.status = 'outside' THEN now() ELSE sl.end_datetime END, now()),
-                   CASE WHEN sl.leave_type IN ('on-campus', 'internal') THEN 'on_campus'
-                        WHEN sl.leave_type = 'institutional' THEN 'institutional'
-                        ELSE 'outside' END
-            FROM student_leaves sl
-            WHERE sl.student_id = $1 AND sl.status IN ('approved', 'outside', 'returned', 'completed')
-              AND sl.institutional_leave_id IS NULL
-        )
-        SELECT count(DISTINCT days.start_at) FILTER (WHERE kind = 'institutional')::int AS institutional,
-               count(DISTINCT days.start_at) FILTER (WHERE kind = 'outside')::int AS outside,
-               count(DISTINCT days.start_at) FILTER (WHERE kind = 'on_campus')::int AS on_campus
-        FROM days
-        JOIN applicable_leaves l ON l.start_at < LEAST(days.end_at, now()) AND l.end_at > days.start_at`,
-        [studentId, startDate, endDate]
-    );
-    return totals ?? { institutional: 0, outside: 0, on_campus: 0 };
+function mapParentLeaveRow(row: any) {
+    const leaveType = String(row.leave_type || 'out-campus');
+    const status = String(row.status || 'pending');
+    const isOnCampusLeave = leaveType === 'on-campus' || leaveType === 'internal';
+    const isInstitutional = leaveType === 'institutional';
+    const isOutsideActive = status === 'outside';
+    const isOnCampusActive = status === 'approved' && isOnCampusLeave;
+
+    return {
+        id: String(row.id),
+        leave_type: leaveType,
+        category_kind: isOnCampusLeave
+            ? 'on_campus'
+            : isInstitutional
+                ? 'institutional'
+                : 'outside',
+        status,
+        is_active: isOutsideActive || isOnCampusActive,
+        reason: row.reason || row.reason_category || row.institutional_leave_name || null,
+        reason_category: row.reason_category || row.reason || null,
+        remarks: row.remarks || null,
+        companion_name: row.companion_name || null,
+        companion_relationship: row.companion_relationship || null,
+        start_datetime: row.start_datetime || null,
+        end_datetime: row.end_datetime || null,
+        actual_exit_datetime: row.actual_exit_datetime || row.exit_timestamp || row.start_datetime || null,
+        actual_return_datetime: row.actual_return_datetime || null,
+        return_status: row.return_status || null,
+        institutional_leave_name: row.institutional_leave_name || null,
+        campus_location: row.campus_location || null,
+        created_at: row.created_at || null,
+    };
+}
+
+async function getParentLeaveData(studentId: string, startDate: string, endDate: string, includeHistory: boolean) {
+    const [totalsRes, activeRes, historyRes] = await Promise.all([
+        db.query(
+            `WITH days AS (
+                SELECT day AT TIME ZONE 'Asia/Kolkata' AS start_at,
+                       (day + interval '1 day') AT TIME ZONE 'Asia/Kolkata' AS end_at
+                FROM generate_series($2::date::timestamp, $3::date::timestamp, interval '1 day') AS days(day)
+            ), applicable_leaves AS (
+                SELECT il.start_datetime AS start_at, il.end_datetime AS end_at, 'institutional' AS kind
+                FROM institutional_leaves il
+                JOIN students s ON s.adm_no = $1
+                WHERE il.start_datetime < (($3::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')
+                  AND il.end_datetime > ($2::date::timestamp AT TIME ZONE 'Asia/Kolkata')
+                  AND NOT EXISTS (
+                    SELECT 1 FROM leave_exceptions ex WHERE ex.institutional_leave_id = il.id AND ex.student_id = s.adm_no
+                ) AND CASE
+                    WHEN jsonb_array_length(il.target_student_ids) > 0 THEN il.target_student_ids ? s.adm_no
+                    ELSE il.is_entire_institution OR to_jsonb(il.target_classes) ?| ARRAY[s.standard, s.school_standard, s.hifz_standard, s.madrassa_standard]
+                END
+                UNION ALL
+                SELECT sl.start_datetime,
+                       COALESCE(sl.actual_return_datetime, CASE WHEN sl.status = 'outside' THEN now() ELSE sl.end_datetime END, now()),
+                       CASE WHEN sl.leave_type IN ('on-campus', 'internal') THEN 'on_campus'
+                            WHEN sl.leave_type = 'institutional' THEN 'institutional'
+                            ELSE 'outside' END
+                FROM student_leaves sl
+                WHERE sl.student_id = $1 AND sl.status IN ('approved', 'outside', 'returned', 'completed')
+                  AND sl.institutional_leave_id IS NULL
+            )
+            SELECT count(DISTINCT days.start_at) FILTER (WHERE kind = 'institutional')::int AS institutional,
+                   count(DISTINCT days.start_at) FILTER (WHERE kind = 'outside')::int AS outside,
+                   count(DISTINCT days.start_at) FILTER (WHERE kind = 'on_campus')::int AS on_campus
+            FROM days
+            JOIN applicable_leaves l ON l.start_at < LEAST(days.end_at, now()) AND l.end_at > days.start_at`,
+            [studentId, startDate, endDate]
+        ),
+        db.query(
+            `SELECT sl.*, il.name AS institutional_leave_name, il.campus_location,
+                    exit_mv.exit_timestamp
+             FROM student_leaves sl
+             LEFT JOIN institutional_leaves il ON il.id = sl.institutional_leave_id
+             LEFT JOIN LATERAL (
+                 SELECT sm.timestamp AS exit_timestamp
+                 FROM student_movements sm
+                 WHERE sm.leave_id = sl.id AND sm.direction = 'out'
+                 ORDER BY sm.timestamp DESC
+                 LIMIT 1
+             ) exit_mv ON true
+             WHERE sl.student_id = $1
+               AND COALESCE(sl.leave_type, '') <> 'outdoor'
+               AND (
+                   sl.status = 'outside'
+                   OR (sl.status = 'approved' AND sl.leave_type IN ('on-campus', 'internal'))
+               )
+             ORDER BY CASE WHEN sl.status = 'outside' THEN 0 ELSE 1 END,
+                      COALESCE(sl.start_datetime, sl.created_at) DESC
+             LIMIT 10`,
+            [studentId]
+        ),
+        includeHistory ? db.query(
+            `SELECT sl.*, il.name AS institutional_leave_name, il.campus_location,
+                    exit_mv.exit_timestamp
+             FROM student_leaves sl
+             LEFT JOIN institutional_leaves il ON il.id = sl.institutional_leave_id
+             LEFT JOIN LATERAL (
+                 SELECT sm.timestamp AS exit_timestamp
+                 FROM student_movements sm
+                 WHERE sm.leave_id = sl.id AND sm.direction = 'out'
+                 ORDER BY sm.timestamp DESC
+                 LIMIT 1
+             ) exit_mv ON true
+             WHERE sl.student_id = $1
+               AND COALESCE(sl.leave_type, '') <> 'outdoor'
+             ORDER BY COALESCE(sl.start_datetime, sl.created_at) DESC
+             LIMIT 100`,
+            [studentId]
+        ) : Promise.resolve({ rows: [] as any[] }),
+    ]);
+
+    const leaveDays = totalsRes.rows[0] ?? { institutional: 0, outside: 0, on_campus: 0 };
+    const activeLeaves = activeRes.rows.map(mapParentLeaveRow);
+    const isOutside = activeLeaves.some(l => l.status === 'outside');
+    const isOnCampusLeave = activeLeaves.some(l => l.status === 'approved' && l.category_kind === 'on_campus');
+    const campusStatus = isOutside
+        ? 'outside'
+        : isOnCampusLeave
+            ? 'on_campus_leave'
+            : 'on_campus';
+
+    return {
+        leave_days: leaveDays,
+        leave_status: {
+            campus_status: campusStatus,
+            is_outside: isOutside,
+            is_on_campus_leave: isOnCampusLeave,
+            active_leave: activeLeaves[0] || null,
+            active_leaves: activeLeaves,
+        },
+        leaves: historyRes.rows.map(mapParentLeaveRow),
+    };
 }
 
 export const getParentDashboard = async (req: Request, res: Response) => {
@@ -491,13 +591,18 @@ export const getParentDashboard = async (req: Request, res: Response) => {
         const rankVisible = monthKey === currentMonth && [10, 20, lastDay - 1, lastDay].includes(day);
         const view = req.query.view;
         const assessmentOnly = view === 'assessment';
-        const section = view === 'home' || view === 'attendance' || view === 'hifz' || view === 'exams' || view === 'profile';
-        const wantAttendance = !assessmentOnly && (!section || view === 'attendance');
-        const wantHifz = !assessmentOnly && (!section || view === 'hifz');
-        const wantExams = !assessmentOnly && (!section || view === 'home' || view === 'exams');
-        const wantLeaves = !assessmentOnly && (!section || view === 'home');
-        const wantStudentDetails = !section || view === 'profile' || assessmentOnly;
-        const academicYearId = wantStudentDetails || wantAttendance
+        const quickBundle = view === 'quick';
+        const badgesOnly = view === 'badges';
+        const section = view === 'home' || view === 'attendance' || view === 'hifz' || view === 'exams' || view === 'leaves' || view === 'profile' || badgesOnly || quickBundle;
+        const wantAttendance = !assessmentOnly && !badgesOnly && (!section || view === 'attendance' || quickBundle);
+        const wantHifz = !assessmentOnly && !badgesOnly && (!section || view === 'hifz' || quickBundle);
+        const wantExams = !assessmentOnly && (!section || view === 'home' || view === 'exams' || badgesOnly || view === 'profile' || quickBundle);
+        const wantLeaves = !assessmentOnly && !badgesOnly && (!section || view === 'home' || view === 'leaves' || quickBundle);
+        const wantLeaveHistory = !section || view === 'leaves' || quickBundle;
+        const wantLifetimeNewLogs = !assessmentOnly && (!section || badgesOnly || view === 'profile' || quickBundle);
+        const wantBadges = !section || badgesOnly || view === 'profile';
+        const wantStudentDetails = !section || view === 'profile' || assessmentOnly || badgesOnly || quickBundle;
+        const academicYearId = wantStudentDetails || wantAttendance || wantBadges
             ? (await getAcademicYearContext(db)).academicYearId : null;
         const studentResult = wantStudentDetails ? db.query(
 
@@ -515,7 +620,8 @@ export const getParentDashboard = async (req: Request, res: Response) => {
                     mm.name AS madrasa_mentor,
                     COALESCE(hp.hifz_stage,
                         CASE WHEN COALESCE(hp.completed_hifz, false) THEN 'HAFIZ_REVISION' ELSE 'MEMORIZING' END
-                    ) AS hifz_stage
+                    ) AS hifz_stage,
+                    COALESCE(hp.hifz_completed_at::date::text, hp.completed_date::date::text) AS hifz_completed_date
                  FROM students s
                  LEFT JOIN student_year_snapshots sys
                    ON sys.student_id = s.adm_no AND sys.academic_year_id = $2
@@ -595,7 +701,7 @@ export const getParentDashboard = async (req: Request, res: Response) => {
                  ORDER BY hl.entry_date ASC, hl.created_at ASC`,
                 [studentId, fullMonth.startDate, fullMonth.endDate]
             ) : null,
-            !section ? db.query(
+            wantLifetimeNewLogs ? db.query(
                 `SELECT surah_name, start_v, end_v, start_page, end_page, entry_date
                  FROM hifz_logs
                  WHERE student_id = $1 AND mode = 'New Verses'
@@ -645,7 +751,7 @@ export const getParentDashboard = async (req: Request, res: Response) => {
                  ORDER BY e.start_date DESC NULLS LAST, e.created_at DESC, e.id, es.order_index NULLS LAST, es.created_at`,
                 [studentId]
             ) : null,
-            wantLeaves ? getParentLeaveDays(studentId, startDate, endDate) : null,
+            wantLeaves ? getParentLeaveData(studentId, startDate, endDate, wantLeaveHistory) : null,
             assessment,
         ]);
 
@@ -657,10 +763,40 @@ export const getParentDashboard = async (req: Request, res: Response) => {
         const period = { month: monthKey, start_date: startDate, end_date: endDate };
         const envelope = { success: true, period, student_id: studentId };
         const hasCompletedHifz = student.hifz_stage === 'HAFIZ_REVISION';
-        if (view === 'profile') return res.json({ ...envelope, student: { ...student, is_hafiz: hasCompletedHifz } });
-        if (view === 'home') return res.json({ ...envelope, leave_days: leaveResult, exams: groupExamRows(examRowsResult?.rows ?? []) });
+        const groupedExams = groupExamRows(examRowsResult?.rows ?? []);
+        const badges = wantBadges
+            ? await getStudentBadges({
+                studentId,
+                todayYmd: today,
+                academicYearId,
+                hasCompletedHifz,
+                completedDate: student.hifz_completed_date || null,
+                lifetimeNewLogs: lifetimeNewLogsResult?.rows ?? [],
+                exams: groupedExams,
+                loadMonthlyReports: getCalculatedMonthlyReports,
+                toDateKeyFn: toDateKey,
+            })
+            : undefined;
+        if (badgesOnly) return res.json({ ...envelope, badges });
+        if (view === 'profile') return res.json({ ...envelope, student: { ...student, is_hafiz: hasCompletedHifz }, badges });
+        if (view === 'leaves') {
+            return res.json({
+                ...envelope,
+                leave_days: leaveResult?.leave_days ?? null,
+                leave_status: leaveResult?.leave_status ?? null,
+                leaves: leaveResult?.leaves ?? [],
+            });
+        }
+        if (view === 'home') {
+            return res.json({
+                ...envelope,
+                leave_days: leaveResult?.leave_days ?? null,
+                leave_status: leaveResult?.leave_status ?? null,
+                exams: groupedExams,
+            });
+        }
         if (view === 'attendance') return res.json({ ...envelope, attendance: withGroupedAttendanceSessions(attendance?.all) });
-        if (view === 'exams') return res.json({ ...envelope, exams: groupExamRows(examRowsResult?.rows ?? []) });
+        if (view === 'exams') return res.json({ ...envelope, exams: groupedExams });
 
         const monthLogs = monthLogsResult?.rows ?? [];
         const monthSummary = summarizeHifzLogs(monthLogs);
@@ -732,9 +868,12 @@ export const getParentDashboard = async (req: Request, res: Response) => {
             hifz_attendance: withGroupedAttendanceSessions(attendance?.hifz),
             hifz_report: hifzReport,
             class_rank: marks.class_rank,
-            leave_days: leaveResult,
+            leave_days: leaveResult?.leave_days ?? null,
+            leave_status: leaveResult?.leave_status ?? null,
+            leaves: leaveResult?.leaves ?? [],
+            badges,
             reports,
-            exams: groupExamRows(examRowsResult?.rows ?? []),
+            exams: groupedExams,
         });
     } catch (err) {
         console.error('Error fetching parent dashboard:', err);
@@ -812,6 +951,13 @@ export const submitLeaveRequest = async (req: Request, res: Response) => {
         if (!result.rows.length) {
             return res.status(403).json({ success: false, error: 'Not authorized to submit leave for this student' });
         }
+        emitParentStudentUpdate({
+            studentId: student_id,
+            type: 'leave',
+            screen: 'leaves',
+            title: 'Leave Request Submitted',
+            body: 'Out-campus leave request submitted.',
+        });
         res.json({ success: true, leave: result.rows[0] });
     } catch (err) {
         console.error('Error submitting leave request:', err);
