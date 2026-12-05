@@ -76,6 +76,12 @@ function dateRange(startDate: string, endDate: string) {
     return days;
 }
 
+function shiftDateKey(dateStr: string, deltaDays: number): string {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    if (!y || !m || !d) return dateStr;
+    return new Date(Date.UTC(y, m - 1, d + deltaDays)).toISOString().slice(0, 10);
+}
+
 function getParentStudentId(req: Request): string | null {
     const user = (req as Request & { user?: ParentJwtPayload }).user;
     return user?.studentId || user?.student_id || null;
@@ -623,6 +629,14 @@ export const getParentDashboard = async (req: Request, res: Response) => {
                     s.standard,
                     s.hifz_standard,
                     s.dob,
+                    s.admission_date,
+                    s.address,
+                    s.place,
+                    s.post,
+                    s.local_body,
+                    s.district,
+                    s.state,
+                    s.pincode,
                     COALESCE(sys.hifz_mentor_id, s.hifz_mentor_id) AS hifz_mentor_id,
                     hm.name AS hifz_mentor,
                     sm.name AS school_mentor,
@@ -683,18 +697,28 @@ export const getParentDashboard = async (req: Request, res: Response) => {
             });
         }
 
+        const recentStart = shiftDateKey(endDate, -13);
         const [studentProgress, monthLogsResult, lifetimeNewLogsResult, reportsResult, examRowsResult, leaveResult, marks] = await Promise.all([
             studentResult.then(async ({ rows: [student] }) => {
                 if (!student) return null;
-                const attendance = wantAttendance ? await getParentAttendanceSummaries(
+                const attendancePromise = wantAttendance ? getParentAttendanceSummaries(
                     db,
                     { adm_no: student.adm_no, standard: student.standard, attendance_standard: student.standard },
                     student.hifz_standard || student.standard,
                     startDate,
                     endDate,
                     academicYearId
-                ) : null;
-                return { student, attendance };
+                ) : Promise.resolve(null);
+                const recentPromise = (wantAttendance && recentStart < startDate) ? getParentAttendanceSummaries(
+                    db,
+                    { adm_no: student.adm_no, standard: student.standard, attendance_standard: student.standard },
+                    student.hifz_standard || student.standard,
+                    recentStart,
+                    endDate,
+                    academicYearId
+                ) : attendancePromise;
+                const [attendance, recentAttendance] = await Promise.all([attendancePromise, recentPromise]);
+                return { student, attendance, recentAttendance };
             }),
             wantHifz ? db.query(
                 `SELECT hl.id, hl.student_id, hl.mode, hl.entry_date,
@@ -767,7 +791,7 @@ export const getParentDashboard = async (req: Request, res: Response) => {
         if (!studentProgress) {
             return res.status(404).json({ success: false, error: 'Student not found' });
         }
-        const { student, attendance } = studentProgress;
+        const { student, attendance, recentAttendance } = studentProgress;
 
         const period = { month: monthKey, start_date: startDate, end_date: endDate };
         const envelope = { success: true, period, student_id: studentId };
@@ -807,9 +831,17 @@ export const getParentDashboard = async (req: Request, res: Response) => {
         if (view === 'attendance') {
             return res.json({
                 ...envelope,
+                today,
+                month_start_date: startDate,
+                month_end_date: endDate,
+                overview_start_date: recentStart,
+                overview_end_date: endDate,
                 attendance: withGroupedAttendanceSessions(attendance?.all),
                 hifz_attendance: withGroupedAttendanceSessions(attendance?.hifz),
                 school_attendance: withGroupedAttendanceSessions(attendance?.school),
+                recent_attendance: withGroupedAttendanceSessions(recentAttendance?.all),
+                recent_hifz_attendance: withGroupedAttendanceSessions(recentAttendance?.hifz),
+                recent_school_attendance: withGroupedAttendanceSessions(recentAttendance?.school),
             });
         }
         if (view === 'exams') return res.json({ ...envelope, exams: groupedExams });
@@ -878,11 +910,19 @@ export const getParentDashboard = async (req: Request, res: Response) => {
 
         res.json({
             ...envelope,
+            today,
+            month_start_date: startDate,
+            month_end_date: endDate,
+            overview_start_date: recentStart,
+            overview_end_date: endDate,
             student: { ...student, is_hafiz: hasCompletedHifz },
             children,
             attendance: withGroupedAttendanceSessions(attendance?.all),
             hifz_attendance: withGroupedAttendanceSessions(attendance?.hifz),
             school_attendance: withGroupedAttendanceSessions(attendance?.school),
+            recent_attendance: withGroupedAttendanceSessions(recentAttendance?.all),
+            recent_hifz_attendance: withGroupedAttendanceSessions(recentAttendance?.hifz),
+            recent_school_attendance: withGroupedAttendanceSessions(recentAttendance?.school),
             hifz_report: hifzReport,
             class_rank: marks.class_rank,
             leave_days: leaveResult?.leave_days ?? null,

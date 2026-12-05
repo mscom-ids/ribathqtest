@@ -177,11 +177,53 @@ class _ProfileTabState extends State<ProfileTab> {
                     profile?.hifzStandard ?? child?.hifzStandard ?? '—'),
                 _InfoRow('Hifz Stage',
                     isHafiz ? 'Hafiz (Revision)' : 'Memorizing'),
+                _InfoRow('Admitted Date',
+                    profile?.formattedAdmissionDate ?? '—'),
                 _InfoRow('Batch Year', profile?.batchYear ?? '—'),
                 _InfoRow('Date of Birth', profile?.formattedDob ?? '—'),
                 _InfoRow('Hifz Mentor', profile?.hifzMentor ?? '—'),
                 _InfoRow('School Mentor', profile?.schoolMentor ?? '—'),
                 _InfoRow('Madrasa Mentor', profile?.madrasaMentor ?? '—'),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          SectionCard(
+            title: 'Address',
+            child: Column(
+              children: [
+                _AddressRow(
+                  icon: Icons.home_outlined,
+                  label: 'Address',
+                  value: profile?.address ?? '—',
+                ),
+                const Divider(height: 18),
+                _AddressRow(
+                  icon: Icons.location_on_outlined,
+                  label: 'City',
+                  value: profile?.formattedCity ?? '—',
+                ),
+                const Divider(height: 18),
+                _AddressRow(
+                  icon: Icons.location_on_outlined,
+                  label: 'District',
+                  value: profile?.district ?? '—',
+                ),
+                const Divider(height: 18),
+                _AddressRow(
+                  icon: Icons.location_on_outlined,
+                  label: 'State',
+                  value: profile?.state ?? '—',
+                ),
+                if (profile?.pincode != null &&
+                    profile!.pincode!.isNotEmpty) ...[
+                  const Divider(height: 18),
+                  _AddressRow(
+                    icon: Icons.markunread_mailbox_outlined,
+                    label: 'Pincode',
+                    value: profile.pincode!,
+                  ),
+                ],
               ],
             ),
           ),
@@ -279,6 +321,65 @@ class _ProfileTabState extends State<ProfileTab> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _AddressRow extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String value;
+
+  const _AddressRow({
+    required this.icon,
+    required this.label,
+    required this.value,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Container(
+          width: 38,
+          height: 38,
+          decoration: const BoxDecoration(
+            color: Color(0xFFECFDF5),
+            shape: BoxShape.circle,
+          ),
+          child: Icon(
+            icon,
+            size: 19,
+            color: AppColors.emerald,
+          ),
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: AppColors.textMuted,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                value,
+                style: const TextStyle(
+                  fontSize: 14,
+                  color: AppColors.textPrimary,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

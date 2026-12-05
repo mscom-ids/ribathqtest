@@ -284,6 +284,39 @@ void main() {
         'sessions': [],
         'daily': [],
       },
+      'today': '2026-12-05',
+      'month_start_date': '2026-12-01',
+      'month_end_date': '2026-12-05',
+      'overview_start_date': '2026-11-22',
+      'overview_end_date': '2026-12-05',
+      'recent_attendance': {
+        'plannedClasses': 4,
+        'effectiveClasses': 4,
+        'attendedClasses': 4,
+        'sessions': [],
+        'daily': [
+          {
+            'date': '2026-11-30',
+            'effective_total': 2,
+            'attended': 2,
+            'not_attended': 0,
+            'sessions': [
+              {'session': 'Hifz Class 1', 'class_type': 'hifz', 'status': 'present'},
+            ],
+          },
+          {
+            'date': '2026-12-05',
+            'effective_total': 2,
+            'attended': 2,
+            'not_attended': 0,
+            'late': 1,
+            'sessions': [
+              {'session': 'Hifz Class 1', 'class_type': 'hifz', 'status': 'present'},
+              {'session': 'Hifz Class 2', 'class_type': 'hifz', 'status': 'late'},
+            ],
+          },
+        ],
+      },
     });
 
     expect(parsed.daily.length, 1);
@@ -291,6 +324,34 @@ void main() {
     expect(parsed.daily.first.sessions[1].statusLabel, 'Late');
     expect(parsed.hifzAttendance?.effectiveClasses, 2);
     expect(parsed.schoolAttendance?.hasAnyActivity, false);
+
+    final stats7 = parsed.buildWindowStats(
+      startYmd: '2026-11-29',
+      endYmd: '2026-12-05',
+      useMonthSummaryTotals: false,
+    );
+    expect(stats7.slots.length, 7);
+    expect(stats7.present, 4);
+    expect(stats7.total, 4);
+    expect(stats7.slots.first.dayData, isNull);
+
+    final richProfile = StudentProfileData.fromJson({
+      'adm_no': 'R399',
+      'name': 'MUHAMMED SABEEH',
+      'admission_date': '2026-06-02T18:30:00.000Z',
+      'address': 'MANKARATHODI HOUSE',
+      'place': 'MYLAPPURAM',
+      'post': 'Downhill',
+      'local_body': 'MALAPPURAM',
+      'district': 'Malappuram',
+      'state': 'Kerala',
+      'pincode': '676519',
+    });
+    expect(richProfile.formattedAdmissionDate, '03 Jun 2026');
+    expect(richProfile.formattedCity, 'MYLAPPURAM, Downhill, MALAPPURAM');
+    expect(richProfile.district, 'Malappuram');
+    expect(richProfile.state, 'Kerala');
+    expect(richProfile.pincode, '676519');
   });
 
   testWidgets('showColumnTimePicker selects hour, minute and AM/PM',

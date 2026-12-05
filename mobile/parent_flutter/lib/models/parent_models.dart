@@ -56,6 +56,14 @@ class StudentProfileData {
   final String? hifzStage;
   final bool isHafiz;
   final String? dob;
+  final String? admissionDate;
+  final String? address;
+  final String? place;
+  final String? post;
+  final String? localBody;
+  final String? district;
+  final String? state;
+  final String? pincode;
   final String? hifzMentor;
   final String? schoolMentor;
   final String? madrasaMentor;
@@ -70,26 +78,58 @@ class StudentProfileData {
     this.hifzStage,
     this.isHafiz = false,
     this.dob,
+    this.admissionDate,
+    this.address,
+    this.place,
+    this.post,
+    this.localBody,
+    this.district,
+    this.state,
+    this.pincode,
     this.hifzMentor,
     this.schoolMentor,
     this.madrasaMentor,
   });
 
-  String get formattedDob {
-    if (dob == null || dob!.trim().isEmpty) return '—';
-    final raw = dob!.trim();
+  static String _formatIstDateLabel(String? rawValue) {
+    if (rawValue == null || rawValue.trim().isEmpty) return '—';
+    final raw = rawValue.trim();
     if (RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(raw)) {
       final parsed = DateTime.tryParse(raw);
       if (parsed != null) return DateFormat('dd MMM yyyy').format(parsed);
     }
     final parsed = DateTime.tryParse(raw);
     if (parsed != null) {
-      // Shift UTC timestamp to IST (+05:30) so DB midnight IST date matches birthday.
+      // Shift UTC timestamp to IST (+05:30) so DB midnight IST date matches calendar day.
       final ist = parsed.toUtc().add(const Duration(hours: 5, minutes: 30));
       return DateFormat('dd MMM yyyy').format(ist);
     }
     return raw;
   }
+
+  String get formattedDob => _formatIstDateLabel(dob);
+
+  String get formattedAdmissionDate => _formatIstDateLabel(admissionDate);
+
+  String get formattedCity {
+    final seen = <String>{};
+    final parts = <String>[];
+    for (final raw in [place, post, localBody]) {
+      final clean = raw?.trim() ?? '';
+      if (clean.isEmpty) continue;
+      if (seen.add(clean.toLowerCase())) {
+        parts.add(clean);
+      }
+    }
+    return parts.isEmpty ? '—' : parts.join(', ');
+  }
+
+  bool get hasAnyAddress =>
+      (address != null && address!.trim().isNotEmpty) ||
+      formattedCity != '—' ||
+      (district != null && district!.trim().isNotEmpty) ||
+      (state != null && state!.trim().isNotEmpty) ||
+      (pincode != null && pincode!.trim().isNotEmpty);
 
   factory StudentProfileData.fromJson(Map<String, dynamic> json) {
     return StudentProfileData(
@@ -102,6 +142,14 @@ class StudentProfileData {
       hifzStage: _cleanString(json['hifz_stage']),
       isHafiz: json['is_hafiz'] == true,
       dob: _cleanString(json['dob']),
+      admissionDate: _cleanString(json['admission_date']),
+      address: _cleanString(json['address']),
+      place: _cleanString(json['place']),
+      post: _cleanString(json['post']),
+      localBody: _cleanString(json['local_body']),
+      district: _cleanString(json['district']),
+      state: _cleanString(json['state']),
+      pincode: _cleanString(json['pincode']),
       hifzMentor: _cleanString(json['hifz_mentor']),
       schoolMentor: _cleanString(json['school_mentor']),
       madrasaMentor: _cleanString(json['madrasa_mentor']),
@@ -360,6 +408,46 @@ class AttendanceSessionRow {
   }
 }
 
+class AttendanceWindowSlot {
+  final String date;
+  final String weekdayShort;
+  final String dayNumber;
+  final AttendanceDailyDay? dayData;
+
+  const AttendanceWindowSlot({
+    required this.date,
+    required this.weekdayShort,
+    required this.dayNumber,
+    this.dayData,
+  });
+}
+
+class AttendanceWindowStats {
+  final String startDate;
+  final String endDate;
+  final int present;
+  final int late;
+  final int absent;
+  final int cancelled;
+  final int total;
+  final int pending;
+  final double percentage;
+  final List<AttendanceWindowSlot> slots;
+
+  const AttendanceWindowStats({
+    required this.startDate,
+    required this.endDate,
+    required this.present,
+    required this.late,
+    required this.absent,
+    required this.cancelled,
+    required this.total,
+    required this.pending,
+    required this.percentage,
+    required this.slots,
+  });
+}
+
 class AttendanceSectionData {
   final int plannedClasses;
   final int cancelledClasses;
@@ -376,6 +464,12 @@ class AttendanceSectionData {
   final List<AttendanceDailyDay> daily;
   final AttendanceSectionData? hifzAttendance;
   final AttendanceSectionData? schoolAttendance;
+  final AttendanceSectionData? recentSummary;
+  final String? todayDate;
+  final String? monthStartDate;
+  final String? monthEndDate;
+  final String? overviewStartDate;
+  final String? overviewEndDate;
 
   AttendanceSectionData({
     required this.plannedClasses,
@@ -393,6 +487,12 @@ class AttendanceSectionData {
     this.daily = const [],
     this.hifzAttendance,
     this.schoolAttendance,
+    this.recentSummary,
+    this.todayDate,
+    this.monthStartDate,
+    this.monthEndDate,
+    this.overviewStartDate,
+    this.overviewEndDate,
   });
 
   double get percentage =>
@@ -401,10 +501,108 @@ class AttendanceSectionData {
   bool get hasAnyActivity =>
       plannedClasses > 0 || sessions.isNotEmpty || daily.isNotEmpty;
 
+  AttendanceDailyDay? dayFor(String ymd) {
+    for (final d in daily) {
+      if (d.date == ymd) return d;
+    }
+    if (recentSummary != null) {
+      for (final d in recentSummary!.daily) {
+        if (d.date == ymd) return d;
+      }
+    }
+    return null;
+  }
+
+  AttendanceWindowStats buildWindowStats({
+    required String startYmd,
+    required String endYmd,
+    required bool useMonthSummaryTotals,
+  }) {
+    final map = <String, AttendanceDailyDay>{};
+    if (recentSummary != null) {
+      for (final d in recentSummary!.daily) {
+        map[d.date] = d;
+      }
+    }
+    for (final d in daily) {
+      map[d.date] = d;
+    }
+
+    final start = DateTime.tryParse('${startYmd}T00:00:00Z');
+    final end = DateTime.tryParse('${endYmd}T00:00:00Z');
+    final slots = <AttendanceWindowSlot>[];
+    var presentSum = 0;
+    var lateSum = 0;
+    var absentSum = 0;
+    var cancelledSum = 0;
+    var totalSum = 0;
+    var pendingSum = 0;
+
+    if (start != null && end != null && !start.isAfter(end)) {
+      var cursor = start;
+      while (!cursor.isAfter(end)) {
+        final key = DateFormat('yyyy-MM-dd').format(cursor);
+        final dayData = map[key];
+        slots.add(
+          AttendanceWindowSlot(
+            date: key,
+            weekdayShort: DateFormat('E').format(cursor),
+            dayNumber: cursor.day.toString(),
+            dayData: dayData,
+          ),
+        );
+        if (dayData != null) {
+          presentSum += dayData.attended;
+          lateSum += dayData.late;
+          absentSum += dayData.notAttended;
+          cancelledSum += dayData.cancelled;
+          totalSum += dayData.effectiveTotal;
+          pendingSum += dayData.pending;
+        }
+        cursor = cursor.add(const Duration(days: 1));
+      }
+    }
+
+    if (useMonthSummaryTotals) {
+      return AttendanceWindowStats(
+        startDate: startYmd,
+        endDate: endYmd,
+        present: attendedClasses,
+        late: lateClasses,
+        absent: notAttendedClasses,
+        cancelled: cancelledClasses,
+        total: effectiveClasses,
+        pending: pendingClasses,
+        percentage: percentage,
+        slots: slots,
+      );
+    }
+
+    final pct = totalSum > 0 ? (presentSum / totalSum) * 100.0 : 0.0;
+    return AttendanceWindowStats(
+      startDate: startYmd,
+      endDate: endYmd,
+      present: presentSum,
+      late: lateSum,
+      absent: absentSum,
+      cancelled: cancelledSum,
+      total: totalSum,
+      pending: pendingSum,
+      percentage: pct,
+      slots: slots,
+    );
+  }
+
   factory AttendanceSectionData.fromSummaryJson(
     Map<String, dynamic> att, {
     AttendanceSectionData? hifzAttendance,
     AttendanceSectionData? schoolAttendance,
+    AttendanceSectionData? recentSummary,
+    String? todayDate,
+    String? monthStartDate,
+    String? monthEndDate,
+    String? overviewStartDate,
+    String? overviewEndDate,
   }) {
     final rawSessions = (att['sessions'] as List<dynamic>?) ?? const [];
     final rawDaily = (att['daily'] as List<dynamic>?) ?? const [];
@@ -432,6 +630,12 @@ class AttendanceSectionData {
           .toList(),
       hifzAttendance: hifzAttendance,
       schoolAttendance: schoolAttendance,
+      recentSummary: recentSummary,
+      todayDate: todayDate,
+      monthStartDate: monthStartDate,
+      monthEndDate: monthEndDate,
+      overviewStartDate: overviewStartDate,
+      overviewEndDate: overviewEndDate,
     );
   }
 
@@ -439,13 +643,55 @@ class AttendanceSectionData {
     final att = (json['attendance'] as Map<String, dynamic>?) ?? const {};
     final hifzRaw = json['hifz_attendance'];
     final schoolRaw = json['school_attendance'];
+    final recentAllRaw = json['recent_attendance'];
+    final recentHifzRaw = json['recent_hifz_attendance'];
+    final recentSchoolRaw = json['recent_school_attendance'];
+
+    final todayDate = _cleanString(json['today']);
+    final monthStartDate = _cleanString(json['month_start_date']);
+    final monthEndDate = _cleanString(json['month_end_date']);
+    final overviewStartDate = _cleanString(json['overview_start_date']);
+    final overviewEndDate = _cleanString(json['overview_end_date']);
+
+    final recentAll = recentAllRaw is Map<String, dynamic>
+        ? AttendanceSectionData.fromSummaryJson(recentAllRaw)
+        : null;
+    final recentHifz = recentHifzRaw is Map<String, dynamic>
+        ? AttendanceSectionData.fromSummaryJson(recentHifzRaw)
+        : null;
+    final recentSchool = recentSchoolRaw is Map<String, dynamic>
+        ? AttendanceSectionData.fromSummaryJson(recentSchoolRaw)
+        : null;
+
     return AttendanceSectionData.fromSummaryJson(
       att,
+      recentSummary: recentAll,
+      todayDate: todayDate,
+      monthStartDate: monthStartDate,
+      monthEndDate: monthEndDate,
+      overviewStartDate: overviewStartDate,
+      overviewEndDate: overviewEndDate,
       hifzAttendance: hifzRaw is Map<String, dynamic>
-          ? AttendanceSectionData.fromSummaryJson(hifzRaw)
+          ? AttendanceSectionData.fromSummaryJson(
+              hifzRaw,
+              recentSummary: recentHifz,
+              todayDate: todayDate,
+              monthStartDate: monthStartDate,
+              monthEndDate: monthEndDate,
+              overviewStartDate: overviewStartDate,
+              overviewEndDate: overviewEndDate,
+            )
           : null,
       schoolAttendance: schoolRaw is Map<String, dynamic>
-          ? AttendanceSectionData.fromSummaryJson(schoolRaw)
+          ? AttendanceSectionData.fromSummaryJson(
+              schoolRaw,
+              recentSummary: recentSchool,
+              todayDate: todayDate,
+              monthStartDate: monthStartDate,
+              monthEndDate: monthEndDate,
+              overviewStartDate: overviewStartDate,
+              overviewEndDate: overviewEndDate,
+            )
           : null,
     );
   }
