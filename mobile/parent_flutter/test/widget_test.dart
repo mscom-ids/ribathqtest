@@ -1,6 +1,8 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ribath_parent/models/parent_models.dart';
 import 'package:ribath_parent/utils/hifz_formatter.dart';
+import 'package:ribath_parent/widgets/badge_widgets.dart';
 import 'package:ribath_parent/widgets/status_widgets.dart';
 
 void main() {
@@ -156,5 +158,46 @@ void main() {
     });
     expect(lateLeave.statusLabel, 'RETURNED (LATE)');
     expect(lateLeave.returnStatus, 'late');
+  });
+
+  testWidgets('StudentBadgesSection keeps compact height on tablet width',
+      (WidgetTester tester) async {
+    final badges = List.generate(
+      4,
+      (i) => StudentBadge(
+        id: 'top10-2026-0${9 - i}',
+        category: 'top_10',
+        style: i == 0 ? 'emerald_gold' : 'navy_gold',
+        ribbon: i == 0 ? 'A++' : 'TOP 10',
+        shortLabel: 'Top 10\nMonth $i',
+        title: 'Badge $i',
+        subtitle: null,
+        description: 'Description $i',
+        awardedOn: '2026-10-05',
+        awardedLabel: '05 Oct 2026',
+        icon: 'trophy',
+      ),
+    );
+
+    tester.view.physicalSize = const Size(1200, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Padding(
+            padding: const EdgeInsets.all(16),
+            child: StudentBadgesSection(badges: badges),
+          ),
+        ),
+      ),
+    );
+
+    final box = tester.renderObject<RenderBox>(find.byType(StudentBadgesSection));
+    expect(box.size.height, lessThan(240));
   });
 }

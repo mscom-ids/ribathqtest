@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../services/api_client.dart';
@@ -184,76 +185,78 @@ class _ProfileTabState extends State<ProfileTab> {
               ],
             ),
           ),
-          const SizedBox(height: 14),
-          SectionCard(
-            title: 'Speed, Offline Cache & FCM Alerts',
-            trailing: IconButton(
-              onPressed: _pinging ? null : _runLatencyPing,
-              icon: _pinging
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.speed_rounded),
-              tooltip: 'Test Server Latency',
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _InfoRow('Backend Endpoint', widget.apiClient.baseUrl),
-                ValueListenableBuilder<String>(
-                  valueListenable: widget.realtimeService.connectionStatus,
-                  builder: (_, status, __) => _InfoRow(
-                    'Real-Time Live Sync',
-                    status,
-                  ),
-                ),
-                _InfoRow(
-                  'Push Alerts (FCM)',
-                  widget.pushService.statusMessage,
-                ),
-                ValueListenableBuilder<String?>(
-                  valueListenable: widget.pushService.currentToken,
-                  builder: (_, token, __) => _InfoRow(
-                    'Device Push Token',
-                    token == null || token.isEmpty
-                        ? 'Not registered yet'
-                        : '...${token.substring(token.length > 12 ? token.length - 12 : 0)}',
-                  ),
-                ),
-                if (_pingResult != null) ...[
-                  const Divider(height: 20),
-                  _InfoRow('Total App <-> Server RTT',
-                      '${_pingResult!.clientRoundTripMs} ms'),
-                  _InfoRow('Server <-> Postgres Latency',
-                      '${_pingResult!.dbLatencyMs ?? '-'} ms'),
-                  _InfoRow(
-                    'Server FCM Ready',
-                    _pingResult!.fcmConfigured
-                        ? 'Configured'
-                        : 'Pending key (${_pingResult!.fcmReason ?? ''})',
-                  ),
-                ],
-                if (_pingError != null) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    _pingError!,
-                    style: const TextStyle(
-                      color: Color(0xFF9E1F28),
-                      fontSize: 12,
+          if (!kReleaseMode) ...[
+            const SizedBox(height: 14),
+            SectionCard(
+              title: 'Speed, Offline Cache & FCM Alerts',
+              trailing: IconButton(
+                onPressed: _pinging ? null : _runLatencyPing,
+                icon: _pinging
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.speed_rounded),
+                tooltip: 'Test Server Latency',
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _InfoRow('Backend Endpoint', widget.apiClient.baseUrl),
+                  ValueListenableBuilder<String>(
+                    valueListenable: widget.realtimeService.connectionStatus,
+                    builder: (_, status, __) => _InfoRow(
+                      'Real-Time Live Sync',
+                      status,
                     ),
                   ),
+                  _InfoRow(
+                    'Push Alerts (FCM)',
+                    widget.pushService.statusMessage,
+                  ),
+                  ValueListenableBuilder<String?>(
+                    valueListenable: widget.pushService.currentToken,
+                    builder: (_, token, __) => _InfoRow(
+                      'Device Push Token',
+                      token == null || token.isEmpty
+                          ? 'Not registered yet'
+                          : '...${token.substring(token.length > 12 ? token.length - 12 : 0)}',
+                    ),
+                  ),
+                  if (_pingResult != null) ...[
+                    const Divider(height: 20),
+                    _InfoRow('Total App <-> Server RTT',
+                        '${_pingResult!.clientRoundTripMs} ms'),
+                    _InfoRow('Server <-> Postgres Latency',
+                        '${_pingResult!.dbLatencyMs ?? '-'} ms'),
+                    _InfoRow(
+                      'Server FCM Ready',
+                      _pingResult!.fcmConfigured
+                          ? 'Configured'
+                          : 'Pending key (${_pingResult!.fcmReason ?? ''})',
+                    ),
+                  ],
+                  if (_pingError != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      _pingError!,
+                      style: const TextStyle(
+                        color: Color(0xFF9E1F28),
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    onPressed: _pinging ? null : _runLatencyPing,
+                    icon: const Icon(Icons.network_ping_rounded),
+                    label: const Text('Measure Live Latency'),
+                  ),
                 ],
-                const SizedBox(height: 10),
-                OutlinedButton.icon(
-                  onPressed: _pinging ? null : _runLatencyPing,
-                  icon: const Icon(Icons.network_ping_rounded),
-                  label: const Text('Measure Live Latency'),
-                ),
-              ],
+              ),
             ),
-          ),
+          ],
           const SizedBox(height: 18),
           OutlinedButton.icon(
             onPressed: () async {

@@ -25,9 +25,11 @@ class _StudentBadgesSectionState extends State<StudentBadgesSection> {
   @override
   Widget build(BuildContext context) {
     final badges = widget.badges;
-    final showToggle = badges.length > 6;
-    final visible =
-        (_expanded || !showToggle) ? badges : badges.take(6).toList();
+    final collapseLimit = MediaQuery.sizeOf(context).width >= 600 ? 10 : 6;
+    final showToggle = badges.length > collapseLimit;
+    final visible = (_expanded || !showToggle)
+        ? badges
+        : badges.take(collapseLimit).toList();
     final remaining = badges.length - visible.length;
 
     return Container(
@@ -38,6 +40,7 @@ class _StudentBadgesSectionState extends State<StudentBadgesSection> {
         border: Border.all(color: AppColors.border),
       ),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
@@ -105,24 +108,51 @@ class _StudentBadgesSectionState extends State<StudentBadgesSection> {
               ),
             )
           else ...[
-            GridView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 3,
-                mainAxisSpacing: 12,
-                crossAxisSpacing: 10,
-                childAspectRatio: 0.88,
-              ),
-              itemCount: visible.length,
-              itemBuilder: (context, index) {
-                final badge = visible[index];
-                return InkWell(
-                  onTap: () => showBadgeDetailDialog(context, badge),
-                  borderRadius: BorderRadius.circular(12),
-                  child: Center(
-                    child: HexBadgeCrest(badge: badge, width: 96),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final availableWidth = constraints.maxWidth;
+                if (availableWidth >= 460) {
+                  return Align(
+                    alignment: Alignment.centerLeft,
+                    child: Wrap(
+                      spacing: 14,
+                      runSpacing: 12,
+                      children: visible.map((badge) {
+                        return InkWell(
+                          onTap: () => showBadgeDetailDialog(context, badge),
+                          borderRadius: BorderRadius.circular(12),
+                          child: Padding(
+                            padding: const EdgeInsets.all(4),
+                            child: HexBadgeCrest(badge: badge, width: 96),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  );
+                }
+                final cellBadgeWidth = math.min(
+                    96.0, math.max(72.0, ((availableWidth - 20) / 3) - 4));
+                final rowHeight = cellBadgeWidth * 1.12 + 10;
+                return GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 3,
+                    mainAxisSpacing: 10,
+                    crossAxisSpacing: 10,
+                    mainAxisExtent: rowHeight,
                   ),
+                  itemCount: visible.length,
+                  itemBuilder: (context, index) {
+                    final badge = visible[index];
+                    return InkWell(
+                      onTap: () => showBadgeDetailDialog(context, badge),
+                      borderRadius: BorderRadius.circular(12),
+                      child: Center(
+                        child: HexBadgeCrest(badge: badge, width: cellBadgeWidth),
+                      ),
+                    );
+                  },
                 );
               },
             ),
