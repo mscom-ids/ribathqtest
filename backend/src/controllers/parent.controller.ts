@@ -94,7 +94,8 @@ function groupAttendanceSessions(sessions: AttendanceSessionSummary[] = []) {
 
     sessions.forEach((session) => {
         const label = formatSessionName(session.session);
-        const key = label.toLowerCase();
+        const classType = String(session.class_type || 'hifz').toLowerCase();
+        const key = `${classType}::${label.toLowerCase()}`;
         const existing = grouped.get(key);
 
         if (!existing) {
@@ -102,6 +103,7 @@ function groupAttendanceSessions(sessions: AttendanceSessionSummary[] = []) {
                 ...session,
                 schedule_id: key,
                 session: label,
+                class_type: classType,
             });
             return;
         }
@@ -136,6 +138,13 @@ function withGroupedAttendanceSessions(summary: StudentAttendanceSummary | null 
             ? `${attendedClasses} attended, ${notAttendedClasses} not attended, ${summary.lateClasses || 0} late (included in attended), ${summary.pendingClasses || 0} unconfirmed`
             : '-',
         sessions: groupAttendanceSessions(summary.sessions),
+        daily: (summary.daily || []).map((day) => ({
+            ...day,
+            sessions: (day.sessions || []).map((item) => ({
+                ...item,
+                session: formatSessionName(item.session),
+            })),
+        })),
     };
 }
 
@@ -795,7 +804,14 @@ export const getParentDashboard = async (req: Request, res: Response) => {
                 exams: groupedExams,
             });
         }
-        if (view === 'attendance') return res.json({ ...envelope, attendance: withGroupedAttendanceSessions(attendance?.all) });
+        if (view === 'attendance') {
+            return res.json({
+                ...envelope,
+                attendance: withGroupedAttendanceSessions(attendance?.all),
+                hifz_attendance: withGroupedAttendanceSessions(attendance?.hifz),
+                school_attendance: withGroupedAttendanceSessions(attendance?.school),
+            });
+        }
         if (view === 'exams') return res.json({ ...envelope, exams: groupedExams });
 
         const monthLogs = monthLogsResult?.rows ?? [];
@@ -866,6 +882,7 @@ export const getParentDashboard = async (req: Request, res: Response) => {
             children,
             attendance: withGroupedAttendanceSessions(attendance?.all),
             hifz_attendance: withGroupedAttendanceSessions(attendance?.hifz),
+            school_attendance: withGroupedAttendanceSessions(attendance?.school),
             hifz_report: hifzReport,
             class_rank: marks.class_rank,
             leave_days: leaveResult?.leave_days ?? null,

@@ -94,8 +94,13 @@ function signGuardianToken(guardian: { id: string; name: string; session_version
 
 function normalizeDob(rawDob: unknown): string {
   const text = String(rawDob || '').trim();
-  const slashMatch = text.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-  const iso = slashMatch ? `${slashMatch[3]}-${slashMatch[2]}-${slashMatch[1]}` : text;
+  const slashMatch = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  const compactMatch = !slashMatch ? text.match(/^(\d{2})(\d{2})(\d{4})$/) : null;
+  const iso = slashMatch
+    ? `${slashMatch[3]}-${slashMatch[2].padStart(2, '0')}-${slashMatch[1].padStart(2, '0')}`
+    : compactMatch
+      ? `${compactMatch[3]}-${compactMatch[2]}-${compactMatch[1]}`
+      : text;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
     throw new ParentMobileError(400, 'Date of birth must be in DD/MM/YYYY format');
   }

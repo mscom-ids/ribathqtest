@@ -223,8 +223,105 @@ class AssessmentData {
   }
 }
 
+class AttendanceDailySession {
+  final String session;
+  final String classType;
+  final String? startTime;
+  final String status;
+
+  AttendanceDailySession({
+    required this.session,
+    required this.classType,
+    this.startTime,
+    required this.status,
+  });
+
+  String get statusLabel {
+    switch (status.toLowerCase()) {
+      case 'present':
+        return 'Present';
+      case 'late':
+        return 'Late';
+      case 'absent':
+        return 'Absent';
+      case 'outside':
+        return 'Outside';
+      case 'leave':
+        return 'Leave';
+      case 'cancelled':
+        return 'Cancelled';
+      default:
+        return 'Pending';
+    }
+  }
+
+  factory AttendanceDailySession.fromJson(Map<String, dynamic> json) {
+    return AttendanceDailySession(
+      session: (json['session'] ?? 'Session').toString(),
+      classType: (json['class_type'] ?? 'hifz').toString(),
+      startTime: json['start_time']?.toString(),
+      status: (json['status'] ?? 'pending').toString().toLowerCase(),
+    );
+  }
+}
+
+class AttendanceDailyDay {
+  final String date;
+  final int effectiveTotal;
+  final int attended;
+  final int notAttended;
+  final int pending;
+  final int present;
+  final int late;
+  final int absent;
+  final int leave;
+  final int cancelled;
+  final List<AttendanceDailySession> sessions;
+
+  AttendanceDailyDay({
+    required this.date,
+    required this.effectiveTotal,
+    required this.attended,
+    required this.notAttended,
+    required this.pending,
+    required this.present,
+    required this.late,
+    required this.absent,
+    required this.leave,
+    required this.cancelled,
+    required this.sessions,
+  });
+
+  String get formattedDate {
+    final parsed = DateTime.tryParse(date);
+    if (parsed == null) return date;
+    return DateFormat('dd MMM yyyy • Eee').format(parsed);
+  }
+
+  factory AttendanceDailyDay.fromJson(Map<String, dynamic> json) {
+    final rawSessions = (json['sessions'] as List<dynamic>?) ?? const [];
+    return AttendanceDailyDay(
+      date: (json['date'] ?? '').toString(),
+      effectiveTotal: _asInt(json['effective_total']) ?? 0,
+      attended: _asInt(json['attended']) ?? 0,
+      notAttended: _asInt(json['not_attended']) ?? 0,
+      pending: _asInt(json['pending']) ?? 0,
+      present: _asInt(json['present']) ?? 0,
+      late: _asInt(json['late']) ?? 0,
+      absent: _asInt(json['absent']) ?? 0,
+      leave: _asInt(json['leave']) ?? 0,
+      cancelled: _asInt(json['cancelled']) ?? 0,
+      sessions: rawSessions
+          .whereType<Map<String, dynamic>>()
+          .map(AttendanceDailySession.fromJson)
+          .toList(),
+    );
+  }
+}
+
 class AttendanceSessionRow {
   final String session;
+  final String classType;
   final int effectiveTotal;
   final int attended;
   final int notAttended;
@@ -236,6 +333,7 @@ class AttendanceSessionRow {
 
   AttendanceSessionRow({
     required this.session,
+    this.classType = 'hifz',
     required this.effectiveTotal,
     required this.attended,
     required this.notAttended,
@@ -249,6 +347,7 @@ class AttendanceSessionRow {
   factory AttendanceSessionRow.fromJson(Map<String, dynamic> json) {
     return AttendanceSessionRow(
       session: (json['session'] ?? 'Session').toString(),
+      classType: (json['class_type'] ?? 'hifz').toString(),
       effectiveTotal: _asInt(json['effective_total']) ?? 0,
       attended: _asInt(json['attended']) ?? 0,
       notAttended: _asInt(json['not_attended']) ?? 0,
@@ -274,6 +373,9 @@ class AttendanceSectionData {
   final int leaveClasses;
   final String attendanceLabel;
   final List<AttendanceSessionRow> sessions;
+  final List<AttendanceDailyDay> daily;
+  final AttendanceSectionData? hifzAttendance;
+  final AttendanceSectionData? schoolAttendance;
 
   AttendanceSectionData({
     required this.plannedClasses,
@@ -288,14 +390,24 @@ class AttendanceSectionData {
     required this.leaveClasses,
     required this.attendanceLabel,
     required this.sessions,
+    this.daily = const [],
+    this.hifzAttendance,
+    this.schoolAttendance,
   });
 
   double get percentage =>
       effectiveClasses > 0 ? (attendedClasses / effectiveClasses) * 100 : 0;
 
-  factory AttendanceSectionData.fromJson(Map<String, dynamic> json) {
-    final att = (json['attendance'] as Map<String, dynamic>?) ?? const {};
+  bool get hasAnyActivity =>
+      plannedClasses > 0 || sessions.isNotEmpty || daily.isNotEmpty;
+
+  factory AttendanceSectionData.fromSummaryJson(
+    Map<String, dynamic> att, {
+    AttendanceSectionData? hifzAttendance,
+    AttendanceSectionData? schoolAttendance,
+  }) {
     final rawSessions = (att['sessions'] as List<dynamic>?) ?? const [];
+    final rawDaily = (att['daily'] as List<dynamic>?) ?? const [];
     return AttendanceSectionData(
       plannedClasses: _asInt(att['plannedClasses']) ?? 0,
       cancelledClasses: _asInt(att['cancelledClasses']) ?? 0,
@@ -314,6 +426,27 @@ class AttendanceSectionData {
           .whereType<Map<String, dynamic>>()
           .map(AttendanceSessionRow.fromJson)
           .toList(),
+      daily: rawDaily
+          .whereType<Map<String, dynamic>>()
+          .map(AttendanceDailyDay.fromJson)
+          .toList(),
+      hifzAttendance: hifzAttendance,
+      schoolAttendance: schoolAttendance,
+    );
+  }
+
+  factory AttendanceSectionData.fromJson(Map<String, dynamic> json) {
+    final att = (json['attendance'] as Map<String, dynamic>?) ?? const {};
+    final hifzRaw = json['hifz_attendance'];
+    final schoolRaw = json['school_attendance'];
+    return AttendanceSectionData.fromSummaryJson(
+      att,
+      hifzAttendance: hifzRaw is Map<String, dynamic>
+          ? AttendanceSectionData.fromSummaryJson(hifzRaw)
+          : null,
+      schoolAttendance: schoolRaw is Map<String, dynamic>
+          ? AttendanceSectionData.fromSummaryJson(schoolRaw)
+          : null,
     );
   }
 }

@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ribath_parent/models/parent_models.dart';
+import 'package:ribath_parent/screens/login_screen.dart';
 import 'package:ribath_parent/utils/hifz_formatter.dart';
 import 'package:ribath_parent/widgets/badge_widgets.dart';
+import 'package:ribath_parent/widgets/leave_widgets.dart';
 import 'package:ribath_parent/widgets/status_widgets.dart';
 
 void main() {
@@ -199,5 +201,133 @@ void main() {
 
     final box = tester.renderObject<RenderBox>(find.byType(StudentBadgesSection));
     expect(box.size.height, lessThan(240));
+  });
+
+  test('DobTextInputFormatter inserts slashes automatically and supports manual slashes', () {
+    final formatter = DobTextInputFormatter();
+    TextEditingValue step(String oldText, String newText) {
+      return formatter.formatEditUpdate(
+        TextEditingValue(
+          text: oldText,
+          selection: TextSelection.collapsed(offset: oldText.length),
+        ),
+        TextEditingValue(
+          text: newText,
+          selection: TextSelection.collapsed(offset: newText.length),
+        ),
+      );
+    }
+
+    expect(step('02', '021').text, '02/1');
+    expect(step('02/11', '02/112').text, '02/11/2');
+    expect(step('02', '02/').text, '02/');
+    expect(step('02/', '02//').text, '02/');
+    expect(step('2', '2/').text, '02/');
+    expect(step('', '10102015').text, '10/10/2015');
+    expect(step('02/1', '02/').text, '02/');
+    expect(step('02/', '02').text, '02');
+    expect(normalizeDobInput('10102015'), '10/10/2015');
+    expect(normalizeDobInput('2/5/2015'), '02/05/2015');
+  });
+
+  test('AttendanceSectionData parses daily logs and hifz/school splits', () {
+    final parsed = AttendanceSectionData.fromJson({
+      'attendance': {
+        'plannedClasses': 2,
+        'effectiveClasses': 2,
+        'attendedClasses': 2,
+        'notAttendedClasses': 0,
+        'lateClasses': 1,
+        'sessions': [
+          {
+            'session': 'Hifz Class 1',
+            'class_type': 'hifz',
+            'effective_total': 2,
+            'attended': 2,
+            'not_attended': 0,
+            'late': 1,
+          }
+        ],
+        'daily': [
+          {
+            'date': '2026-12-05',
+            'effective_total': 2,
+            'attended': 2,
+            'not_attended': 0,
+            'late': 1,
+            'sessions': [
+              {
+                'session': 'Hifz Class 1',
+                'class_type': 'hifz',
+                'status': 'present',
+              },
+              {
+                'session': 'Hifz Class 2',
+                'class_type': 'hifz',
+                'status': 'late',
+              },
+            ],
+          }
+        ],
+      },
+      'hifz_attendance': {
+        'plannedClasses': 2,
+        'effectiveClasses': 2,
+        'attendedClasses': 2,
+        'sessions': [],
+        'daily': [],
+      },
+      'school_attendance': {
+        'plannedClasses': 0,
+        'effectiveClasses': 0,
+        'attendedClasses': 0,
+        'sessions': [],
+        'daily': [],
+      },
+    });
+
+    expect(parsed.daily.length, 1);
+    expect(parsed.daily.first.sessions.length, 2);
+    expect(parsed.daily.first.sessions[1].statusLabel, 'Late');
+    expect(parsed.hifzAttendance?.effectiveClasses, 2);
+    expect(parsed.schoolAttendance?.hasAnyActivity, false);
+  });
+
+  testWidgets('showColumnTimePicker selects hour, minute and AM/PM',
+      (WidgetTester tester) async {
+    TimeOfDay? picked;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                onPressed: () async {
+                  picked = await showColumnTimePicker(
+                    context: context,
+                    initialTime: const TimeOfDay(hour: 9, minute: 0),
+                  );
+                },
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Select Time'), findsOneWidget);
+    await tester.tap(find.text('PM'));
+    await tester.tap(find.text('05').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+
+    expect(picked, isNotNull);
+    expect(picked!.hour, 21);
+    expect(picked!.minute, 5);
   });
 }

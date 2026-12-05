@@ -13,9 +13,42 @@ type StudentForAttendanceReport = {
     group_ids?: any[] | null;
 };
 
+export type AttendanceDailySessionStatus =
+    | 'present'
+    | 'late'
+    | 'absent'
+    | 'outside'
+    | 'leave'
+    | 'pending'
+    | 'cancelled';
+
+export type AttendanceDailySessionItem = {
+    schedule_id: string;
+    session: string;
+    class_type: string;
+    start_time?: string | null;
+    end_time?: string | null;
+    status: AttendanceDailySessionStatus;
+};
+
+export type AttendanceDailyDay = {
+    date: string;
+    effective_total: number;
+    attended: number;
+    not_attended: number;
+    pending: number;
+    present: number;
+    late: number;
+    absent: number;
+    leave: number;
+    cancelled: number;
+    sessions: AttendanceDailySessionItem[];
+};
+
 export type AttendanceSessionSummary = {
     schedule_id: string;
     session: string;
+    class_type?: string;
     planned: number;
     cancelled: number;
     effective_total: number;
@@ -45,6 +78,7 @@ export type StudentAttendanceSummary = {
     leaveClasses: number;
     attendanceLabel: string;
     sessions: AttendanceSessionSummary[];
+    daily?: AttendanceDailyDay[];
 };
 
 const emptySummary = (): StudentAttendanceSummary => ({
@@ -63,7 +97,13 @@ const emptySummary = (): StudentAttendanceSummary => ({
     leaveClasses: 0,
     attendanceLabel: '-',
     sessions: [],
+    daily: [],
 });
+
+function normalizeAttendanceClassType(value: any): string {
+    const raw = String(value || 'hifz').trim().toLowerCase();
+    return raw === 'madrassa' ? 'madrasa' : raw || 'hifz';
+}
 
 const INDIA_TIMEZONE = 'Asia/Kolkata';
 const indiaDateFormatter = new Intl.DateTimeFormat('en-CA', {
@@ -394,6 +434,33 @@ function summarizeAttendance(
     ]));
     const effectiveSessionsByStudentDate = new Map<string, Map<string, number>>();
     const sessionByStudentSchedule = new Map<string, AttendanceSessionSummary>();
+    const dailyByStudent = new Map<string, Map<string, AttendanceDailyDay>>();
+
+    const getOrCreateDailyDay = (studentId: string, dateKey: string): AttendanceDailyDay => {
+        let map = dailyByStudent.get(studentId);
+        if (!map) {
+            map = new Map<string, AttendanceDailyDay>();
+            dailyByStudent.set(studentId, map);
+        }
+        let dayRow = map.get(dateKey);
+        if (!dayRow) {
+            dayRow = {
+                date: dateKey,
+                effective_total: 0,
+                attended: 0,
+                not_attended: 0,
+                pending: 0,
+                present: 0,
+                late: 0,
+                absent: 0,
+                leave: 0,
+                cancelled: 0,
+                sessions: [],
+            };
+            map.set(dateKey, dayRow);
+        }
+        return dayRow;
+    };
 
     for (const dateStr of dateRange(startDate, endDate)) {
         const day = dayOfWeekFromDateKey(dateStr);
@@ -429,13 +496,16 @@ function summarizeAttendance(
                 }
 
                 const summary = summaries.get(studentId) || emptySummary();
+                const classType = normalizeAttendanceClassType(schedule.class_type);
+                const sessionName = schedule.name || `${schedule.class_type || 'Class'} Session`;
                 const sessionKey = String(schedule.id);
                 const studentSessionKey = `${studentId}|${sessionKey}`;
                 let session = sessionByStudentSchedule.get(studentSessionKey);
                 if (!session) {
                     session = {
                         schedule_id: sessionKey,
-                        session: schedule.name || `${schedule.class_type || 'Class'} Session`,
+                        session: sessionName,
+                        class_type: classType,
                         planned: 0,
                         cancelled: 0,
                         effective_total: 0,
@@ -462,9 +532,19 @@ function summarizeAttendance(
                     .some(row => isStandardCancelled(row, standard, student.adm_no));
                 const institutionalCancellation = explicitlyCancelled ? null
                     : institutionalLeaveCancellationForStudent(schedule, student, dateStr, data.institutionalLeaves);
+                const dailyDay = getOrCreateDailyDay(studentId, dateStr);
                 if (explicitlyCancelled || isStandardCancelled(institutionalCancellation, standard, student.adm_no)) {
                     summary.cancelledClasses += 1;
                     session.cancelled += 1;
+                    dailyDay.cancelled += 1;
+                    dailyDay.sessions.push({
+                        schedule_id: sessionKey,
+                        session: sessionName,
+                        class_type: classType,
+                        start_time: schedule.start_time ? String(schedule.start_time).slice(0, 8) : null,
+                        end_time: schedule.end_time ? String(schedule.end_time).slice(0, 8) : null,
+                        status: 'cancelled',
+                    });
                     summaries.set(studentId, summary);
                     continue;
                 }
@@ -475,6 +555,7 @@ function summarizeAttendance(
                 summary.effectiveClasses += 1;
                 session.effective_total += 1;
                 session.total += 1;
+                dailyDay.effective_total += 1;
 
                 if (!effectiveSessionsByStudentDate.has(studentId)) {
                     effectiveSessionsByStudentDate.set(studentId, new Map<string, number>());
@@ -482,12 +563,16 @@ function summarizeAttendance(
                 const dailyCounts = effectiveSessionsByStudentDate.get(studentId)!;
                 dailyCounts.set(dateStr, (dailyCounts.get(dateStr) || 0) + 1);
 
+                let dailyStatus: AttendanceDailySessionStatus = 'pending';
                 if (status === 'present') {
                     summary.presentClasses += 1;
                     summary.attendedClasses += 1;
                     summary.weightedAttendedClasses += 1;
                     session.present += 1;
                     session.attended += 1;
+                    dailyDay.present += 1;
+                    dailyDay.attended += 1;
+                    dailyStatus = 'present';
                 } else if (status === 'late') {
                     // A "late" mark earns only half the attendance point of a
                     // full "present" mark; still counted as attended for the
@@ -497,20 +582,40 @@ function summarizeAttendance(
                     summary.weightedAttendedClasses += 0.5;
                     session.late += 1;
                     session.attended += 1;
+                    dailyDay.late += 1;
+                    dailyDay.attended += 1;
+                    dailyStatus = 'late';
                 } else if (status === 'absent' || status === 'outside') {
                     summary.absentClasses += 1;
                     summary.notAttendedClasses += 1;
                     session.absent += 1;
                     session.not_attended += 1;
+                    dailyDay.absent += 1;
+                    dailyDay.not_attended += 1;
+                    dailyStatus = status === 'outside' ? 'outside' : 'absent';
                 } else if (status === 'leave') {
                     summary.leaveClasses += 1;
                     summary.notAttendedClasses += 1;
                     session.leave += 1;
                     session.not_attended += 1;
+                    dailyDay.leave += 1;
+                    dailyDay.not_attended += 1;
+                    dailyStatus = 'leave';
                 } else {
                     summary.pendingClasses += 1;
                     session.pending += 1;
+                    dailyDay.pending += 1;
+                    dailyStatus = 'pending';
                 }
+
+                dailyDay.sessions.push({
+                    schedule_id: sessionKey,
+                    session: sessionName,
+                    class_type: classType,
+                    start_time: schedule.start_time ? String(schedule.start_time).slice(0, 8) : null,
+                    end_time: schedule.end_time ? String(schedule.end_time).slice(0, 8) : null,
+                    status: dailyStatus,
+                });
 
                 summaries.set(studentId, summary);
             }
@@ -530,6 +635,18 @@ function summarizeAttendance(
         );
         summary.pointClassDays = Object.values(summary.pointDayWeights)
             .reduce((total, weight) => total + weight, 0);
+        const studentDailyMap = dailyByStudent.get(studentId);
+        summary.daily = studentDailyMap
+            ? Array.from(studentDailyMap.values())
+                .map(dayRow => ({
+                    ...dayRow,
+                    sessions: [...dayRow.sessions].sort((a, b) =>
+                        String(a.start_time || '').localeCompare(String(b.start_time || '')) ||
+                        a.session.localeCompare(b.session)
+                    ),
+                }))
+                .sort((a, b) => b.date.localeCompare(a.date))
+            : [];
     });
 
     return summaries;
@@ -546,7 +663,7 @@ async function getCachedAttendanceSummaries(
     if (students.length === 0) return new Map<string, StudentAttendanceSummary>();
 
     return cachedResult(
-        makeCacheKey('attendance:student-summaries:v4', {
+        makeCacheKey('attendance:student-summaries:v5', {
             startDate,
             endDate,
             classType: classType || 'all',
@@ -582,7 +699,7 @@ export async function getParentAttendanceSummaries(
     let data: ReturnType<typeof readAttendanceData> | undefined;
     const readData = () => data ??= readAttendanceData(db, [student.adm_no], startDate, endDate, undefined, academicYearId);
     const hifzStudent = { ...student, standard: hifzStandard, attendance_standard: hifzStandard };
-    const [all, hifz] = await Promise.all([
+    const [all, hifz, school] = await Promise.all([
         getCachedAttendanceSummaries([student], startDate, endDate, undefined, academicYearId, readData),
         getCachedAttendanceSummaries([hifzStudent], startDate, endDate, 'hifz', academicYearId, async () => {
             const attendance = await readData();
@@ -591,8 +708,15 @@ export async function getParentAttendanceSummaries(
                 schedules: attendance.schedules.filter(schedule => String(schedule.class_type).toLowerCase() === 'hifz'),
             };
         }),
+        getCachedAttendanceSummaries([student], startDate, endDate, 'school', academicYearId, async () => {
+            const attendance = await readData();
+            return {
+                ...attendance,
+                schedules: attendance.schedules.filter(schedule => String(schedule.class_type).toLowerCase() === 'school'),
+            };
+        }),
     ]);
-    return { all: all.get(student.adm_no), hifz: hifz.get(student.adm_no) };
+    return { all: all.get(student.adm_no), hifz: hifz.get(student.adm_no), school: school.get(student.adm_no) };
 }
 
 export async function getMonthlyHifzAttendanceSummaries(

@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../models/parent_models.dart';
@@ -7,6 +8,97 @@ import '../services/api_client.dart';
 import '../services/parent_repository.dart';
 import '../services/push_notification_service.dart';
 import '../widgets/status_widgets.dart';
+
+String normalizeDobInput(String raw) {
+  final trimmed = raw.trim();
+  final digits = trimmed.replaceAll(RegExp(r'\D'), '');
+  if (!trimmed.contains('/') && digits.length == 8) {
+    return '${digits.substring(0, 2)}/${digits.substring(2, 4)}/${digits.substring(4, 8)}';
+  }
+  final slashMatch = RegExp(r'^(\d{1,2})/(\d{1,2})/(\d{4})$').firstMatch(trimmed);
+  if (slashMatch != null) {
+    final d = slashMatch.group(1)!.padLeft(2, '0');
+    final m = slashMatch.group(2)!.padLeft(2, '0');
+    final y = slashMatch.group(3)!;
+    return '$d/$m/$y';
+  }
+  return trimmed;
+}
+
+class DobTextInputFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final rawNew = newValue.text;
+    final isDeleting = rawNew.length < oldValue.text.length;
+    final cleaned = rawNew.replaceAll(RegExp(r'[^0-9/]'), '');
+
+    if (isDeleting) {
+      final clamped = cleaned.length > 10 ? cleaned.substring(0, 10) : cleaned;
+      final offset = newValue.selection.baseOffset.clamp(0, clamped.length);
+      return TextEditingValue(
+        text: clamped,
+        selection: TextSelection.collapsed(offset: offset),
+      );
+    }
+
+    final digits = cleaned.replaceAll('/', '');
+    final limitedDigits = digits.length > 8 ? digits.substring(0, 8) : digits;
+
+    final endsWithSlash = cleaned.endsWith('/');
+    final newlyTypedSlash = endsWithSlash && !oldValue.text.endsWith('/');
+    if (endsWithSlash && limitedDigits.isNotEmpty) {
+      if (newlyTypedSlash && limitedDigits.length == 1) {
+        final formatted = '0$limitedDigits/';
+        return TextEditingValue(
+          text: formatted,
+          selection: TextSelection.collapsed(offset: formatted.length),
+        );
+      }
+      if (limitedDigits.length == 2 &&
+          (newlyTypedSlash || oldValue.text == '02/' || oldValue.text.endsWith('/'))) {
+        final formatted = '$limitedDigits/';
+        return TextEditingValue(
+          text: formatted,
+          selection: TextSelection.collapsed(offset: formatted.length),
+        );
+      }
+      if (newlyTypedSlash && limitedDigits.length == 3 && oldValue.text.contains('/')) {
+        final d = limitedDigits.substring(0, 2);
+        final m = limitedDigits.substring(2, 3);
+        final formatted = '$d/0$m/';
+        return TextEditingValue(
+          text: formatted,
+          selection: TextSelection.collapsed(offset: formatted.length),
+        );
+      }
+      if (limitedDigits.length == 4) {
+        final d = limitedDigits.substring(0, 2);
+        final m = limitedDigits.substring(2, 4);
+        final formatted = '$d/$m/';
+        return TextEditingValue(
+          text: formatted,
+          selection: TextSelection.collapsed(offset: formatted.length),
+        );
+      }
+    }
+
+    final buf = StringBuffer();
+    for (var i = 0; i < limitedDigits.length; i++) {
+      if (i == 2 || i == 4) {
+        buf.write('/');
+      }
+      buf.write(limitedDigits[i]);
+    }
+    final formatted = buf.toString();
+    return TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: formatted.length),
+    );
+  }
+}
 
 class LoginScreen extends StatefulWidget {
   final ApiClient apiClient;
@@ -102,7 +194,7 @@ class _LoginScreenState extends State<LoginScreen> {
         );
       } else {
         final adm = _admController.text.trim().toUpperCase();
-        final dob = _dobController.text.trim();
+        final dob = normalizeDobInput(_dobController.text);
         if (adm.isEmpty || dob.isEmpty) {
           throw const ApiException(
               'Enter student Admission No and Date of Birth.');
@@ -197,7 +289,9 @@ class _LoginScreenState extends State<LoginScreen> {
                                     ),
                                   ),
                                   Text(
-                                    'Parent Portal • Instant & Offline',
+                                    kReleaseMode
+                                        ? 'Parent Portal'
+                                        : 'Parent Portal • Instant & Offline',
                                     style: TextStyle(
                                       color: Color(0xFFD6EDE7),
                                       fontSize: 12.5,
@@ -208,16 +302,18 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 14),
-                        const Wrap(
-                          spacing: 8,
-                          runSpacing: 6,
-                          children: [
-                            _BadgeChip(label: '0ms Offline Open'),
-                            _BadgeChip(label: 'FCM Live Alerts'),
-                            _BadgeChip(label: 'Leave & Results'),
-                          ],
-                        ),
+                        if (!kReleaseMode) ...[
+                          const SizedBox(height: 14),
+                          const Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: [
+                              _BadgeChip(label: '0ms Offline Open'),
+                              _BadgeChip(label: 'FCM Live Alerts'),
+                              _BadgeChip(label: 'Leave & Results'),
+                            ],
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -270,6 +366,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           TextField(
                             controller: _dobController,
                             keyboardType: TextInputType.datetime,
+                            inputFormatters: [DobTextInputFormatter()],
                             onSubmitted: (_) => _submit(),
                             decoration: InputDecoration(
                               labelText: 'Date of Birth (DD/MM/YYYY)',

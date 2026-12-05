@@ -202,17 +202,18 @@ Future<void> openOutCampusLeaveSheet(
             );
             if (d == null) return;
             if (!ctx.mounted) return;
-            final t = await showTimePicker(
+            final t = await showColumnTimePicker(
               context: ctx,
               initialTime: TimeOfDay.fromDateTime(start),
             );
+            if (t == null) return;
             setModalState(() {
               start = DateTime(
                 d.year,
                 d.month,
                 d.day,
-                t?.hour ?? start.hour,
-                t?.minute ?? start.minute,
+                t.hour,
+                t.minute,
               );
               if (!end.isAfter(start)) {
                 end = start.add(const Duration(hours: 12));
@@ -229,17 +230,18 @@ Future<void> openOutCampusLeaveSheet(
             );
             if (d == null) return;
             if (!ctx.mounted) return;
-            final t = await showTimePicker(
+            final t = await showColumnTimePicker(
               context: ctx,
               initialTime: TimeOfDay.fromDateTime(end),
             );
+            if (t == null) return;
             setModalState(() {
               end = DateTime(
                 d.year,
                 d.month,
                 d.day,
-                t?.hour ?? end.hour,
-                t?.minute ?? end.minute,
+                t.hour,
+                t.minute,
               );
             });
           }
@@ -337,4 +339,282 @@ Future<void> openOutCampusLeaveSheet(
       );
     },
   );
+}
+
+Future<TimeOfDay?> showColumnTimePicker({
+  required BuildContext context,
+  required TimeOfDay initialTime,
+}) {
+  return showDialog<TimeOfDay>(
+    context: context,
+    builder: (ctx) => _ColumnTimePickerDialog(initialTime: initialTime),
+  );
+}
+
+class _ColumnTimePickerDialog extends StatefulWidget {
+  final TimeOfDay initialTime;
+  const _ColumnTimePickerDialog({required this.initialTime});
+
+  @override
+  State<_ColumnTimePickerDialog> createState() =>
+      _ColumnTimePickerDialogState();
+}
+
+class _ColumnTimePickerDialogState extends State<_ColumnTimePickerDialog> {
+  static const double _itemExtent = 38.0;
+
+  late int _hour12; // 1..12
+  late int _minute; // 0..59
+  late bool _isPm;
+
+  late final ScrollController _hourController;
+  late final ScrollController _minuteController;
+
+  @override
+  void initState() {
+    super.initState();
+    _setFromTimeOfDay(widget.initialTime, scroll: false);
+    _hourController = ScrollController(
+      initialScrollOffset: ((_hour12 - 1) * _itemExtent).clamp(0.0, 9999.0),
+    );
+    _minuteController = ScrollController(
+      initialScrollOffset: (_minute * _itemExtent).clamp(0.0, 9999.0),
+    );
+  }
+
+  @override
+  void dispose() {
+    _hourController.dispose();
+    _minuteController.dispose();
+    super.dispose();
+  }
+
+  void _setFromTimeOfDay(TimeOfDay t, {bool scroll = true}) {
+    final pm = t.hour >= 12;
+    final h12 = t.hourOfPeriod == 0 ? 12 : t.hourOfPeriod;
+    setState(() {
+      _hour12 = h12;
+      _minute = t.minute;
+      _isPm = pm;
+    });
+    if (scroll) {
+      if (_hourController.hasClients) {
+        _hourController.animateTo(
+          ((h12 - 1) * _itemExtent)
+              .clamp(0.0, _hourController.position.maxScrollExtent),
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+        );
+      }
+      if (_minuteController.hasClients) {
+        _minuteController.animateTo(
+          (t.minute * _itemExtent)
+              .clamp(0.0, _minuteController.position.maxScrollExtent),
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+        );
+      }
+    }
+  }
+
+  TimeOfDay _toTimeOfDay() {
+    final hour24 = _isPm
+        ? (_hour12 == 12 ? 12 : _hour12 + 12)
+        : (_hour12 == 12 ? 0 : _hour12);
+    return TimeOfDay(hour: hour24, minute: _minute);
+  }
+
+  String _formattedHeader() {
+    final h = _hour12.toString().padLeft(2, '0');
+    final m = _minute.toString().padLeft(2, '0');
+    return '$h:$m ${_isPm ? 'PM' : 'AM'}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.white,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 328),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Select Time',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: AppColors.emeraldSoft,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      _formattedHeader(),
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.emeraldDark,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            SizedBox(
+              height: 236,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: ListView.builder(
+                      controller: _hourController,
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      itemExtent: _itemExtent,
+                      itemCount: 12,
+                      itemBuilder: (context, idx) {
+                        final val = idx + 1;
+                        final selected = val == _hour12;
+                        return _TimeColumnCell(
+                          label: val.toString().padLeft(2, '0'),
+                          selected: selected,
+                          onTap: () => setState(() => _hour12 = val),
+                        );
+                      },
+                    ),
+                  ),
+                  Container(width: 1, color: AppColors.border),
+                  Expanded(
+                    child: ListView.builder(
+                      controller: _minuteController,
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      itemExtent: _itemExtent,
+                      itemCount: 60,
+                      itemBuilder: (context, idx) {
+                        final selected = idx == _minute;
+                        return _TimeColumnCell(
+                          label: idx.toString().padLeft(2, '0'),
+                          selected: selected,
+                          onTap: () => setState(() => _minute = idx),
+                        );
+                      },
+                    ),
+                  ),
+                  Container(width: 1, color: AppColors.border),
+                  SizedBox(
+                    width: 66,
+                    child: ListView(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      children: [
+                        _TimeColumnCell(
+                          label: 'AM',
+                          selected: !_isPm,
+                          onTap: () => setState(() => _isPm = false),
+                        ),
+                        _TimeColumnCell(
+                          label: 'PM',
+                          selected: _isPm,
+                          onTap: () => setState(() => _isPm = true),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 12, 8),
+              child: Row(
+                children: [
+                  TextButton(
+                    onPressed: () =>
+                        _setFromTimeOfDay(TimeOfDay.now(), scroll: true),
+                    child: const Text(
+                      'Now',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.emeraldDark,
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(null),
+                    child: const Text('Cancel'),
+                  ),
+                  const SizedBox(width: 4),
+                  FilledButton(
+                    onPressed: () => Navigator.of(context).pop(_toTimeOfDay()),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.emeraldDark,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 18, vertical: 8),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                    child: const Text('OK'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TimeColumnCell extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _TimeColumnCell({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        height: _ColumnTimePickerDialogState._itemExtent,
+        margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(
+          color: selected ? const Color(0xFFE6F4F0) : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
+            color: selected ? AppColors.emeraldDark : AppColors.textPrimary,
+          ),
+        ),
+      ),
+    );
+  }
 }
