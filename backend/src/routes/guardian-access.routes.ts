@@ -13,8 +13,12 @@ router.use(async (req, res, next) => {
     if (user.token_use || req.headers['x-delegation-token']) {
         return res.status(403).json({ success: false, error: 'School office access is required.' });
     }
-    const staff = await db.query('SELECT role FROM staff WHERE id = $1 AND is_active = true', [user.id]);
-    if (!officeRoles.includes(staff.rows[0]?.role)) {
+    const staff = await db.query(
+        'SELECT role, COALESCE(is_active, true) AS is_active FROM staff WHERE id = $1',
+        [user.id]
+    );
+    const row = staff.rows[0];
+    if (!row || !officeRoles.includes(row.role) || (row.role !== 'admin' && !row.is_active)) {
         return res.status(403).json({ success: false, error: 'School office access is required.' });
     }
     next();
