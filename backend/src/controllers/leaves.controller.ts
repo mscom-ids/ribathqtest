@@ -8,7 +8,7 @@ import { enqueueMovementNotifications } from '../services/student-movement-notif
 import { notifyParentsLeaveMovement } from '../services/parent-push.service';
 import { withInstitutionalExitTiming } from '../utils/institutional-exit-timing';
 
-const ADMIN_LEAVE_ROLES = ['admin', 'principal', 'vice_principal', 'controller'];
+const ADMIN_LEAVE_ROLES = ['admin', 'principal', 'vice_principal'];
 const MENTOR_ROLES = ['staff', 'usthad', 'mentor'];
 let studentCurrentPresenceTableExists: boolean | null = null;
 

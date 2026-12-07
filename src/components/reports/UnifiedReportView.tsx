@@ -40,7 +40,7 @@ export default function UnifiedReportView() {
             const focused = typeof window !== "undefined" && sessionStorage.getItem("mentorFocus") === "1"
             let role = ""
             try { role = (await getUserRole()) ?? "" } catch { /* fall back to mentor roster */ }
-            const isSupervisor = ["admin", "principal", "vice_principal", "controller"].includes(role)
+            const isSupervisor = ["admin", "principal", "vice_principal"].includes(role)
 
             try {
                 const res = isSupervisor && !focused

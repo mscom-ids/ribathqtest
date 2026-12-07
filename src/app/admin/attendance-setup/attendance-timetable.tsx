@@ -56,6 +56,7 @@ type Schedule = {
     start_time: string
     end_time: string
     effective_from?: string | null
+    effective_until?: string | null
     mentor_id?: string | null
     mentor_name?: string | null
     attendance_groups?: AttendanceGroup[] | string
@@ -64,6 +65,8 @@ type Schedule = {
 type Props = {
     academicYearId: string
     refreshVersion?: number
+    lockedDepartment?: Department
+    timetableViewHref?: string | null
 }
 
 function departmentLabel(department: Department) {
@@ -83,6 +86,11 @@ function localDateKey() {
 
 function divisionLabel(division: string) {
     return division === "__none" ? "No division" : division
+}
+
+function invalidateTimetableCaches() {
+    invalidateCache("/attendance/schedules")
+    invalidateCache("/attendance/schedules-for-date")
 }
 
 function parseGroups(value: Schedule["attendance_groups"]): AttendanceGroup[] {
@@ -118,8 +126,10 @@ function formatTime(value: string) {
 
 function formatDate(value?: string | null) {
     if (!value) return "Not set"
-    const dateKey = value.slice(0, 10)
-    const date = new Date(dateKey + "T00:00:00")
+    const raw = String(value)
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(raw)
+        ? new Date(raw + "T00:00:00")
+        : new Date(raw)
     if (Number.isNaN(date.getTime())) return value
     return date.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })
 }
@@ -129,9 +139,9 @@ function standardOrder(value: string) {
     return Number.isFinite(numeric) ? numeric : 999
 }
 
-export function AttendanceTimetable({ academicYearId, refreshVersion = 0 }: Props) {
+export function AttendanceTimetable({ academicYearId, refreshVersion = 0, lockedDepartment, timetableViewHref = "/admin/timetable/view" }: Props) {
     const { toast } = useToast()
-    const [department, setDepartment] = useState<Department>("hifz")
+    const [department, setDepartment] = useState<Department>(lockedDepartment || "hifz")
     const [groups, setGroups] = useState<AttendanceGroup[]>([])
     const [mentors, setMentors] = useState<Mentor[]>([])
     const [schedules, setSchedules] = useState<Schedule[]>([])
@@ -247,6 +257,9 @@ export function AttendanceTimetable({ academicYearId, refreshVersion = 0 }: Prop
     const departmentSchedules = useMemo(
         () => schedules.filter(schedule => {
             const type = schedule.class_type === "madrassa" ? "madrasa" : schedule.class_type
+            const fromKey = schedule.effective_from ? String(schedule.effective_from).slice(0, 10) : ""
+            const untilKey = schedule.effective_until ? String(schedule.effective_until).slice(0, 10) : ""
+            if (fromKey && untilKey && fromKey === untilKey) return false
             return type === department
         }),
         [department, schedules],
@@ -376,7 +389,7 @@ export function AttendanceTimetable({ academicYearId, refreshVersion = 0 }: Prop
                 mentor_id: selectedMentorId,
                 group_ids: groupIds,
             })
-            invalidateCache("/attendance/schedules")
+            invalidateTimetableCaches()
             setCreateOpen(false)
             await loadData()
             await loadSubjects()
@@ -440,7 +453,7 @@ export function AttendanceTimetable({ academicYearId, refreshVersion = 0 }: Prop
                 name: editName.trim(),
                 group_ids: editGroupIds,
             })
-            invalidateCache("/attendance/schedules")
+            invalidateTimetableCaches()
             setEditOpen(false)
             setEditingSchedule(null)
             await loadData()
@@ -460,7 +473,7 @@ export function AttendanceTimetable({ academicYearId, refreshVersion = 0 }: Prop
         if (!window.confirm("Deactivate " + (schedule.name || "this class") + "? Past attendance will be preserved.")) return
         try {
             await api.delete("/attendance/schedules/" + schedule.id)
-            invalidateCache("/attendance/schedules")
+            invalidateTimetableCaches()
             await loadData()
             toast({ title: "Timetable class deactivated" })
         } catch (error) {
@@ -480,7 +493,7 @@ export function AttendanceTimetable({ academicYearId, refreshVersion = 0 }: Prop
                 target_day: Number(copyTargetDay),
                 effective_from: copyEffectiveFrom,
             })
-            invalidateCache("/attendance/schedules")
+            invalidateTimetableCaches()
             const copiedCount = Number(response.data?.data?.copied_count || 0)
             const skippedCount = Number(response.data?.data?.skipped_count || 0)
             setCopyOpen(false)
@@ -510,41 +523,45 @@ export function AttendanceTimetable({ academicYearId, refreshVersion = 0 }: Prop
                             Attendance is available only for scheduled classes.
                         </p>
                     </div>
-                    <Button asChild variant="outline" className="w-full xl:w-auto">
-                        <Link href="/admin/timetable/view">
-                            View timetable
-                            <ExternalLink className="ml-2 h-4 w-4" />
-                        </Link>
-                    </Button>
+                    {timetableViewHref && (
+                        <Button asChild variant="outline" className="w-full xl:w-auto">
+                            <Link href={timetableViewHref}>
+                                View timetable
+                                <ExternalLink className="ml-2 h-4 w-4" />
+                            </Link>
+                        </Button>
+                    )}
                 </div>
 
                 <div className="mt-5 flex flex-col gap-4 border-t border-slate-100 pt-4 lg:flex-row lg:items-end lg:justify-between">
                     <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-end">
-                        <div>
-                            <p className="mb-2 text-xs font-bold text-slate-500">Department</p>
-                            <div className="inline-flex w-full rounded-lg bg-slate-100 p-1 sm:w-auto">
-                                {DEPARTMENTS.map(item => {
-                                    const rosterCount = groups.filter(group => group.department === item).length
-                                    return (
-                                        <button
-                                            key={item}
-                                            type="button"
-                                            aria-pressed={department === item}
-                                            onClick={() => changeDepartment(item)}
-                                            className={
-                                                "min-w-24 rounded-md px-3 py-2 text-sm font-bold transition " +
-                                                (department === item
-                                                    ? "bg-white text-blue-700 shadow-sm"
-                                                    : "text-slate-500 hover:text-slate-800")
-                                            }
-                                        >
-                                            {departmentLabel(item)}
-                                            <span className="ml-2 text-xs font-semibold text-slate-400">{rosterCount}</span>
-                                        </button>
-                                    )
-                                })}
+                        {!lockedDepartment && (
+                            <div>
+                                <p className="mb-2 text-xs font-bold text-slate-500">Department</p>
+                                <div className="inline-flex w-full rounded-lg bg-slate-100 p-1 sm:w-auto">
+                                    {DEPARTMENTS.map(item => {
+                                        const rosterCount = groups.filter(group => group.department === item).length
+                                        return (
+                                            <button
+                                                key={item}
+                                                type="button"
+                                                aria-pressed={department === item}
+                                                onClick={() => changeDepartment(item)}
+                                                className={
+                                                    "min-w-24 rounded-md px-3 py-2 text-sm font-bold transition " +
+                                                    (department === item
+                                                        ? "bg-white text-blue-700 shadow-sm"
+                                                        : "text-slate-500 hover:text-slate-800")
+                                                }
+                                            >
+                                                {departmentLabel(item)}
+                                                <span className="ml-2 text-xs font-semibold text-slate-400">{rosterCount}</span>
+                                            </button>
+                                        )
+                                    })}
+                                </div>
                             </div>
-                        </div>
+                        )}
 
                         <div className="min-w-0 sm:w-[320px]">
                             <p className="mb-2 text-xs font-bold text-slate-500">Teaching mentor</p>

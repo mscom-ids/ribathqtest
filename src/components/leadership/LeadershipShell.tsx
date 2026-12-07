@@ -50,7 +50,7 @@ export function LeadershipShell({ children }: { children: React.ReactNode }) {
     cachedGet("/auth/me", undefined, 30_000).then(response => {
       if (!active) return
       const user = response.data?.user as Leader | undefined
-      if (!user || !["principal", "vice_principal", "admin", "controller"].includes(user.role)) {
+      if (!user || !["principal", "vice_principal", "admin"].includes(user.role)) {
         router.replace("/login")
         return
       }

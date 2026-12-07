@@ -46,6 +46,7 @@ export const getAcademicPlacements = async (req: Request, res: Response) => {
     try {
         const academicYearId = String(req.query.academic_year_id || '');
         if (!academicYearId) return res.status(400).json({ success: false, error: 'academic_year_id is required' });
+        const controllerOnly = String((req as any).user?.role || '').trim().toLowerCase() === 'controller';
         const search = String(req.query.search || '').trim();
         const params: unknown[] = [academicYearId];
         let filter = `s.status = 'active'`;
@@ -75,7 +76,10 @@ export const getAcademicPlacements = async (req: Request, res: Response) => {
                 params,
             ),
         );
-        return res.json({ success: true, data: result.rows, standards: BUILT_IN_STANDARDS });
+        const data = controllerOnly
+            ? result.rows.map((row: any) => ({ ...row, division: null }))
+            : result.rows;
+        return res.json({ success: true, data, standards: BUILT_IN_STANDARDS });
     } catch (err: any) {
         return res.status(500).json({ success: false, error: err.message });
     }
@@ -85,6 +89,8 @@ export const getStandardDivisions = async (req: Request, res: Response) => {
     try {
         const academicYearId = String(req.query.academic_year_id || '');
         if (!academicYearId) return res.status(400).json({ success: false, error: 'academic_year_id is required' });
+        const controllerOnly = String((req as any).user?.role || '').trim().toLowerCase() === 'controller';
+        if (controllerOnly) return res.json({ success: true, data: [] });
         const result = await cachedResult(
             makeCacheKey('academic-placements:divisions', { academic_year_id: academicYearId }),
             5 * 60_000,
@@ -106,6 +112,7 @@ export const getAttendanceGroups = async (req: Request, res: Response) => {
     try {
         const academicYearId = String(req.query.academic_year_id || '');
         if (!academicYearId) return res.status(400).json({ success: false, error: 'academic_year_id is required' });
+        const controllerOnly = String((req as any).user?.role || '').trim().toLowerCase() === 'controller';
 
         const payload = await cachedResult(
             makeCacheKey('academic-placements:attendance-groups', { academic_year_id: academicYearId }),
@@ -125,7 +132,8 @@ export const getAttendanceGroups = async (req: Request, res: Response) => {
                            AND EXISTS (SELECT 1 FROM academic_student_placements p
                                WHERE p.student_id = s.adm_no AND p.academic_year_id = g.academic_year_id
                                  AND p.status = 'active' AND p.standard = g.standard
-                                 AND COALESCE(p.division, '__none') = g.division)
+                                 AND (g.department = 'school'
+                                      OR COALESCE(p.division, '__none') = g.division))
                          WHERE g.academic_year_id = $1
                          GROUP BY g.id, st.name
                          ORDER BY g.department, g.standard, g.division`,
@@ -143,11 +151,15 @@ export const getAttendanceGroups = async (req: Request, res: Response) => {
             },
         );
 
+        const scopedGroups = controllerOnly
+            ? payload.groups.filter((g: any) => String(g.department || '').toLowerCase() === 'school')
+            : payload.groups;
+
         return res.json({
             success: true,
-            data: payload.groups,
+            data: scopedGroups,
             mentors: payload.mentors,
-            departments: ATTENDANCE_DEPARTMENTS,
+            departments: controllerOnly ? (['school'] as const) : ATTENDANCE_DEPARTMENTS,
         });
     } catch (err: any) {
         return res.status(500).json({ success: false, error: err.message });
@@ -161,24 +173,34 @@ export const saveAttendanceGroup = async (req: Request, res: Response) => {
         if (!academic_year_id || !isAttendanceDepartment(department) || !isStandard(standard)) {
             return res.status(400).json({ success: false, error: 'Academic year, department, and standard are required.' });
         }
+        if (String((req as any).user?.role || '').trim().toLowerCase() === 'controller' && department !== 'school') {
+            return res.status(403).json({ success: false, error: 'School Controller can only manage School rosters.' });
+        }
 
-        const configuredDivisions = (await client.query(
-            `SELECT name FROM academic_standard_divisions
-             WHERE academic_year_id = $1 AND standard = $2`,
-            [academic_year_id, standard],
-        )).rows.map((row: any) => row.name);
-        const hasConfiguredDivisions = configuredDivisions.length > 0;
         let normalizedDivision = requestedDivision;
 
-        if (!normalizedDivision || normalizedDivision === NO_DIVISION_ROSTER) {
-            if (hasConfiguredDivisions) {
+        if (department === 'school') {
+            // School roster labels are independent from the Hifz placement division.
+            // A school can use labels such as "Combined", "A", or "School A".
+            normalizedDivision = normalizedDivision || NO_DIVISION_ROSTER;
+        } else {
+            const configuredDivisions = (await client.query(
+                `SELECT name FROM academic_standard_divisions
+                 WHERE academic_year_id = $1 AND standard = $2`,
+                [academic_year_id, standard],
+            )).rows.map((row: any) => row.name);
+            const hasConfiguredDivisions = configuredDivisions.length > 0;
+
+            if (!normalizedDivision || normalizedDivision === NO_DIVISION_ROSTER) {
+                if (hasConfiguredDivisions) {
+                    return res.status(400).json({ success: false, error: 'Select a configured division for this standard.' });
+                }
+                normalizedDivision = NO_DIVISION_ROSTER;
+            } else if (!hasConfiguredDivisions) {
+                return res.status(400).json({ success: false, error: 'This standard has no configured divisions. Create a No division roster instead.' });
+            } else if (!configuredDivisions.includes(normalizedDivision)) {
                 return res.status(400).json({ success: false, error: 'Select a configured division for this standard.' });
             }
-            normalizedDivision = NO_DIVISION_ROSTER;
-        } else if (!hasConfiguredDivisions) {
-            return res.status(400).json({ success: false, error: 'This standard has no configured divisions. Create a No division roster instead.' });
-        } else if (!configuredDivisions.includes(normalizedDivision)) {
-            return res.status(400).json({ success: false, error: 'Select a configured division for this standard.' });
         }
 
         await client.query('BEGIN');
@@ -221,6 +243,23 @@ export const saveAttendanceGroup = async (req: Request, res: Response) => {
                 [group.id, mentor_id || null],
             );
         }
+        if (department === 'school') {
+            // The School roster is the source for the School Controller's class
+            // label. Do not touch the Hifz placement division or mentor fields.
+            await client.query(
+                `UPDATE student_year_snapshots sys
+                 SET school_standard = g.standard,
+                     school_section = NULLIF(g.division, '__none'),
+                     updated_at = now()
+                 FROM attendance_group_students gs
+                 JOIN attendance_groups g ON g.id = gs.group_id
+                 WHERE gs.group_id = $1
+                   AND gs.effective_until IS NULL
+                   AND sys.academic_year_id = gs.academic_year_id
+                   AND sys.student_id = gs.student_id`,
+                [group.id],
+            );
+        }
         await client.query('COMMIT');
         invalidatePlacementCaches();
         return res.status(201).json({ success: true, data: group });
@@ -250,6 +289,10 @@ export const replaceAttendanceGroupStudents = async (req: Request, res: Response
             return res.status(404).json({ success: false, error: 'Attendance group not found.' });
         }
         const target = group.rows[0];
+        if (String((req as any).user?.role || '').trim().toLowerCase() === 'controller' && target.department !== 'school') {
+            await client.query('ROLLBACK');
+            return res.status(403).json({ success: false, error: 'School Controller can only manage School rosters.' });
+        }
         // Fetch currently-active members of this group only.
         const previous = await client.query(
             'SELECT student_id FROM attendance_group_students WHERE group_id = $1 AND effective_until IS NULL',
@@ -266,13 +309,15 @@ export const replaceAttendanceGroupStudents = async (req: Request, res: Response
                   AND p.status = 'active'
                  WHERE s.status = 'active'
                    AND (($2 = 'Non-class' AND COALESCE(p.standard, 'Non-class') = 'Non-class') OR p.standard = $2)
-                   AND (($3 = '__none' AND p.division IS NULL) OR ($3 <> '__none' AND p.division = $3))
+                   AND ($5 = 'school' OR (($3 = '__none' AND p.division IS NULL) OR ($3 <> '__none' AND p.division = $3)))
                    AND s.adm_no = ANY($4::text[])`,
-                [target.academic_year_id, target.standard, target.division, studentIds],
+                [target.academic_year_id, target.standard, target.division, studentIds, target.department],
             );
             if (eligible.rows.length !== studentIds.length) {
                 await client.query('ROLLBACK');
-                return res.status(400).json({ success: false, error: 'Every selected student must match this roster standard and division in this academic year.' });
+                return res.status(400).json({ success: false, error: target.department === 'school'
+                    ? 'Every selected student must match this School roster standard in this academic year.'
+                    : 'Every selected student must match this roster standard and division in this academic year.' });
             }
         }
 
@@ -350,6 +395,58 @@ export const replaceAttendanceGroupStudents = async (req: Request, res: Response
             }
         }
 
+        if (target.department === 'school') {
+            // Keep the School Controller's class display aligned with the
+            // independently managed School roster. Hifz placement divisions
+            // remain untouched in academic_student_placements.
+            const affectedIds = Array.from(new Set([...previousIds, ...studentIds]));
+            if (affectedIds.length) {
+                await client.query(
+                    `UPDATE student_year_snapshots sys
+                     SET school_standard = NULL,
+                         school_section = NULL,
+                         school_mentor_id = NULL,
+                         updated_at = now()
+                     WHERE sys.academic_year_id = $1
+                       AND sys.student_id = ANY($2::text[])
+                       AND NOT EXISTS (
+                           SELECT 1
+                           FROM attendance_group_students active_member
+                           JOIN attendance_groups active_group ON active_group.id = active_member.group_id
+                           WHERE active_member.academic_year_id = sys.academic_year_id
+                             AND active_member.department = 'school'
+                             AND active_member.student_id = sys.student_id
+                             AND active_member.effective_until IS NULL
+                       )`,
+                    [target.academic_year_id, affectedIds],
+                );
+                await client.query(
+                    `INSERT INTO student_year_snapshots
+                        (student_id, academic_year_id, school_standard, school_section, school_mentor_id, status, updated_at)
+                     SELECT active_member.student_id,
+                            active_member.academic_year_id,
+                            active_group.standard,
+                            NULLIF(active_group.division, '__none'),
+                            active_group.mentor_id,
+                            'active',
+                            now()
+                     FROM attendance_group_students active_member
+                     JOIN attendance_groups active_group ON active_group.id = active_member.group_id
+                     WHERE active_member.academic_year_id = $1
+                       AND active_member.department = 'school'
+                       AND active_member.student_id = ANY($2::text[])
+                       AND active_member.effective_until IS NULL
+                     ON CONFLICT (student_id, academic_year_id)
+                     DO UPDATE SET school_standard = EXCLUDED.school_standard,
+                                   school_section = EXCLUDED.school_section,
+                                   school_mentor_id = EXCLUDED.school_mentor_id,
+                                   status = 'active',
+                                   updated_at = now()`,
+                    [target.academic_year_id, affectedIds],
+                );
+            }
+        }
+
         await client.query('COMMIT');
         invalidatePlacementCaches();
         return res.json({ success: true, updated: studentIds.length });
@@ -375,6 +472,10 @@ export const deleteAttendanceGroup = async (req: Request, res: Response) => {
             return res.status(404).json({ success: false, error: 'Attendance group not found.' });
         }
         const target = group.rows[0];
+        if (String((req as any).user?.role || '').trim().toLowerCase() === 'controller' && target.department !== 'school') {
+            await client.query('ROLLBACK');
+            return res.status(403).json({ success: false, error: 'School Controller can only manage School rosters.' });
+        }
         const members = await client.query('SELECT student_id FROM attendance_group_students WHERE group_id = $1', [target.id]);
         const studentIds = members.rows.map((row: any) => row.student_id);
         const mentorField = MENTOR_FIELD_BY_DEPARTMENT[target.department as keyof typeof MENTOR_FIELD_BY_DEPARTMENT];
@@ -394,6 +495,26 @@ export const deleteAttendanceGroup = async (req: Request, res: Response) => {
             }
         }
         await client.query('DELETE FROM attendance_groups WHERE id = $1', [target.id]);
+        if (target.department === 'school' && studentIds.length) {
+            await client.query(
+                `UPDATE student_year_snapshots sys
+                 SET school_standard = NULL,
+                     school_section = NULL,
+                     school_mentor_id = NULL,
+                     updated_at = now()
+                 WHERE sys.academic_year_id = $1
+                   AND sys.student_id = ANY($2::text[])
+                   AND NOT EXISTS (
+                       SELECT 1
+                       FROM attendance_group_students active_member
+                       WHERE active_member.academic_year_id = sys.academic_year_id
+                         AND active_member.department = 'school'
+                         AND active_member.student_id = sys.student_id
+                         AND active_member.effective_until IS NULL
+                   )`,
+                [target.academic_year_id, studentIds],
+            );
+        }
         await client.query('COMMIT');
         invalidatePlacementCaches();
         return res.json({ success: true });
@@ -507,15 +628,33 @@ export const saveAcademicPlacements = async (req: Request, res: Response) => {
         }
 
         await client.query(
-            `INSERT INTO student_year_snapshots (student_id, academic_year_id, school_standard, school_section, status, updated_at)
-             SELECT p.student_id, p.academic_year_id, p.standard, p.division, 'active', now()
+            `INSERT INTO student_year_snapshots (student_id, academic_year_id, school_standard, status, updated_at)
+             SELECT p.student_id, p.academic_year_id, p.standard, 'active', now()
              FROM academic_student_placements p
              WHERE p.academic_year_id = $1 AND p.student_id = ANY($2::text[])
              ON CONFLICT (student_id, academic_year_id)
              DO UPDATE SET school_standard = EXCLUDED.school_standard,
-                           school_section = EXCLUDED.school_section,
                            status = 'active',
                            updated_at = now()`,
+            [academic_year_id, studentIds],
+        );
+        // Student Placement division is Hifz-only. A School section comes
+        // from the independent School attendance roster, when one exists.
+        await client.query(
+            `UPDATE student_year_snapshots sys
+             SET school_section = NULL,
+                 updated_at = now()
+             WHERE sys.academic_year_id = $1
+               AND sys.student_id = ANY($2::text[])
+               AND NOT EXISTS (
+                   SELECT 1
+                   FROM attendance_group_students gs
+                   JOIN attendance_groups g ON g.id = gs.group_id
+                   WHERE gs.student_id = sys.student_id
+                     AND gs.academic_year_id = sys.academic_year_id
+                     AND gs.department = 'school'
+                     AND gs.effective_until IS NULL
+               )`,
             [academic_year_id, studentIds],
         );
         await client.query('COMMIT');

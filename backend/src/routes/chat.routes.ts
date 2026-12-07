@@ -12,7 +12,7 @@ const router = Router();
 // All chat routes require authentication
 router.use(verifyToken);
 router.use(verifyDelegation);
-router.use(requireRole(['admin', 'principal', 'vice_principal', 'staff', 'usthad', 'mentor', 'controller']));
+router.use(requireRole(['admin', 'principal', 'vice_principal', 'staff', 'usthad', 'mentor']));
 
 // Conversations
 router.get('/conversations', getConversations);

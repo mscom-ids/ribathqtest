@@ -1,7 +1,7 @@
 import { Request } from 'express';
 
-export const FINANCE_MANAGER_ROLES = ['admin', 'controller'] as const;
-export const FINANCE_READ_ROLES = ['admin', 'controller', 'principal', 'vice_principal'] as const;
+export const FINANCE_MANAGER_ROLES = ['admin'] as const;
+export const FINANCE_READ_ROLES = ['admin', 'principal', 'vice_principal'] as const;
 export const FINANCE_CAPABILITIES = [
     'charge:create',
     'payment:collect',

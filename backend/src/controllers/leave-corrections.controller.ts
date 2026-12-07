@@ -5,7 +5,7 @@ import { invalidateCacheByPrefix } from '../utils/server-cache';
 import { refreshPendingMovementNotifications } from '../services/student-movement-notifications.service';
 import { emitParentStudentUpdate } from '../services/parent-realtime.service';
 
-const ADMIN_LEAVE_ROLES = ['admin', 'principal', 'vice_principal', 'controller'];
+const ADMIN_LEAVE_ROLES = ['admin', 'principal', 'vice_principal'];
 const MENTOR_ROLES = ['staff', 'usthad', 'mentor'];
 
 function invalidateLeaveCaches() {

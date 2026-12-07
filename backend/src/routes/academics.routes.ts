@@ -9,12 +9,12 @@ import {
 import { verifyToken, requireRole, verifyDelegation } from '../middleware/auth.middleware';
 
 const router = Router();
-const ACADEMIC_MANAGE_ROLES = ['admin', 'principal', 'vice_principal', 'controller'];
+const ACADEMIC_MANAGE_ROLES = ['admin', 'principal', 'vice_principal'];
 
 // Protect all academics routes
 router.use(verifyToken);
 router.use(verifyDelegation);
-router.use(requireRole(['admin', 'principal', 'vice_principal', 'staff', 'usthad', 'mentor', 'controller']));
+router.use(requireRole(['admin', 'principal', 'vice_principal', 'staff', 'usthad', 'mentor']));
 
 // ---- Sessions ----
 router.get('/sessions', getAcademicSessions);

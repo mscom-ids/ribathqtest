@@ -61,7 +61,7 @@ export const getRedirectPathForRole = (role: string) => {
         case 'vice_principal':
             return '/leadership'
         case 'controller':
-            return '/admin'
+            return '/controller'
         case 'staff':
         case 'usthad':
         case 'mentor':

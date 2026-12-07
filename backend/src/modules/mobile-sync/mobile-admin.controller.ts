@@ -13,7 +13,7 @@ export async function createMobileStudent(req: Request, res: Response) {
     const user = (req as any).user;
     const staffId = typeof user?.id === 'string' ? user.id : null;
     if (!staffId) return res.status(401).json({ success: false, error: 'Unauthenticated' });
-    if (!['admin', 'controller'].includes(String(user.role).toLowerCase())) {
+    if (!['admin'].includes(String(user.role).toLowerCase())) {
       return res.status(403).json({ success: false, error: 'Only administrators can add students' });
     }
     const device = await requireActiveMobileDevice(req, staffId);

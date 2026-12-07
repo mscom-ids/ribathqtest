@@ -19,6 +19,7 @@ import { getAdministrationPasscode, setAdministrationPasscode } from '../control
 const router = Router();
 const EXAM_VIEW_ROLES = ['admin', 'principal', 'vice_principal', 'controller', 'staff', 'usthad', 'mentor'];
 const EXAM_MANAGE_ROLES = ['admin', 'principal', 'vice_principal', 'controller'];
+const HIFZ_PORTAL_MANAGE_ROLES = ['admin', 'principal', 'vice_principal'];
 
 router.use(verifyToken);
 router.use(verifyDelegation);
@@ -27,22 +28,22 @@ router.use(requireRole(EXAM_VIEW_ROLES));
 // Examiner administration always requires an existing institution administrator.
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
 router.use('/:id/portal', (_req,res,next)=>{res.setHeader('Cache-Control','no-store');next();});
-router.get('/:id/portal', requireRole(EXAM_MANAGE_ROLES), adminPortalData);
-router.get('/:id/portal/admin-passcode', requireRole(EXAM_MANAGE_ROLES), getAdministrationPasscode);
-router.post('/:id/portal/admin-passcode', requireRole(EXAM_MANAGE_ROLES), setAdministrationPasscode);
-router.post('/:id/portal/reset-student', requireRole(EXAM_MANAGE_ROLES), resetStudentMarks);
-router.post('/:id/portal/edit-valuation', requireRole(EXAM_MANAGE_ROLES), editValuation);
-router.patch('/:id/portal', requireRole(EXAM_MANAGE_ROLES), updatePortal);
-router.post('/:id/portal/import', requireRole(EXAM_MANAGE_ROLES), (req, res, next) => upload.single('workbook')(req, res, err => err ? res.status(400).json({success:false,error:'Upload one Excel workbook smaller than 5 MB.'}) : next()), importRoster);
-router.patch('/:id/portal/centers/:centerId', requireRole(EXAM_MANAGE_ROLES), updateCenter);
-router.post('/:id/portal/centers', requireRole(EXAM_MANAGE_ROLES), createCenter);
-router.delete('/:id/portal/centers/:centerId', requireRole(EXAM_MANAGE_ROLES), deleteCenter);
-router.post('/:id/portal/subjects', requireRole(EXAM_MANAGE_ROLES), configureSubject);
-router.post('/:id/portal/reopen', requireRole(EXAM_MANAGE_ROLES), reopenValuation);
-router.post('/:id/portal/move', requireRole(EXAM_MANAGE_ROLES), moveStudent);
-router.get('/:id/portal/valuation-sheets', requireRole(EXAM_MANAGE_ROLES), exportValuationSheets);
-router.get('/:id/portal/export', requireRole(EXAM_MANAGE_ROLES), exportPortal);
-router.post('/:id/portal/finalize', requireRole(EXAM_MANAGE_ROLES), finalizeResults);
+router.get('/:id/portal', requireRole(HIFZ_PORTAL_MANAGE_ROLES), adminPortalData);
+router.get('/:id/portal/admin-passcode', requireRole(HIFZ_PORTAL_MANAGE_ROLES), getAdministrationPasscode);
+router.post('/:id/portal/admin-passcode', requireRole(HIFZ_PORTAL_MANAGE_ROLES), setAdministrationPasscode);
+router.post('/:id/portal/reset-student', requireRole(HIFZ_PORTAL_MANAGE_ROLES), resetStudentMarks);
+router.post('/:id/portal/edit-valuation', requireRole(HIFZ_PORTAL_MANAGE_ROLES), editValuation);
+router.patch('/:id/portal', requireRole(HIFZ_PORTAL_MANAGE_ROLES), updatePortal);
+router.post('/:id/portal/import', requireRole(HIFZ_PORTAL_MANAGE_ROLES), (req, res, next) => upload.single('workbook')(req, res, err => err ? res.status(400).json({success:false,error:'Upload one Excel workbook smaller than 5 MB.'}) : next()), importRoster);
+router.patch('/:id/portal/centers/:centerId', requireRole(HIFZ_PORTAL_MANAGE_ROLES), updateCenter);
+router.post('/:id/portal/centers', requireRole(HIFZ_PORTAL_MANAGE_ROLES), createCenter);
+router.delete('/:id/portal/centers/:centerId', requireRole(HIFZ_PORTAL_MANAGE_ROLES), deleteCenter);
+router.post('/:id/portal/subjects', requireRole(HIFZ_PORTAL_MANAGE_ROLES), configureSubject);
+router.post('/:id/portal/reopen', requireRole(HIFZ_PORTAL_MANAGE_ROLES), reopenValuation);
+router.post('/:id/portal/move', requireRole(HIFZ_PORTAL_MANAGE_ROLES), moveStudent);
+router.get('/:id/portal/valuation-sheets', requireRole(HIFZ_PORTAL_MANAGE_ROLES), exportValuationSheets);
+router.get('/:id/portal/export', requireRole(HIFZ_PORTAL_MANAGE_ROLES), exportPortal);
+router.post('/:id/portal/finalize', requireRole(HIFZ_PORTAL_MANAGE_ROLES), finalizeResults);
 
 // GET /api/exams
 router.get('/', getExams);

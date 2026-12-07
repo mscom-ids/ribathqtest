@@ -6,8 +6,9 @@ export type StaffDomain = 'teaching' | 'leadership' | 'administrative';
 
 export const TEACHING_STAFF_ROLES = ['usthad', 'mentor', 'staff', 'teacher'];
 export const LEADERSHIP_STAFF_ROLES = ['principal', 'vice_principal'];
-export const ADMINISTRATIVE_STAFF_ROLES = ['admin', 'controller'];
-export const NON_TEACHING_STAFF_ROLES = [...LEADERSHIP_STAFF_ROLES, ...ADMINISTRATIVE_STAFF_ROLES];
+export const ADMINISTRATIVE_STAFF_ROLES = ['admin'];
+export const SCHOOL_CONTROLLER_ROLE = 'controller';
+export const NON_TEACHING_STAFF_ROLES = [...LEADERSHIP_STAFF_ROLES, ...ADMINISTRATIVE_STAFF_ROLES, SCHOOL_CONTROLLER_ROLE];
 
 export function normalizeStaffRole(role?: string | null) {
     return String(role || '').trim().toLowerCase();
@@ -25,9 +26,13 @@ export function isAdministrativeStaffRole(role?: string | null) {
     return ADMINISTRATIVE_STAFF_ROLES.includes(normalizeStaffRole(role));
 }
 
+export function isSchoolControllerRole(role?: string | null) {
+    return normalizeStaffRole(role) === SCHOOL_CONTROLLER_ROLE;
+}
+
 export function staffDomainForRole(role?: string | null): StaffDomain {
     if (isLeadershipStaffRole(role)) return 'leadership';
-    if (isAdministrativeStaffRole(role)) return 'administrative';
+    if (isAdministrativeStaffRole(role) || isSchoolControllerRole(role)) return 'administrative';
     return 'teaching';
 }
 
@@ -41,7 +46,7 @@ export function staffRoleLabel(role?: string | null) {
         principal: 'Principal',
         vice_principal: 'Vice Principal',
         admin: 'Administrator',
-        controller: 'Administrator',
+        controller: 'School Controller',
     };
     return labels[normalized] || (role ? String(role) : 'Staff');
 }

@@ -78,8 +78,8 @@ export default function CreateStaffPage() {
             toast({ title: "Error", description: "Password is required when email is provided (needed for login)", variant: "destructive" })
             return
         }
-        if (form.password.trim() && form.password.trim().length < 6) {
-            toast({ title: "Error", description: "Password must be at least 6 characters", variant: "destructive" })
+        if (form.password.trim() && form.password.trim().length < 8) {
+            toast({ title: "Error", description: "Password must be at least 8 characters", variant: "destructive" })
             return
         }
 
@@ -126,9 +126,10 @@ export default function CreateStaffPage() {
                 toast({ title: "Success", description: "Mentor added successfully!" })
                 router.push("/admin/staff")
             }
-        } catch (error: any) {
-            console.error(error)
-            const errorMsg = error.response?.data?.error || error.message || "Unknown error"
+        } catch (error: unknown) {
+            const candidate = error as { response?: { data?: { error?: string } }; message?: string } | undefined
+            const errorMsg = candidate?.response?.data?.error || candidate?.message || "Unknown error"
+            console.warn("Failed to add staff:", errorMsg)
             toast({ title: "Error", description: `Failed to add mentor: ${errorMsg}`, variant: "destructive" })
         } finally {
             setLoading(false)

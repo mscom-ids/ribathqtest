@@ -4,7 +4,8 @@ import { verifyToken, requireRole, verifyDelegation } from '../middleware/auth.m
 
 const router = Router();
 const STAFF_PORTAL_ROLES = ['admin', 'principal', 'vice_principal', 'staff', 'usthad', 'mentor', 'controller'];
-const STAFF_MANAGE_ROLES = ['admin', 'principal', 'vice_principal', 'controller'];
+const STAFF_TEACHING_OR_SUPERVISOR_ROLES = ['admin', 'principal', 'vice_principal', 'staff', 'usthad', 'mentor'];
+const STAFF_MANAGE_ROLES = ['admin', 'principal', 'vice_principal'];
 
 // Protect all staff routes
 router.use(verifyToken);
@@ -15,10 +16,10 @@ router.use(requireRole(STAFF_PORTAL_ROLES));
 router.get('/me', getMyStaffProfile);
 
 // GET /api/staff/me/students (with today's stats)
-router.get('/me/students', getMyStudentsWithStats);
+router.get('/me/students', requireRole(STAFF_TEACHING_OR_SUPERVISOR_ROLES), getMyStudentsWithStats);
 
 // GET /api/staff/me/leaves
-router.get('/me/leaves', getMyLeaves);
+router.get('/me/leaves', requireRole(STAFF_TEACHING_OR_SUPERVISOR_ROLES), getMyLeaves);
 
 // POST /api/staff/cancel-session
 router.post('/cancel-session', requireRole(STAFF_MANAGE_ROLES), cancelSession);

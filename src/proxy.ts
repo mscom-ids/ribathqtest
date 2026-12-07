@@ -3,7 +3,8 @@ import { NextResponse, type NextRequest } from 'next/server';
 // Next.js proxy runs on the Edge runtime, so this is only a UX/router guard.
 // API authorization is still enforced cryptographically by the Express backend.
 
-const ADMIN_ROLES = ['admin', 'controller'];
+const ADMIN_ROLES = ['admin'];
+const CONTROLLER_ROLES = ['controller'];
 const PRINCIPAL_ROLES = ['principal', 'vice_principal'];
 const STAFF_ROLES = ['staff', 'usthad', 'mentor'];
 const configuredParentHost = (
@@ -44,6 +45,7 @@ function decodeTokenRole(tokenValue: string): string | null {
 
 function getPortalForRole(role: string): string {
   if (ADMIN_ROLES.includes(role)) return '/admin';
+  if (CONTROLLER_ROLES.includes(role)) return '/controller';
   if (PRINCIPAL_ROLES.includes(role)) return '/leadership';
   if (STAFF_ROLES.includes(role)) return '/staff';
   if (role === 'parent') return '/parent';
@@ -167,6 +169,7 @@ export async function proxy(request: NextRequest) {
 
   const isProtected =
     currentPath.startsWith('/admin') ||
+    currentPath.startsWith('/controller') ||
     currentPath.startsWith('/principal') ||
     currentPath.startsWith('/staff') ||
     currentPath.startsWith('/leadership') ||
@@ -181,6 +184,9 @@ export async function proxy(request: NextRequest) {
   }
 
   if (currentPath.startsWith('/admin') && !ADMIN_ROLES.includes(role)) {
+    return NextResponse.redirect(new URL(getPortalForRole(role), request.url));
+  }
+  if (currentPath.startsWith('/controller') && !CONTROLLER_ROLES.includes(role) && !ADMIN_ROLES.includes(role)) {
     return NextResponse.redirect(new URL(getPortalForRole(role), request.url));
   }
   if (currentPath.startsWith('/leadership') && !PRINCIPAL_ROLES.includes(role) && !ADMIN_ROLES.includes(role)) {

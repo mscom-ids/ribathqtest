@@ -11,15 +11,42 @@ const VALID_DEPARTMENTS: Record<string, 'Hifz' | 'School' | 'Madrassa'> = {
     madrasa: 'Madrassa',
 };
 
+const isControllerRole = (req: Request) =>
+    String((req as any).user?.role || '').trim().toLowerCase() === 'controller';
+
+async function assertExamAllowedForRole(
+    req: Request,
+    examId: unknown,
+    queryable: { query: (sql: string, params?: any[]) => Promise<any> } = db
+) {
+    const examResult = await queryable.query('SELECT * FROM exams WHERE id = $1', [examId]);
+    if (!examResult.rows.length) {
+        throw new PortalError('Exam not found', 404);
+    }
+    const exam = examResult.rows[0];
+    if (isControllerRole(req) && String(exam.department || '').trim().toLowerCase() !== 'school') {
+        throw new PortalError('School Controller can only access School exams.', 403);
+    }
+    return exam;
+}
+
 // --- Global Exams ---
 
 export const getExams = async (req: Request, res: Response) => {
     try {
         const { department } = req.query;
+        const controllerOnly = isControllerRole(req);
+        if (controllerOnly && department && String(department).trim().toLowerCase() !== 'school') {
+            return res.status(403).json({ success: false, error: 'School Controller can only view School exams.' });
+        }
+
         let query = 'SELECT * FROM exams';
         const params: any[] = [];
         
-        if (department) {
+        if (controllerOnly) {
+            query += ' WHERE LOWER(department::text) = $1';
+            params.push('school');
+        } else if (department) {
             query += ' WHERE department = $1';
             params.push(department);
         }
@@ -44,6 +71,9 @@ export const createExam = async (req: Request, res: Response) => {
         }
         if (!normalizedDept || !normalizedType) {
             return res.status(400).json({ success: false, error: 'Choose a valid department (Hifz, School, or Madrassa).' });
+        }
+        if (isControllerRole(req) && (normalizedDept !== 'School' || normalizedType !== 'School')) {
+            return res.status(403).json({ success: false, error: 'School Controller can only create School exams.' });
         }
         const examId = randomUUID();
         const slug = normalizedDept === 'Hifz' ? portalSlug(title, examId) : null;
@@ -83,20 +113,19 @@ export const createExam = async (req: Request, res: Response) => {
 export const getExamDetails = async (req: Request, res: Response) => {
     try {
         const { id } = req.params;
-        
-        const examResult = await db.query('SELECT * FROM exams WHERE id = $1', [id]);
-        if (examResult.rows.length === 0) {
-            return res.status(404).json({ success: false, error: 'Exam not found' });
-        }
+        const exam = await assertExamAllowedForRole(req, id);
 
         const subjectsResult = await db.query('SELECT * FROM exam_subjects WHERE exam_id = $1 ORDER BY created_at', [id]);
 
         res.json({
             success: true,
-            exam: examResult.rows[0],
+            exam,
             subjects: subjectsResult.rows
         });
     } catch (err) {
+        if (err instanceof PortalError) {
+            return res.status(err.status).json({ success: false, error: err.message });
+        }
         console.error('Error fetching exam details:', err);
         res.status(500).json({ success: false, error: 'Failed to fetch exam details' });
     }
@@ -109,6 +138,7 @@ export const updateExamStatus = async (req: Request, res: Response) => {
         if (typeof is_active !== 'boolean') {
             return res.status(400).json({ success: false, error: 'is_active must be a boolean' });
         }
+        await assertExamAllowedForRole(req, id);
         
         const result = await db.query(
             'UPDATE exams SET is_active = $1 WHERE id = $2 RETURNING *',
@@ -120,6 +150,9 @@ export const updateExamStatus = async (req: Request, res: Response) => {
         
         res.json({ success: true, exam: result.rows[0] });
     } catch (err) {
+        if (err instanceof PortalError) {
+            return res.status(err.status).json({ success: false, error: err.message });
+        }
         console.error('Error updating exam status:', err);
         res.status(500).json({ success: false, error: 'Failed to update exam status' });
     }
@@ -129,10 +162,14 @@ export const deleteExam = async (req: Request, res: Response) => {
     const client = await db.getClient();
     try {
         await client.query('BEGIN');
-        const examResult = await client.query('SELECT id, title FROM exams WHERE id = $1 FOR UPDATE', [req.params.id]);
+        const examResult = await client.query('SELECT id, title, department FROM exams WHERE id = $1 FOR UPDATE', [req.params.id]);
         if (examResult.rows.length === 0) {
             await client.query('ROLLBACK');
             return res.status(404).json({ success: false, error: 'Exam not found' });
+        }
+        if (isControllerRole(req) && String(examResult.rows[0].department || '').trim().toLowerCase() !== 'school') {
+            await client.query('ROLLBACK');
+            return res.status(403).json({ success: false, error: 'School Controller can only delete School exams.' });
         }
         const counts = await client.query(
             `SELECT (SELECT COUNT(*)::int FROM exam_subjects WHERE exam_id = $1) AS subjects,
@@ -166,10 +203,7 @@ export const addSubject = async (req: Request, res: Response) => {
             return res.status(400).json({ success: false, error: 'Subject, standard, whole-number maximum marks, and a valid pass mark are required' });
         }
         const groupConfig = parseResultGroupInput(req.body, max);
-        const examExists = await db.query('SELECT 1 FROM exams WHERE id = $1', [id]);
-        if (!examExists.rows.length) {
-            return res.status(404).json({ success: false, error: 'Exam not found' });
-        }
+        await assertExamAllowedForRole(req, id);
         const duplicate = await db.query(
             'SELECT 1 FROM exam_subjects WHERE exam_id = $1 AND LOWER(name) = LOWER($2) AND standard = $3',
             [id, cleanName, cleanStandard]
@@ -223,7 +257,20 @@ export const addSubject = async (req: Request, res: Response) => {
 export const deleteSubject = async (req: Request, res: Response) => {
     try {
         const { subject_id } = req.params;
-        
+        const existing = await db.query(
+            `SELECT es.id, e.department
+             FROM exam_subjects es
+             JOIN exams e ON e.id = es.exam_id
+             WHERE es.id = $1`,
+            [subject_id]
+        );
+        if (!existing.rows.length) {
+            return res.status(404).json({ success: false, error: 'Subject not found' });
+        }
+        if (isControllerRole(req) && String(existing.rows[0].department || '').trim().toLowerCase() !== 'school') {
+            return res.status(403).json({ success: false, error: 'School Controller can only manage School exam subjects.' });
+        }
+
         const result = await db.query('DELETE FROM exam_subjects WHERE id = $1 RETURNING id', [subject_id]);
         if (!result.rows.length) {
             return res.status(404).json({ success: false, error: 'Subject not found' });
@@ -242,6 +289,7 @@ export const getExamMarks = async (req: Request, res: Response) => {
     try {
         const { id } = req.params; // exam_id
         const { subject_id } = req.query;
+        await assertExamAllowedForRole(req, id);
         
         let query = 'SELECT subject_id, student_id, marks_obtained, remarks FROM exam_results WHERE exam_id = $1';
         const params: any[] = [id];
@@ -254,6 +302,9 @@ export const getExamMarks = async (req: Request, res: Response) => {
         const result = await db.query(query, params);
         res.json({ success: true, marks: result.rows });
     } catch (err) {
+        if (err instanceof PortalError) {
+            return res.status(err.status).json({ success: false, error: err.message });
+        }
         console.error('Error fetching exam marks:', err);
         res.status(500).json({ success: false, error: 'Failed to fetch exam marks' });
     }
@@ -272,8 +323,11 @@ export const upsertExamMarks = async (req: Request, res: Response) => {
             await client.query('BEGIN');
 
             // Serialize manual marking with portal submission and administrative changes.
-            const examRow = (await client.query('SELECT id, is_active FROM exams WHERE id=$1 FOR UPDATE', [id])).rows[0];
+            const examRow = (await client.query('SELECT id, is_active, department FROM exams WHERE id=$1 FOR UPDATE', [id])).rows[0];
             if (!examRow) throw new PortalError('Exam not found', 404);
+            if (isControllerRole(req) && String(examRow.department || '').trim().toLowerCase() !== 'school') {
+                throw new PortalError('School Controller can only update marks for School exams.', 403);
+            }
             if (!examRow.is_active) throw new PortalError('Exam is completed. Reopen the exam before editing marks.', 423);
 
             const portalRows = await client.query(`SELECT 1 FROM exam_portal_allocations a JOIN exam_subjects s ON s.exam_id=a.exam_id
@@ -374,12 +428,19 @@ export const upsertExamMarks = async (req: Request, res: Response) => {
 export const getStudentsForExamMarks = async (req: Request, res: Response) => {
     try {
         const { department, standard } = req.query;
-        let stdColumn = 'standard';
-        if (department === 'school') stdColumn = 'school_standard';
-        else if (department === 'hifz') stdColumn = 'hifz_standard';
-        else if (department === 'madrassa') stdColumn = 'madrassa_standard';
+        const controllerOnly = isControllerRole(req);
+        if (controllerOnly && department && String(department).trim().toLowerCase() !== 'school') {
+            return res.status(403).json({ success: false, error: 'School Controller can only access School exam rosters.' });
+        }
+        let stdColumn = controllerOnly ? 'school_standard' : 'standard';
+        if (!controllerOnly) {
+            if (department === 'school') stdColumn = 'school_standard';
+            else if (department === 'hifz') stdColumn = 'hifz_standard';
+            else if (department === 'madrassa') stdColumn = 'madrassa_standard';
+        }
 
         if (req.query.exam_id) {
+            await assertExamAllowedForRole(req, req.query.exam_id);
             const roster = await db.query(
                 `SELECT a.student_id AS adm_no, a.student_name AS name, a.standard,
                         EXISTS(SELECT 1 FROM exam_portal_allocations any_alloc WHERE any_alloc.exam_id = $1) AS has_roster
@@ -434,6 +495,9 @@ export const getStudentsForExamMarks = async (req: Request, res: Response) => {
         
         res.json({ success: true, students: mappedStudents });
     } catch (err) {
+        if (err instanceof PortalError) {
+            return res.status(err.status).json({ success: false, error: err.message });
+        }
         console.error('Error fetching students for exams:', err);
         res.status(500).json({ success: false, error: 'Failed to fetch students' });
     }

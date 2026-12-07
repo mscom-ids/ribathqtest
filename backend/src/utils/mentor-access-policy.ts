@@ -8,7 +8,7 @@ type Queryable = {
 export type MentorAccessFeature = 'attendance' | 'hifz_recording';
 
 export const MENTOR_ACCESS_FEATURES: MentorAccessFeature[] = ['attendance', 'hifz_recording'];
-export const MENTOR_ACCESS_MANAGE_ROLES = ['admin', 'principal', 'vice_principal', 'controller'];
+export const MENTOR_ACCESS_MANAGE_ROLES = ['admin', 'principal', 'vice_principal'];
 export const MENTOR_ACCESS_ROLES = ['staff', 'usthad', 'mentor'];
 
 const INDIA_TIMEZONE = 'Asia/Kolkata';

@@ -29,7 +29,7 @@ function roleLabel(role?: string) {
         admin: 'Administrator',
         principal: 'Principal',
         vice_principal: 'VP',
-        controller: 'Controller',
+        controller: 'School Controller',
         staff: 'Mentor',
         usthad: 'Usthad',
         mentor: 'Mentor',

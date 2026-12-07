@@ -12,8 +12,8 @@ import {
 
 
 const router = Router();
-const HISTORY_VIEW_ROLES = ['admin', 'principal', 'vice_principal', 'controller', 'staff', 'usthad', 'mentor'];
-const HISTORY_MANAGE_ROLES = ['admin', 'principal', 'vice_principal', 'controller'];
+const HISTORY_VIEW_ROLES = ['admin', 'principal', 'vice_principal', 'staff', 'usthad', 'mentor'];
+const HISTORY_MANAGE_ROLES = ['admin', 'principal', 'vice_principal'];
 
 router.use(verifyToken);
 router.use(verifyDelegation);

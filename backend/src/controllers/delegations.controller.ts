@@ -10,7 +10,7 @@ if (!JWT_SECRET) {
   throw new Error('FATAL: JWT_SECRET environment variable is required. Server cannot start without it.');
 }
 
-const ASSIGNABLE_MENTOR_ROLES = ['staff', 'usthad', 'mentor', 'controller'];
+const ASSIGNABLE_MENTOR_ROLES = ['staff', 'usthad', 'mentor'];
 
 // Staff-safe mentor picker for temporary assignments. The generic /staff route is
 // admin-only because it exposes management actions, so mentors need this narrow list.

@@ -5,7 +5,7 @@ import { verifyToken, requireRole, verifyDelegation } from '../middleware/auth.m
 
 const router = Router();
 const ADMIN_ROLES = ['admin', 'principal', 'vice_principal'];
-const STAFF_PORTAL_ROLES = ['admin', 'principal', 'vice_principal', 'staff', 'usthad', 'mentor', 'controller'];
+const STAFF_PORTAL_ROLES = ['admin', 'principal', 'vice_principal', 'staff', 'usthad', 'mentor'];
 
 router.use(verifyToken);
 router.use(verifyDelegation);

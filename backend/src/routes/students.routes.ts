@@ -5,7 +5,7 @@ import { verifyToken, requireRole, verifyDelegation } from '../middleware/auth.m
 
 const router = Router();
 const STUDENT_VIEW_ROLES = ['admin', 'principal', 'vice_principal', 'controller', 'staff', 'usthad', 'mentor'];
-const STUDENT_MANAGE_ROLES = ['admin', 'principal', 'vice_principal', 'controller'];
+const STUDENT_MANAGE_ROLES = ['admin', 'principal', 'vice_principal'];
 
 // Protect all student routes
 router.use(verifyToken);

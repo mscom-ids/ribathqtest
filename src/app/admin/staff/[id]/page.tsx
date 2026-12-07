@@ -79,7 +79,7 @@ function roleLabel(role: string) {
     const map: Record<string, string> = {
         usthad: "Mentor", principal: "Principal",
         vice_principal: "Vice Principal", staff: "Staff",
-        admin: "Admin", controller: "Controller", teacher: "Teacher",
+        admin: "Admin", controller: "School Controller", teacher: "Teacher",
     }
     return map[role] || role
 }

@@ -530,7 +530,7 @@ export default function MentorDashboard() {
                                     </div>
                                     <div className="min-w-0 flex-1">
                                         <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">Champion</span>
-                                        <p className="mt-1 truncate text-sm font-bold text-slate-900 dark:text-white" title={winner.name}>{winner.name}</p>
+                                        <p className="mt-1 break-words text-sm font-bold leading-snug text-slate-900 dark:text-white" title={winner.name}>{winner.name}</p>
                                         <p className="text-[11px] text-slate-500 dark:text-slate-400">{winner.standard}</p>
                                     </div>
                                     <div className="shrink-0 text-right">
@@ -571,7 +571,7 @@ export default function MentorDashboard() {
                                                 {rank}
                                             </div>
                                             <div className="min-w-0 flex-1">
-                                                <p className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100" title={stu.name}>{stu.name}</p>
+                                                <p className="break-words text-xs font-semibold leading-snug text-slate-800 dark:text-slate-100" title={stu.name}>{stu.name}</p>
                                                 <p className="mt-0.5 text-[10px] text-slate-400">{stu.standard}</p>
                                             </div>
                                             <div className={"shrink-0 rounded-lg px-2.5 py-1.5 text-right " + (rank <= 3

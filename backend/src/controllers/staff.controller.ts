@@ -3,11 +3,13 @@ import { db } from '../config/db';
 import {
     ADMINISTRATIVE_STAFF_ROLES,
     LEADERSHIP_STAFF_ROLES,
+    NON_TEACHING_STAFF_ROLES,
     TEACHING_STAFF_ROLES,
     getStaffId,
     getDelegationContext,
     isLeadershipStaffRole,
     isAdministrativeStaffRole,
+    isSchoolControllerRole,
     staffDomainForRole,
     staffRoleLabel,
 } from '../utils/staff.utils';
@@ -20,7 +22,7 @@ const SAFE_STAFF_COLUMNS = `
     id, profile_id, name, role, phone, email, photo_url, address, place,
     phone_contacts, staff_id, is_active, created_at
 `;
-const STAFF_ROLES = [...TEACHING_STAFF_ROLES, ...LEADERSHIP_STAFF_ROLES, ...ADMINISTRATIVE_STAFF_ROLES];
+const STAFF_ROLES = [...TEACHING_STAFF_ROLES, ...NON_TEACHING_STAFF_ROLES];
 
 function invalidateStaffCaches() {
     invalidateCacheByPrefix('staff:');
@@ -459,6 +461,7 @@ export const getAllStaff = async (_req: Request, res: Response) => {
                 const staff_category = staffDomainForRole(member.role);
                 if (responsibilities.length === 0) {
                     if (isLeadershipStaffRole(member.role)) responsibilities.push('Leadership Role');
+                    else if (isSchoolControllerRole(member.role)) responsibilities.push('School Controller');
                     else if (isAdministrativeStaffRole(member.role)) responsibilities.push('System Administration');
                     else responsibilities.push('General Mentor');
                 }

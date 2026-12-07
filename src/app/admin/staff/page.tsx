@@ -96,7 +96,7 @@ function roleLabel(role?: string) {
         principal: "Principal",
         vice_principal: "Vice Principal",
         admin: "Administrator",
-        controller: "Administrator",
+        controller: "School Controller",
     }
     return labels[role || ""] || role || "Staff"
 }

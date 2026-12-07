@@ -3,8 +3,9 @@ import { db } from '../config/db';
 import { invalidateCacheByPrefix } from '../utils/server-cache';
 
 /**
- * Carry the previous year's student standards and divisions forward unchanged.
- * It intentionally does not copy timetables, attendance, or mentor assignments.
+ * Carry the previous year's academic placement standards and Hifz divisions
+ * forward unchanged. School roster sections are managed separately and are
+ * intentionally not copied here, along with timetables and mentor assignments.
  */
 export const copyPreviousYearPlacements = async (req: Request, res: Response) => {
     const client = await db.getClient();
@@ -50,15 +51,15 @@ export const copyPreviousYearPlacements = async (req: Request, res: Response) =>
         );
         const copiedSnapshots = await client.query(
             `INSERT INTO student_year_snapshots (
-                student_id, academic_year_id, school_standard, school_section,
+                student_id, academic_year_id, school_standard,
                 hifz_mentor_id, school_mentor_id, madrasa_mentor_id, status, updated_at
              )
-             SELECT p.student_id, $1, p.standard, p.division, NULL, NULL, NULL, 'active', now()
+             SELECT p.student_id, $1, p.standard, NULL, NULL, NULL, 'active', now()
              FROM academic_student_placements p
              WHERE p.academic_year_id = $1
              ON CONFLICT (student_id, academic_year_id)
              DO UPDATE SET school_standard = EXCLUDED.school_standard,
-                           school_section = EXCLUDED.school_section,
+                           school_section = NULL,
                            hifz_mentor_id = NULL,
                            school_mentor_id = NULL,
                            madrasa_mentor_id = NULL,

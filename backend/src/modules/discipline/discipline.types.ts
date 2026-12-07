@@ -28,12 +28,12 @@ export type ActionStatus = typeof ACTION_STATUSES[number];
 export type ParentStatus = typeof PARENT_STATUSES[number];
 
 export const DISCIPLINE_VIEW_ROLES = [
-    'admin', 'principal', 'vice_principal', 'controller', 'staff', 'teacher', 'usthad', 'mentor',
+    'admin', 'principal', 'vice_principal', 'staff', 'teacher', 'usthad', 'mentor',
 ];
 
 export const DISCIPLINE_REPORT_ROLES = DISCIPLINE_VIEW_ROLES;
-export const DISCIPLINE_REVIEW_ROLES = ['admin', 'principal', 'vice_principal', 'controller'];
-export const DISCIPLINE_SETTINGS_ROLES = ['admin', 'principal', 'controller'];
+export const DISCIPLINE_REVIEW_ROLES = ['admin', 'principal', 'vice_principal'];
+export const DISCIPLINE_SETTINGS_ROLES = ['admin', 'principal'];
 
 export function isReviewRole(role: unknown) {
     return DISCIPLINE_REVIEW_ROLES.includes(String(role || '').toLowerCase());

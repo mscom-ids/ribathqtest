@@ -33,6 +33,7 @@ type Props = {
     academicYearId: string
     students: Placement[]
     onGroupsChanged?: () => void
+    lockedDepartment?: Department
 }
 
 function errorMessage(error: unknown) {
@@ -50,11 +51,12 @@ function divisionLabel(division: string) {
 function invalidateAttendanceSetupCache() {
     invalidateCache("/academic-placements/attendance-groups")
     invalidateCache("/attendance/schedules")
+    invalidateCache("/attendance/schedules-for-date")
 }
 
-export function AttendanceGroups({ academicYearId, students, onGroupsChanged }: Props) {
+export function AttendanceGroups({ academicYearId, students, onGroupsChanged, lockedDepartment }: Props) {
     const { toast } = useToast()
-    const [department, setDepartment] = useState<Department>("hifz")
+    const [department, setDepartment] = useState<Department>(lockedDepartment || "hifz")
     const [groups, setGroups] = useState<AttendanceGroup[]>([])
     const [mentors, setMentors] = useState<Mentor[]>([])
     const [divisions, setDivisions] = useState<Division[]>([])
@@ -134,9 +136,10 @@ export function AttendanceGroups({ academicYearId, students, onGroupsChanged }: 
         const query = studentSearch.trim().toLowerCase()
         return students.filter(student =>
             student.standard === manageGroup.standard
-            && (manageGroup.division === NO_DIVISION_ROSTER
-                ? !student.division
-                : student.division === manageGroup.division)
+            && (manageGroup.department === "school"
+                || (manageGroup.division === NO_DIVISION_ROSTER
+                    ? !student.division
+                    : student.division === manageGroup.division))
             && (!query || student.name.toLowerCase().includes(query) || student.adm_no.toLowerCase().includes(query)),
         )
     }, [manageGroup, studentSearch, students])
@@ -146,7 +149,9 @@ export function AttendanceGroups({ academicYearId, students, onGroupsChanged }: 
 
     function openCreate() {
         const initialStandard = "5th"
-        const initialDivision = divisions.find(item => item.standard === initialStandard)?.name || NO_DIVISION_ROSTER
+        const initialDivision = department === "school"
+            ? "Combined"
+            : divisions.find(item => item.standard === initialStandard)?.name || NO_DIVISION_ROSTER
         setStandard(initialStandard)
         setDivision(initialDivision)
         setMentorId("__none")
@@ -157,7 +162,8 @@ export function AttendanceGroups({ academicYearId, students, onGroupsChanged }: 
         setManageGroup(group)
         const eligible = new Set(students.filter(student =>
             student.standard === group.standard
-            && (group.division === NO_DIVISION_ROSTER ? !student.division : student.division === group.division)
+            && (group.department === "school"
+                || (group.division === NO_DIVISION_ROSTER ? !student.division : student.division === group.division))
         ).map(student => student.adm_no))
         setSelectedIds((group.student_ids || []).filter(id => eligible.has(id)))
         setStudentSearch("")
@@ -260,23 +266,25 @@ export function AttendanceGroups({ academicYearId, students, onGroupsChanged }: 
                     </div>
                     <Button onClick={openCreate}><Plus className="mr-2 h-4 w-4" />Create roster</Button>
                 </div>
-                <div className="mt-4 inline-flex rounded-lg bg-slate-100 p-1">
-                    {DEPARTMENTS.map(item => {
-                        const groupCount = groups.filter(group => group.department === item).length
-                        return (
-                            <button
-                                key={item}
-                                type="button"
-                                aria-pressed={department === item}
-                                onClick={() => setDepartment(item)}
-                                className={"rounded-md px-4 py-2 text-sm font-bold transition " + (department === item ? "bg-white text-blue-700 shadow-sm" : "text-slate-500 hover:text-slate-800")}
-                            >
-                                {departmentLabel(item)}
-                                <span className={"ml-2 rounded px-1.5 py-0.5 text-[10px] " + (department === item ? "bg-blue-50 text-blue-700" : "bg-slate-200 text-slate-500")}>{groupCount}</span>
-                            </button>
-                        )
-                    })}
-                </div>
+                {!lockedDepartment && (
+                    <div className="mt-4 inline-flex rounded-lg bg-slate-100 p-1">
+                        {DEPARTMENTS.map(item => {
+                            const groupCount = groups.filter(group => group.department === item).length
+                            return (
+                                <button
+                                    key={item}
+                                    type="button"
+                                    aria-pressed={department === item}
+                                    onClick={() => setDepartment(item)}
+                                    className={"rounded-md px-4 py-2 text-sm font-bold transition " + (department === item ? "bg-white text-blue-700 shadow-sm" : "text-slate-500 hover:text-slate-800")}
+                                >
+                                    {departmentLabel(item)}
+                                    <span className={"ml-2 rounded px-1.5 py-0.5 text-[10px] " + (department === item ? "bg-blue-50 text-blue-700" : "bg-slate-200 text-slate-500")}>{groupCount}</span>
+                                </button>
+                            )
+                        })}
+                    </div>
+                )}
             </div>
 
             <div className="grid gap-px border-b border-slate-200 bg-slate-200 sm:grid-cols-3">
@@ -341,33 +349,48 @@ export function AttendanceGroups({ academicYearId, students, onGroupsChanged }: 
 
             <Dialog open={createOpen} onOpenChange={setCreateOpen}>
                 <DialogContent>
-                    <DialogHeader><DialogTitle>Create {departmentLabel(department)} division roster</DialogTitle></DialogHeader>
+                    <DialogHeader><DialogTitle>Create {department === "school" ? "School roster" : `${departmentLabel(department)} division roster`}</DialogTitle></DialogHeader>
                     <div className="space-y-4">
                         <div>
                             <p className="mb-2 text-xs font-black uppercase text-slate-500">Standard</p>
                             <Select value={standard} onValueChange={nextStandard => {
                                 setStandard(nextStandard)
-                                setDivision(divisions.find(item => item.standard === nextStandard)?.name || NO_DIVISION_ROSTER)
+                                setDivision(department === "school"
+                                    ? (division && division !== NO_DIVISION_ROSTER ? division : "Combined")
+                                    : divisions.find(item => item.standard === nextStandard)?.name || NO_DIVISION_ROSTER)
                             }}>
                                 <SelectTrigger><SelectValue /></SelectTrigger>
                                 <SelectContent>{STANDARDS.map(item => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent>
                             </Select>
                         </div>
                         <div>
-                            <p className="mb-2 text-xs font-black uppercase text-slate-500">Division</p>
-                            <Select value={division || NO_DIVISION_ROSTER} onValueChange={setDivision}>
-                                <SelectTrigger><SelectValue placeholder="Select division" /></SelectTrigger>
-                                <SelectContent>
-                                    {divisionOptions.length === 0
-                                        ? <SelectItem value={NO_DIVISION_ROSTER}>No division</SelectItem>
-                                        : divisionOptions.map(item => <SelectItem key={item.id} value={item.name}>{item.name}</SelectItem>)}
-                                </SelectContent>
-                            </Select>
-                            <p className="mt-2 text-xs text-slate-500">
-                                {divisionOptions.length
-                                    ? "Only divisions configured for this standard are available."
-                                    : "No divisions are configured, so this roster includes students placed in this standard without a division."}
-                            </p>
+                            <p className="mb-2 text-xs font-black uppercase text-slate-500">{department === "school" ? "School roster label" : "Division"}</p>
+                            {department === "school" ? (
+                                <>
+                                    <Input
+                                        value={division === NO_DIVISION_ROSTER ? "" : division}
+                                        onChange={event => setDivision(event.target.value)}
+                                        placeholder="Example: Combined, A, or School A"
+                                    />
+                                    <p className="mt-2 text-xs text-slate-500">This label is independent from the Hifz divisions. All active students in the selected standard can be assigned here.</p>
+                                </>
+                            ) : (
+                                <>
+                                    <Select value={division || NO_DIVISION_ROSTER} onValueChange={setDivision}>
+                                        <SelectTrigger><SelectValue placeholder="Select division" /></SelectTrigger>
+                                        <SelectContent>
+                                            {divisionOptions.length === 0
+                                                ? <SelectItem value={NO_DIVISION_ROSTER}>No division</SelectItem>
+                                                : divisionOptions.map(item => <SelectItem key={item.id} value={item.name}>{item.name}</SelectItem>)}
+                                        </SelectContent>
+                                    </Select>
+                                    <p className="mt-2 text-xs text-slate-500">
+                                        {divisionOptions.length
+                                            ? "Only divisions configured for this standard are available."
+                                            : "No divisions are configured, so this roster includes students placed in this standard without a division."}
+                                    </p>
+                                </>
+                            )}
                         </div>
                         <div>
                             <p className="mb-2 text-xs font-black uppercase text-slate-500">Mentor</p>
@@ -395,6 +418,9 @@ export function AttendanceGroups({ academicYearId, students, onGroupsChanged }: 
                         <DialogTitle>{manageGroup?.standard} - {manageGroup ? divisionLabel(manageGroup.division) : ""} students</DialogTitle>
                     </DialogHeader>
                     <Input value={studentSearch} onChange={event => setStudentSearch(event.target.value)} placeholder="Search eligible students" />
+                    {manageGroup?.department === "school" && (
+                        <p className="text-xs text-slate-500">Showing every active student in {manageGroup.standard}; Hifz divisions are ignored for School rosters.</p>
+                    )}
                     <div className="flex items-center justify-between text-sm">
                         <button type="button" className="flex items-center gap-2 font-bold text-blue-700" onClick={toggleVisibleStudents}>
                             {allVisibleSelected ? <CheckSquare2 className="h-4 w-4" /> : <Square className="h-4 w-4" />}

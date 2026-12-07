@@ -16,7 +16,7 @@ import {
 const router = Router();
 
 // Staff (Mentor) routes
-const staffRoles = ['admin', 'principal', 'vice_principal', 'staff', 'usthad', 'mentor', 'controller'];
+const staffRoles = ['admin', 'principal', 'vice_principal', 'staff', 'usthad', 'mentor'];
 router.get('/assignable-mentors', verifyToken, requireRole(staffRoles), getAssignableMentors);
 router.post('/request', verifyToken, requireRole(staffRoles), createDelegationRequest);
 router.get('/my-requests', verifyToken, requireRole(staffRoles), getOutgoingRequests);

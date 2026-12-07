@@ -4,7 +4,7 @@ import { listGuardianAccess, reissueGuardianInvitation, saveGuardianAccess } fro
 import { verifyToken, requireRole } from '../middleware/auth.middleware';
 
 const router = Router();
-const officeRoles = ['admin', 'controller'];
+const officeRoles = ['admin'];
 
 router.use(verifyToken, requireRole(officeRoles));
 router.use(async (req, res, next) => {

@@ -23,9 +23,9 @@ import {
 import { correctStudentLeave } from '../controllers/leave-corrections.controller';
 
 const router = Router();
-const LEAVE_VIEW_ROLES = ['admin', 'principal', 'vice_principal', 'controller', 'staff', 'usthad', 'mentor'];
-const LEAVE_MANAGE_ROLES = ['admin', 'principal', 'vice_principal', 'controller'];
-const LEAVE_RETURN_ROLES = ['admin', 'principal', 'vice_principal', 'controller', 'staff', 'usthad', 'mentor'];
+const LEAVE_VIEW_ROLES = ['admin', 'principal', 'vice_principal', 'staff', 'usthad', 'mentor'];
+const LEAVE_MANAGE_ROLES = ['admin', 'principal', 'vice_principal'];
+const LEAVE_RETURN_ROLES = ['admin', 'principal', 'vice_principal', 'staff', 'usthad', 'mentor'];
 
 router.use(verifyToken);
 router.use(verifyDelegation);

@@ -5,7 +5,7 @@ import { verifyToken, verifyDelegation, requireRole } from '../middleware/auth.m
 
 const router = Router();
 
-const REPORT_ROLES = ['admin', 'principal', 'vice_principal', 'controller', 'mentor', 'usthad', 'staff', 'teacher'];
+const REPORT_ROLES = ['admin', 'principal', 'vice_principal', 'mentor', 'usthad', 'staff', 'teacher'];
 
 router.use(verifyToken);
 router.use(verifyDelegation);
@@ -17,6 +17,6 @@ router.get('/student-progress', getUnifiedStudentProgressReport);
 router.get('/management/attendance', getManagementAttendanceReport);
 router.get('/management/progress', getManagementProgressReport);
 router.get('/management/faculty', getMentorReports);
-router.get('/leaderboard', requireRole(['admin', 'principal', 'vice_principal', 'controller']), getTopPerformanceLeaderboard);
+router.get('/leaderboard', requireRole(['admin', 'principal', 'vice_principal']), getTopPerformanceLeaderboard);
 
 export default router;

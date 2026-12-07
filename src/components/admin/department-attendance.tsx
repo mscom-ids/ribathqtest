@@ -29,6 +29,14 @@ function isOutsideStudent(student: StudentMark) {
 function toLocalDateStr(d: Date) {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
+
+function toAttendanceDateKey(value: unknown) {
+    if (!value) return ""
+    const raw = String(value)
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw
+    const parsed = new Date(raw)
+    return Number.isNaN(parsed.getTime()) ? raw.slice(0, 10) : toLocalDateStr(parsed)
+}
 // Use JS standard getDay() values (0=Sun, 1=Mon ... 6=Sat)
 // which matches how attendance_schedules.day_of_week values are stored
 function getDayOfWeek(d: Date) {
@@ -86,13 +94,14 @@ export function DepartmentAttendance({ department }: { department: "hifz" | "sch
 
     const fetchStaff = async () => {
         try {
-            const res = await cachedGet('/staff', undefined, 60_000)
+            const endpoint = department === 'school' ? '/attendance/school-mentors' : '/staff'
+            const res = await cachedGet(endpoint, undefined, 60_000)
             const data = res.data.data || res.data.staff || res.data || []
             setStaffList(Array.isArray(data) ? data : [])
         } catch (e) { console.error("Failed to load staff", e) }
     }
 
-    const effectiveMaxDays = ['admin', 'principal', 'vice_principal'].includes(userRole) ? 30 : 3
+    const effectiveMaxDays = ['admin', 'principal', 'vice_principal', 'controller'].includes(userRole) ? 30 : 3
 
     const fetchData = useCallback(async () => {
         if (!selectedYearId) return
@@ -100,8 +109,8 @@ export function DepartmentAttendance({ department }: { department: "hifz" | "sch
         try {
             const dateStr = toLocalDateStr(viewDate)
             const [schedRes, dashRes] = await Promise.all([
-                cachedGet('/attendance/schedules', { academic_year_id: selectedYearId }, 60_000),
-                cachedGet('/attendance/dashboard', { start_date: dateStr, end_date: dateStr }, 15_000)
+                cachedGet('/attendance/schedules-for-date', { academic_year_id: selectedYearId, date: dateStr }, 60_000),
+                cachedGet('/attendance/dashboard', { start_date: dateStr, end_date: dateStr, academic_year_id: selectedYearId }, 15_000)
             ])
             if (schedRes.data.success) {
                 // Filter schedules by department (class_type) natively upon fetch
@@ -221,8 +230,7 @@ export function DepartmentAttendance({ department }: { department: "hifz" | "sch
         let allMentorTracking: any = null
         const cancelled = dashboardData.cancellations?.find((c: any) => {
             if (c.schedule_id !== sched.id) return false
-            const localDateStr = new Date(c.date).toLocaleDateString('en-CA')
-            return localDateStr === viewDateStr || c.date?.startsWith?.(viewDateStr)
+            return toAttendanceDateKey(c.date) === viewDateStr
         })
         const cancelledStandards = getCancelledStandards(cancelled)
         const hasPartialCancellation = !!cancelled && cancelledStandards.length > 0
@@ -236,9 +244,7 @@ export function DepartmentAttendance({ department }: { department: "hifz" | "sch
 
         const marksForSched = dashboardData.marks?.filter((m: any) => {
             if (m.schedule_id !== sched.id) return false;
-            // Handle timezone offset for Postgres DATE strings
-            const localDateStr = new Date(m.date).toLocaleDateString('en-CA'); // en-CA gives YYYY-MM-DD
-            return localDateStr === viewDateStr || m.date?.startsWith(viewDateStr);
+            return toAttendanceDateKey(m.date) === viewDateStr
         }) || [];
 
         // If viewing a specific mentor
@@ -349,8 +355,9 @@ export function DepartmentAttendance({ department }: { department: "hifz" | "sch
             const res = await api.post('/attendance/mark', payload)
             if (res.data.success) {
                 invalidateCache('/attendance/dashboard')
+                invalidateCache('/attendance/schedules-for-date')
                 setRosterModal(null)
-                fetchData()
+                await fetchData()
             }
         } catch (e: any) {
             alert(e.response?.data?.error || "Error submitting attendance")
@@ -480,7 +487,8 @@ export function DepartmentAttendance({ department }: { department: "hifz" | "sch
     const totalCount = groupedDaySessions.length
     const completedCount = groupedDaySessions.filter(group => getGroupedState(group) === 'completed').length
     const cancelledCount = groupedDaySessions.filter(group => getGroupedState(group) === 'cancelled').length
-    const pendingCount = groupedDaySessions.filter(group => ['pending', 'upcoming', 'partial'].includes(getGroupedState(group))).length
+    const upcomingCount = groupedDaySessions.filter(group => getGroupedState(group) === 'upcoming').length
+    const pendingCount = groupedDaySessions.filter(group => ['pending', 'partial'].includes(getGroupedState(group))).length
 
     const dateLabel = isToday ? "Today" : isYesterday ? "Yesterday" : viewDate.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })
 
@@ -647,13 +655,15 @@ export function DepartmentAttendance({ department }: { department: "hifz" | "sch
                 {/* Info bar */}
                 <div className={cn(
                     "mt-3 rounded-lg px-3 py-2 text-[12px] font-medium flex items-center gap-2",
-                    ['admin', 'principal', 'vice_principal'].includes(userRole)
+                    ['admin', 'principal', 'vice_principal', 'controller'].includes(userRole)
                         ? "bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300"
                         : "bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-300"
                 )}>
                     <Lock className="h-3.5 w-3.5 shrink-0" />
                     <span>
-                        {['admin', 'principal', 'vice_principal'].includes(userRole)
+                        {userRole === 'controller'
+                            ? "School Controller access — mark or edit attendance for the past 30 days"
+                            : ['admin', 'principal', 'vice_principal'].includes(userRole)
                             ? "Admin access — mark or edit attendance for the past 30 days"
                             : "Mentor access — mark or edit attendance for the past 3 days only"
                         }
@@ -673,11 +683,12 @@ export function DepartmentAttendance({ department }: { department: "hifz" | "sch
             </div>
 
             {/* ── Summary Cards ───────────────────────────────────────── */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
                 {[
                     { label: "Total Classes", value: totalCount, color: "text-slate-800 dark:text-white", lcolor: "text-slate-400" },
                     { label: "Completed", value: completedCount, color: "text-[#22c55e]", lcolor: "text-[#22c55e]" },
                     { label: "Pending", value: pendingCount, color: "text-amber-500", lcolor: "text-amber-500" },
+                    { label: "Upcoming", value: upcomingCount, color: "text-blue-500", lcolor: "text-blue-500" },
                     { label: "Cancelled", value: cancelledCount, color: "text-rose-500", lcolor: "text-rose-500" },
                 ].map(card => (
                     <div key={card.label} className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-xl p-5 shadow-sm">

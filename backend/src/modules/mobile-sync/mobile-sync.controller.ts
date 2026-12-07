@@ -87,7 +87,7 @@ export async function bootstrap(req: Request, res: Response) {
     const profile = profileResult.rows[0];
     if (!profile) return res.status(404).json({ success: false, error: 'Staff profile not found' });
 
-    const isAdminPortal = ['admin', 'controller'].includes(String(profile.role).toLowerCase());
+    const isAdminPortal = ['admin'].includes(String(profile.role).toLowerCase());
     const [students, cursorResult, adminDashboardResult] = await Promise.all([
       isAdminPortal
         ? db.query(

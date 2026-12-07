@@ -143,7 +143,7 @@ export default function LoginForm({ parentOnly = false, redirectTo }: LoginFormP
             if (profile.role) {
                 try { sessionStorage.setItem('__urole', profile.role) } catch { /* ignore */ }
             }
-            const examReturn = redirectTo?.startsWith('/hifz/exam/') && ['admin','principal','vice_principal','controller'].includes(profile.role) ? redirectTo : null
+            const examReturn = redirectTo?.startsWith('/hifz/exam/') && ['admin','principal','vice_principal'].includes(profile.role) ? redirectTo : null
             window.location.replace(parentOnly ? "/home" : examReturn || getRedirectPathForRole(profile.role))
         } catch (err: unknown) {
             const error = err instanceof Error ? err : new Error("Failed to login")

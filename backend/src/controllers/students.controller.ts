@@ -25,6 +25,73 @@ const LIGHT_STUDENT_COLS =
      admission_date AS date_of_join,
      place, hifz_mentor_id, school_mentor_id, madrasa_mentor_id, phone_number, exit_date`;
 
+const CONTROLLER_STUDENT_COLS =
+    `adm_no, name, standard, batch_year, photo_url, status, gender, school_mentor_id,
+     admission_date AS admission_date,
+     admission_date AS date_of_join`;
+
+const isControllerUser = (req: Request) =>
+  String((req as any).user?.role || '').trim().toLowerCase() === 'controller';
+
+type SchoolRosterRow = {
+  student_id: string;
+  school_standard: string | null;
+  school_section: string | null;
+  school_mentor_id: string | null;
+};
+
+async function getSchoolRosterMap(studentIds: string[], academicYearId: string | null) {
+  if (!academicYearId || studentIds.length === 0) return new Map<string, SchoolRosterRow>();
+  const result = await db.query(
+    `SELECT DISTINCT ON (gs.student_id)
+            gs.student_id,
+            g.standard AS school_standard,
+            NULLIF(g.division, '__none') AS school_section,
+            g.mentor_id AS school_mentor_id
+     FROM attendance_group_students gs
+     JOIN attendance_groups g ON g.id = gs.group_id
+     WHERE gs.student_id = ANY($1::text[])
+       AND gs.academic_year_id = $2
+       AND gs.department = 'school'
+       AND gs.effective_until IS NULL
+     ORDER BY gs.student_id, gs.effective_from DESC, gs.created_at DESC`,
+    [studentIds, academicYearId],
+  );
+  return new Map<string, SchoolRosterRow>(result.rows.map((row: SchoolRosterRow) => [String(row.student_id), row]));
+}
+
+function applyControllerSchoolRoster(student: Record<string, unknown>, roster: SchoolRosterRow | undefined) {
+  if (roster) {
+    return {
+      ...student,
+      school_standard: roster.school_standard || student.school_standard || student.standard,
+      school_section: roster.school_section || null,
+      school_mentor_id: roster.school_mentor_id || student.school_mentor_id || null,
+    };
+  }
+  // A Hifz placement division must never be presented as a School section.
+  return { ...student, school_section: null };
+}
+
+function sanitizeControllerStudent(student: any) {
+  if (!student) return student;
+  return {
+    adm_no: student.adm_no,
+    name: student.name,
+    standard: student.standard,
+    school_standard: student.school_standard ?? student.standard,
+    school_section: student.school_section ?? null,
+    batch_year: student.batch_year ?? null,
+    photo_url: student.photo_url ?? null,
+    status: student.status ?? 'active',
+    gender: student.gender ?? null,
+    school_mentor_id: student.school_mentor_id ?? null,
+    admission_date: student.admission_date ?? student.date_of_join ?? null,
+    date_of_join: student.date_of_join ?? student.admission_date ?? null,
+    ...(student.academic_year_mode ? { academic_year_mode: student.academic_year_mode } : {}),
+  };
+}
+
 const FULL_STUDENT_COLS =
     LIGHT_STUDENT_COLS + ', address, nationality, pincode, post, district, state, local_body, aadhar, id_mark, comprehensive_details';
 
@@ -127,7 +194,8 @@ export const getAllStudents = async (req: Request, res: Response) => {
     // ?light=true skips the heavy comprehensive_details JSON column —
     // the listing pages don't need it and dropping it cuts payload size
     // and serialization time significantly when there are many students.
-    const cols = light === 'true' ? LIGHT_STUDENT_COLS : FULL_STUDENT_COLS;
+    const isController = isControllerUser(req);
+    const cols = isController ? CONTROLLER_STUDENT_COLS : light === 'true' ? LIGHT_STUDENT_COLS : FULL_STUDENT_COLS;
     const whereParts: string[] = ['1=1'];
     let query = `SELECT ${cols} FROM students WHERE `;
     const params: any[] = [];
@@ -236,9 +304,18 @@ export const getAllStudents = async (req: Request, res: Response) => {
             academicContext.academicYearId
           )
         : new Map<string, any>();
+      const schoolRosterMap = isController
+        ? await getSchoolRosterMap(payload.rows.map((student: any) => student.adm_no), academicContext.academicYearId)
+        : new Map<string, any>();
       return res.json({
         success: true,
-        students: payload.rows.map((student: any) => applyAcademicSnapshot(student, snapshotMap.get(student.adm_no))),
+        students: payload.rows.map((student: any) => {
+          const snapped = applyAcademicSnapshot(student, snapshotMap.get(student.adm_no));
+          const schoolScoped = isController
+            ? applyControllerSchoolRoster(snapped, schoolRosterMap.get(student.adm_no))
+            : snapped;
+          return isController ? sanitizeControllerStudent(schoolScoped) : schoolScoped;
+        }),
         academic_year_mode: academicContext.mode,
         pagination: { limit, offset, total: includeCount ? payload.total || 0 : null },
       });
@@ -274,9 +351,18 @@ export const getAllStudents = async (req: Request, res: Response) => {
           academicContext.academicYearId
         )
       : new Map<string, any>();
+    const schoolRosterMap = isController
+      ? await getSchoolRosterMap(rows.map((student: any) => student.adm_no), academicContext.academicYearId)
+      : new Map<string, any>();
     res.json({
       success: true,
-      students: rows.map((student: any) => applyAcademicSnapshot(student, snapshotMap.get(student.adm_no))),
+      students: rows.map((student: any) => {
+        const snapped = applyAcademicSnapshot(student, snapshotMap.get(student.adm_no));
+        const schoolScoped = isController
+          ? applyControllerSchoolRoster(snapped, schoolRosterMap.get(student.adm_no))
+          : snapped;
+        return isController ? sanitizeControllerStudent(schoolScoped) : schoolScoped;
+      }),
       academic_year_mode: academicContext.mode,
     });
 
@@ -483,7 +569,8 @@ export const getStudentById = async (req: Request, res: Response) => {
 
     // ?light=true skips the heavy comprehensive_details JSON for callers like
     // the daily-entry form that only need name + a couple of flags.
-    const cols = light === 'true' ? LIGHT_STUDENT_COLS : '*';
+    const isController = isControllerUser(req);
+    const cols = isController ? CONTROLLER_STUDENT_COLS : light === 'true' ? LIGHT_STUDENT_COLS : '*';
     const user = (req as any).user;
     const params: any[] = [studentId];
     let studentQuery = `SELECT ${cols} FROM students WHERE adm_no = $1`;
@@ -521,6 +608,17 @@ export const getStudentById = async (req: Request, res: Response) => {
       ? await getStudentYearSnapshotMap(db, [studentId], academicContext.academicYearId)
       : new Map<string, any>();
     const student = applyAcademicSnapshot(result.rows[0], snapshotMap.get(studentId));
+
+    if (isController) {
+      const schoolRosterMap = await getSchoolRosterMap([studentId], academicContext.academicYearId);
+      return res.json({
+        success: true,
+        student: sanitizeControllerStudent({
+          ...applyControllerSchoolRoster(student, schoolRosterMap.get(studentId)),
+          academic_year_mode: academicContext.mode,
+        }),
+      });
+    }
 
     res.json({ success: true, student: { ...student, is_outside, academic_year_mode: academicContext.mode } });
   } catch (err) {

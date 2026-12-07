@@ -4,8 +4,8 @@ import { verifyToken, verifyDelegation, requireRole } from '../middleware/auth.m
 
 const router = express.Router();
 
-const VIEW_ROLES = ['admin', 'principal', 'vice_principal', 'controller', 'staff', 'usthad', 'mentor'];
-const MANAGE_ROLES = ['admin', 'principal', 'vice_principal', 'controller'];
+const VIEW_ROLES = ['admin', 'principal', 'vice_principal', 'staff', 'usthad', 'mentor'];
+const MANAGE_ROLES = ['admin', 'principal', 'vice_principal'];
 
 router.use(verifyToken);
 router.use(verifyDelegation);

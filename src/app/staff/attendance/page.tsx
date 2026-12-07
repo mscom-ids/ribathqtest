@@ -182,7 +182,7 @@ export default function StaffAttendancePage() {
     // A supervisor NOT focused on a mentor sees every mentor's schedule rows, so
     // each row is labelled with its owning mentor (and marking is attributed to
     // that mentor). While focused, the view is already scoped to one mentor.
-    const isSupervisorRole = ["admin", "principal", "vice_principal", "controller"].includes(userRole)
+    const isSupervisorRole = ["admin", "principal", "vice_principal"].includes(userRole)
     const [isFocusMode, setIsFocusMode] = useState(false)
     useEffect(() => {
         if (typeof window !== "undefined") setIsFocusMode(sessionStorage.getItem("mentorFocus") === "1")
