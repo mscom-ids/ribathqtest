@@ -35,7 +35,7 @@ class _StudentBadgesSectionState extends State<StudentBadgesSection> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: const Color(0xFFF3F4F6),
+        color: AppColors.winePale,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: AppColors.border),
       ),
@@ -57,7 +57,7 @@ class _StudentBadgesSectionState extends State<StudentBadgesSection> {
               const Icon(
                 Icons.verified_rounded,
                 size: 18,
-                color: AppColors.emeraldDark,
+                color: AppColors.wine,
               ),
               const Spacer(),
               if (widget.isSyncing && badges.isEmpty)
@@ -80,7 +80,7 @@ class _StudentBadgesSectionState extends State<StudentBadgesSection> {
                     style: const TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w800,
-                      color: AppColors.emeraldDark,
+                      color: AppColors.wineDeep,
                     ),
                   ),
                 ),
@@ -234,7 +234,7 @@ void showBadgeDetailDialog(BuildContext context, StudentBadge badge) {
                             style: const TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w700,
-                              color: AppColors.emeraldDark,
+                              color: AppColors.wine,
                             ),
                           ),
                         ],

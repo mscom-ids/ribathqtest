@@ -291,7 +291,7 @@ export const getExamMarks = async (req: Request, res: Response) => {
         const { subject_id } = req.query;
         await assertExamAllowedForRole(req, id);
         
-        let query = 'SELECT subject_id, student_id, marks_obtained, remarks FROM exam_results WHERE exam_id = $1';
+        let query = 'SELECT subject_id, student_id, marks_obtained, remarks, is_absent FROM exam_results WHERE exam_id = $1';
         const params: any[] = [id];
         
         if (subject_id) {
@@ -353,7 +353,7 @@ export const upsertExamMarks = async (req: Request, res: Response) => {
             const activePlacements = new Set(placementResult.rows.map(r => `${r.student_id}::${r.standard}`));
 
             const toDelete: { studentId: string; subjectId: string }[] = [];
-            const toUpsert: { studentId: string; subjectId: string; marks: number; remarks: string | null }[] = [];
+            const toUpsert: { studentId: string; subjectId: string; marks: number; remarks: string | null; isAbsent: boolean }[] = [];
             for (const update of updates) {
                 const subject = subjectMap.get(update.subject_id);
                 const studentId = String(update.student_id || '').trim();
@@ -365,7 +365,8 @@ export const upsertExamMarks = async (req: Request, res: Response) => {
                     toDelete.push({ studentId, subjectId: update.subject_id });
                     continue;
                 }
-                const marks = Number(update.marks_obtained);
+                const isAbsent = update.is_absent === true;
+                const marks = isAbsent ? 0 : Number(update.marks_obtained);
                 if (!Number.isFinite(marks) || marks < 0 || marks > Number(subject.max_marks)) {
                     throw new PortalError(`Marks must be between 0 and ${subject.max_marks}`, 400);
                 }
@@ -374,6 +375,7 @@ export const upsertExamMarks = async (req: Request, res: Response) => {
                     subjectId: update.subject_id,
                     marks,
                     remarks: update.remarks ? String(update.remarks) : null,
+                    isAbsent,
                 });
             }
 
@@ -388,13 +390,14 @@ export const upsertExamMarks = async (req: Request, res: Response) => {
             if (toUpsert.length) {
                 const graderId = (req as any).user?.profile_id || null;
                 await client.query(
-                    `INSERT INTO exam_results (exam_id, subject_id, student_id, marks_obtained, remarks, grader_id)
-                     SELECT $1, t.subject_id, t.student_id, t.marks_obtained, t.remarks, $6
-                     FROM unnest($2::uuid[], $3::text[], $4::numeric[], $5::text[]) AS t(subject_id, student_id, marks_obtained, remarks)
+                    `INSERT INTO exam_results (exam_id, subject_id, student_id, marks_obtained, remarks, is_absent, grader_id)
+                     SELECT $1, t.subject_id, t.student_id, t.marks_obtained, t.remarks, t.is_absent, $7
+                     FROM unnest($2::uuid[], $3::text[], $4::numeric[], $5::text[], $6::boolean[]) AS t(subject_id, student_id, marks_obtained, remarks, is_absent)
                      ON CONFLICT (student_id, subject_id)
                      DO UPDATE SET
                         marks_obtained = EXCLUDED.marks_obtained,
                         remarks = EXCLUDED.remarks,
+                        is_absent = EXCLUDED.is_absent,
                         grader_id = EXCLUDED.grader_id,
                         updated_at = now()`,
                     [
@@ -403,6 +406,7 @@ export const upsertExamMarks = async (req: Request, res: Response) => {
                         toUpsert.map(r => r.studentId),
                         toUpsert.map(r => r.marks),
                         toUpsert.map(r => r.remarks),
+                        toUpsert.map(r => r.isAbsent),
                         graderId,
                     ]
                 );

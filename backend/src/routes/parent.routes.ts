@@ -1,6 +1,14 @@
 import { NextFunction, Request, Response, Router } from 'express';
 import rateLimit from 'express-rate-limit';
-import { getMyChildren, getParentDashboard, parentLogin, submitLeaveRequest } from '../controllers/parent.controller';
+import {
+  acknowledgeParentDisciplineNotice,
+  cancelParentLeaveRequest,
+  getMyChildren,
+  getParentDashboard,
+  parentLogin,
+  submitLeaveRequest,
+  updateParentLeaveRequest,
+} from '../controllers/parent.controller';
 import { verifyToken, requireRole } from '../middleware/auth.middleware';
 import { guardianLogin, redeemGuardianInvitation } from '../controllers/guardian.controller';
 import {
@@ -75,8 +83,14 @@ router.get('/children', getMyChildren);
 // GET /api/parent/stream (Real-time SSE updates)
 router.get('/stream', streamParentUpdates);
 
-// POST /api/parent/leaves
+// POST /api/parent/leaves & management for pending parent requests
 router.post('/leaves', submitLeaveRequest);
+router.patch('/leaves/:id', updateParentLeaveRequest);
+router.post('/leaves/:id/cancel', cancelParentLeaveRequest);
+router.delete('/leaves/:id', cancelParentLeaveRequest);
+
+// POST /api/parent/discipline/:id/acknowledge
+router.post('/discipline/:id/acknowledge', acknowledgeParentDisciplineNotice);
 
 // Mobile push device registration & sign-out
 router.post('/devices', postRegisterParentDevice);

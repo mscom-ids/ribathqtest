@@ -15,6 +15,7 @@ import { cachedGet } from "@/lib/api-cache"
 import { OutCampusModal } from "../out-campus-modal"
 import { RecordReturnModal } from "../record-return-modal"
 import { LeaveCorrectionModal, isLeaveEditWindowOpen, type EditableLeave } from "../leave-correction-modal"
+import { MarkExitApprovedButton, PendingLeaveRequestsSection } from "@/components/leaves/PendingLeaveRequestsSection"
 
 export function OutCampusLeavesTab() {
     const [leaves, setLeaves] = useState<EditableLeave[]>([])
@@ -85,6 +86,8 @@ export function OutCampusLeavesTab() {
                 </Button>
             </div>
 
+            <PendingLeaveRequestsSection onUpdated={() => void fetchLeaves()} />
+
             <Card className="border-slate-200 dark:border-slate-800 overflow-hidden shadow-sm flex flex-col">
                 <div className="overflow-x-auto">
                     <Table>
@@ -148,10 +151,20 @@ export function OutCampusLeavesTab() {
                                     <TableCell className="text-center">
                                         {leave.status === 'outside' && <Badge className="bg-blue-100 text-blue-700 border-blue-300">OUTSIDE</Badge>}
                                         {leave.status === 'returned' && <Badge variant="outline" className="text-emerald-600 border-emerald-300 bg-emerald-50">RETURNED</Badge>}
-                                        {leave.status === 'pending' && <Badge variant="outline" className="text-amber-600 border-amber-300">PENDING</Badge>}
+                                        {leave.status === 'pending' && <Badge variant="outline" className="text-amber-600 border-amber-300 bg-amber-50">PENDING</Badge>}
+                                        {leave.status === 'approved' && <Badge variant="outline" className="text-purple-700 border-purple-300 bg-purple-50">APPROVED</Badge>}
+                                        {leave.status === 'rejected' && <Badge variant="outline" className="text-rose-700 border-rose-300 bg-rose-50">DECLINED</Badge>}
+                                        {leave.status === 'cancelled' && <Badge variant="outline" className="text-slate-600 border-slate-300 bg-slate-50">CANCELLED</Badge>}
                                     </TableCell>
                                     <TableCell className="text-right">
                                         <div className="flex justify-end gap-2">
+                                            {!leave.is_group && leave.status === 'approved' && (
+                                                <MarkExitApprovedButton
+                                                    leaveId={leave.id}
+                                                    studentName={leave.student?.name}
+                                                    onDone={() => void fetchLeaves()}
+                                                />
+                                            )}
                                             {!leave.is_group && (
                                                 isLeaveEditWindowOpen(leave.can_edit_exit_details, leave.exit_editable_until)
                                                 || isLeaveEditWindowOpen(leave.can_edit_return, leave.return_editable_until)

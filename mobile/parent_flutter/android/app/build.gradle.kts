@@ -1,4 +1,6 @@
+import java.io.File
 import java.io.FileInputStream
+import java.security.MessageDigest
 import java.util.Properties
 
 plugins {
@@ -69,4 +71,27 @@ kotlin {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+}
+
+android.applicationVariants.all {
+    val variant = this
+    variant.assembleProvider.configure {
+        doLast {
+            val flutterApkDir = layout.buildDirectory.dir("outputs/flutter-apk").get().asFile
+            val primaryApk = File(flutterApkDir, "app-${variant.buildType.name}.apk")
+            val fallbackApk = File(layout.buildDirectory.dir("outputs/apk/${variant.buildType.name}").get().asFile, "app-${variant.buildType.name}.apk")
+            val srcApk = if (primaryApk.exists()) primaryApk else fallbackApk
+            if (srcApk.exists()) {
+                flutterApkDir.mkdirs()
+                val safeVersion = (variant.versionName ?: "1.0.2").trim()
+                val suffix = if (variant.buildType.name == "release") "" else "-${variant.buildType.name}"
+                val destApk = File(flutterApkDir, "Ribathul Quran v$safeVersion$suffix.apk")
+                srcApk.copyTo(destApk, overwrite = true)
+                val sha1 = MessageDigest.getInstance("SHA-1")
+                    .digest(destApk.readBytes())
+                    .joinToString("") { "%02x".format(it) }
+                File(flutterApkDir, "${destApk.name}.sha1").writeText("$sha1  ${destApk.name}\n")
+            }
+        }
+    }
 }

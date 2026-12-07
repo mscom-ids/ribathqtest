@@ -3,6 +3,7 @@ import { FinanceActor, FinanceError } from './finance.types';
 import { requireFinanceManager } from './finance.auth';
 import { date, idempotencyKey, month } from './finance.validation';
 import { allocateOldestFirst, moneyToPaise, paiseToMoney } from '../../utils/finance-money';
+import { emitParentStudentUpdate } from '../../services/parent-realtime.service';
 
 type Queryable = {
     query: (text: string, params?: any[]) => Promise<{ rows: any[]; rowCount?: number | null }>;
@@ -314,7 +315,7 @@ export async function publishMonthlyFees(actor: FinanceActor, body: any) {
         const run = runResult.rows[0];
 
         publishStage = 'creating student dues';
-        await client.query(
+        const billed = await client.query(
             `WITH candidates AS (${BILLING_CANDIDATES_SQL})
              INSERT INTO finance_obligations
                 (student_id, obligation_type, description, amount, paid_amount, balance,
@@ -378,6 +379,15 @@ export async function publishMonthlyFees(actor: FinanceActor, body: any) {
         });
         publishStage = 'committing the monthly fees';
         await client.query('COMMIT');
+        for (const row of billed.rows) {
+            emitParentStudentUpdate({
+                studentId: String(row.student_id),
+                type: 'finance',
+                screen: 'finance',
+                title: 'Monthly Fee Published',
+                body: `Monthly fee for ${serviceMonth.slice(0, 7)} posted.`,
+            });
+        }
         return { run: published.rows[0], duplicate: false };
     } catch (error) {
         await client.query('ROLLBACK').catch(() => undefined);

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
 import '../../models/parent_models.dart';
 import '../../services/parent_repository.dart';
@@ -11,6 +12,8 @@ class HomeTab extends StatelessWidget {
   final VoidCallback onOpenAttendance;
   final VoidCallback onOpenLeaves;
   final VoidCallback onOpenProfile;
+  final VoidCallback? onOpenFinance;
+  final VoidCallback? onOpenDiscipline;
 
   const HomeTab({
     super.key,
@@ -19,6 +22,8 @@ class HomeTab extends StatelessWidget {
     required this.onOpenAttendance,
     required this.onOpenLeaves,
     required this.onOpenProfile,
+    this.onOpenFinance,
+    this.onOpenDiscipline,
   });
 
   @override
@@ -69,9 +74,7 @@ class HomeTab extends StatelessWidget {
 
     final gradeValue = assessment == null
         ? (repository.isPrefetchingSecondary ? 'Syncing…' : '—')
-        : (assessment.gradeVisible
-            ? (assessment.grade ?? '-')
-            : 'Pending');
+        : (assessment.gradeVisible ? (assessment.grade ?? '-') : 'Pending');
     final gradeSub = assessment == null
         ? 'Checking monthly grade'
         : (assessment.gradeVisible
@@ -99,18 +102,29 @@ class HomeTab extends StatelessWidget {
     return RefreshIndicator(
       onRefresh: repository.refreshInBackground,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
         children: [
           if (child != null)
             Container(
               padding: const EdgeInsets.all(18),
               decoration: BoxDecoration(
                 gradient: const LinearGradient(
-                  colors: [AppColors.emeraldDark, AppColors.emerald],
+                  colors: [
+                    Color(0xFF2F0918),
+                    Color(0xFF681A32),
+                    Color(0xFFA65349),
+                  ],
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                 ),
                 borderRadius: BorderRadius.circular(20),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x332F0918),
+                    blurRadius: 18,
+                    offset: Offset(0, 8),
+                  ),
+                ],
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -147,7 +161,7 @@ class HomeTab extends StatelessWidget {
                             Text(
                               'Adm No: ${child.admNo} • ${isHafiz ? '✦ Hafiz' : 'Memorizing'}',
                               style: const TextStyle(
-                                color: Color(0xFFD6EDE7),
+                                color: Color(0xFFF3DCDF),
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w600,
                               ),
@@ -194,7 +208,7 @@ class HomeTab extends StatelessWidget {
               crossAxisCount: 2,
               mainAxisSpacing: 10,
               crossAxisSpacing: 10,
-              mainAxisExtent: 128,
+              mainAxisExtent: 136,
             ),
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
@@ -211,7 +225,7 @@ class HomeTab extends StatelessWidget {
                 value: gradeValue,
                 subtitle: gradeSub,
                 icon: Icons.workspace_premium_outlined,
-                accent: AppColors.emerald,
+                accent: AppColors.richBrown,
               ),
               InkWell(
                 onTap: onOpenAttendance,
@@ -221,7 +235,7 @@ class HomeTab extends StatelessWidget {
                   value: attPct,
                   subtitle: attSub,
                   icon: Icons.fact_check_outlined,
-                  accent: const Color(0xFF1E6FB8),
+                  accent: AppColors.wine,
                 ),
               ),
               InkWell(
@@ -232,16 +246,74 @@ class HomeTab extends StatelessWidget {
                   value: '$leaveTotal',
                   subtitle: leaveSub,
                   icon: Icons.event_busy_outlined,
-                  accent: const Color(0xFFB55D1B),
+                  accent: AppColors.wineMid,
                 ),
               ),
             ],
           ),
+          if (onOpenFinance != null || onOpenDiscipline != null) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                if (onOpenFinance != null)
+                  Expanded(
+                    child: _QuickServiceCard(
+                      icon: Icons.account_balance_wallet_outlined,
+                      title: 'Fees Balance',
+                      value: (home?.financeSummary.totalDue ?? 0) > 0
+                          ? NumberFormat.currency(
+                              locale: 'en_IN',
+                              symbol: '₹',
+                              decimalDigits: 0,
+                            ).format(home!.financeSummary.totalDue)
+                          : 'Paid',
+                      badge: (home?.financeSummary.totalDue ?? 0) > 0
+                          ? 'DUE'
+                          : 'CLEAR',
+                      accent: (home?.financeSummary.totalDue ?? 0) > 0
+                          ? AppColors.danger
+                          : AppColors.emerald,
+                      badgeBg: (home?.financeSummary.totalDue ?? 0) > 0
+                          ? AppColors.dangerSoft
+                          : AppColors.emeraldSoft,
+                      onTap: onOpenFinance!,
+                    ),
+                  ),
+                if (onOpenFinance != null && onOpenDiscipline != null)
+                  const SizedBox(width: 10),
+                if (onOpenDiscipline != null)
+                  Expanded(
+                    child: _QuickServiceCard(
+                      icon: Icons.gavel_outlined,
+                      title: 'Discipline',
+                      value: (home?.disciplineSummary.unreadCount ?? 0) > 0
+                          ? '${home!.disciplineSummary.unreadCount} New'
+                          : (home?.disciplineSummary.activeCount ?? 0) > 0
+                              ? '${home!.disciplineSummary.activeCount} Active'
+                              : 'Clear',
+                      badge: (home?.disciplineSummary.unreadCount ?? 0) > 0
+                          ? 'REPLY'
+                          : (home?.disciplineSummary.activeCount ?? 0) > 0
+                              ? 'ACTIVE'
+                              : null,
+                      accent: (home?.disciplineSummary.unreadCount ?? 0) > 0
+                          ? AppColors.danger
+                          : AppColors.wineDeep,
+                      badgeBg: (home?.disciplineSummary.unreadCount ?? 0) > 0
+                          ? AppColors.dangerSoft
+                          : AppColors.wineSoft,
+                      onTap: onOpenDiscipline!,
+                    ),
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: 14),
           FilledButton.icon(
             onPressed: () => openOutCampusLeaveSheet(context, repository),
             style: FilledButton.styleFrom(
-              backgroundColor: AppColors.emeraldDark,
+              backgroundColor: AppColors.wineDeep,
+              foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(vertical: 14),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
@@ -292,7 +364,7 @@ class HomeTab extends StatelessWidget {
                                     ),
                                     const SizedBox(height: 3),
                                     Text(
-                                      '${exam.totalObtained.toStringAsFixed(1)} / ${exam.totalMax.toStringAsFixed(0)} (${exam.percentage.toStringAsFixed(1)}%)',
+                                      '${exam.totalObtained.toStringAsFixed(1)} / ${exam.totalMax.toStringAsFixed(0)} (${exam.percentage.toStringAsFixed(1)}%)${exam.hasAbsent ? ' • ${exam.absentCount} Absent' : ''}',
                                       style: const TextStyle(
                                         fontSize: 12.5,
                                         color: AppColors.textMuted,
@@ -306,7 +378,7 @@ class HomeTab extends StatelessWidget {
                                     horizontal: 10, vertical: 6),
                                 decoration: BoxDecoration(
                                   color: pass
-                                      ? AppColors.emeraldSoft
+                                      ? AppColors.wineSoft
                                       : const Color(0xFFFFEBEE),
                                   borderRadius: BorderRadius.circular(10),
                                 ),
@@ -315,7 +387,7 @@ class HomeTab extends StatelessWidget {
                                   style: TextStyle(
                                     fontWeight: FontWeight.w800,
                                     color: pass
-                                        ? AppColors.emeraldDark
+                                        ? AppColors.wineDeep
                                         : const Color(0xFF9E1F28),
                                   ),
                                 ),
@@ -354,7 +426,7 @@ class _HeroInfoBox extends StatelessWidget {
           Text(
             label,
             style: const TextStyle(
-              color: Color(0xFFD6EDE7),
+              color: Color(0xFFF3DCDF),
               fontSize: 11,
               fontWeight: FontWeight.w600,
             ),
@@ -371,6 +443,108 @@ class _HeroInfoBox extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _QuickServiceCard extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String value;
+  final String? badge;
+  final Color accent;
+  final Color badgeBg;
+  final VoidCallback onTap;
+
+  const _QuickServiceCard({
+    required this.icon,
+    required this.title,
+    required this.value,
+    this.badge,
+    required this.accent,
+    required this.badgeBg,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(icon, size: 17, color: accent),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textMuted,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (badge != null)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: badgeBg,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        badge!,
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w800,
+                          color: accent,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      value,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: accent,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const Icon(
+                    Icons.chevron_right_rounded,
+                    size: 18,
+                    color: AppColors.textMuted,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

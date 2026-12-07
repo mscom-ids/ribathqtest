@@ -3,7 +3,7 @@
 import Link from "next/link"
 import { useCallback, useEffect, useState } from "react"
 import { useParams, usePathname, useRouter } from "next/navigation"
-import { ArrowLeft, CheckCircle2, MessageSquareText, PhoneCall, Plus, ShieldCheck, UserRound } from "lucide-react"
+import { ArrowLeft, Bell, CheckCircle2, EyeOff, MessageSquareText, PhoneCall, Plus, ShieldCheck, Smartphone, UserRound } from "lucide-react"
 import { toast } from "sonner"
 import api from "@/lib/api"
 import { Button } from "@/components/ui/button"
@@ -30,7 +30,62 @@ export default function IncidentDetailPage(){
    <Card title="Corrective actions">{data.actions.map(x=><div key={x.id} className="mb-3 rounded-lg border p-4"><div className="flex flex-wrap justify-between gap-3"><div><b>{x.action_type}</b><p className="text-xs text-slate-500">Due {formatDisciplineDate(x.due_date)}</p></div><select value={x.status} disabled={!data.permissions.canReview||busy} onChange={e=>mutate(()=>api.patch(`/discipline/actions/${x.id}`,{status:e.target.value,note:`Status changed to ${e.target.value}`}),"Action updated")} className="h-9 rounded-md border px-2 text-xs">{["not_started","in_progress","completed","overdue","cancelled"].map(v=><option key={v} value={v}>{v.replaceAll("_"," ")}</option>)}</select></div>{x.instructions&&<p className="mt-2 text-sm">{x.instructions}</p>}</div>)}{!data.actions.length&&<Empty text="No corrective action assigned."/>}{data.permissions.canReview&&<div className="mt-4 grid gap-3 sm:grid-cols-2"><select value={action.action_type} onChange={e=>setAction({...action,action_type:e.target.value})} className="control">{actionTypes.map(v=><option key={v}>{v}</option>)}</select><Input type="date" value={action.due_date} onChange={e=>setAction({...action,due_date:e.target.value})}/><Textarea className="sm:col-span-2" rows={3} value={action.instructions} onChange={e=>setAction({...action,instructions:e.target.value})} placeholder="Instructions and expected outcome"/><Button className="sm:col-span-2" variant="outline" disabled={busy} onClick={()=>mutate(()=>api.post(`/discipline/incidents/${id}/actions`,action),"Corrective action assigned")}><Plus className="mr-2 h-4 w-4"/>Assign action</Button></div>}</Card>
   </div><aside className="space-y-5">
    {data.permissions.canReview&&<Card title="Review decision"><div className="grid gap-3"><select value={review.decision} onChange={e=>setReview({...review,decision:e.target.value})} className="control"><option value="approve">Approve report</option><option value="request_explanation">Request explanation</option><option value="escalate">Escalate</option><option value="cancel">Cancel report</option></select><select value={review.severity} onChange={e=>setReview({...review,severity:e.target.value})} className="control">{["minor","moderate","major","critical"].map(v=><option key={v}>{v}</option>)}</select><Textarea rows={3} value={review.note} onChange={e=>setReview({...review,note:e.target.value})} placeholder="Review note"/><Button disabled={busy} onClick={()=>mutate(()=>api.post(`/discipline/incidents/${id}/review`,review),"Review saved")}><ShieldCheck className="mr-2 h-4 w-4"/>Save decision</Button></div></Card>}
-   <Card title="Parent communication"><div className="flex justify-between text-sm"><span>Current status</span><b className="capitalize text-blue-700">{i.parent_notification_status.replaceAll("_"," ")}</b></div>{data.communications.map(x=><div key={x.id} className="mt-3 rounded-lg border p-3 text-sm"><div className="flex justify-between"><b className="capitalize">{x.status.replaceAll("_"," ")}</b><span className="text-xs text-slate-500">{formatDisciplineDate(x.contacted_at,true)}</span></div>{x.notes&&<p className="mt-1">{x.notes}</p>}</div>)}{data.permissions.canReview&&<div className="mt-4 grid gap-3"><select value={contact.status} onChange={e=>setContact({...contact,status:e.target.value})} className="control">{["pending","message_sent","called","meeting_scheduled","acknowledged"].map(v=><option key={v} value={v}>{v.replaceAll("_"," ")}</option>)}</select><Input value={contact.method} onChange={e=>setContact({...contact,method:e.target.value})}/><Textarea rows={3} value={contact.notes} onChange={e=>setContact({...contact,notes:e.target.value})} placeholder="Communication notes"/><Button variant="outline" disabled={busy} onClick={()=>mutate(()=>api.post(`/discipline/incidents/${id}/parent-communications`,contact),"Parent contact recorded")}><PhoneCall className="mr-2 h-4 w-4"/>Record contact</Button></div>}</Card>
+   <Card title="Parent communication">
+    <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 dark:border-slate-700 dark:bg-slate-800/40">
+     <div className="flex items-start justify-between gap-2">
+      <div className="flex items-center gap-2 text-sm font-semibold">
+       <Smartphone className="h-4 w-4 text-slate-600 dark:text-slate-300" />
+       <span>Parent App Visibility</span>
+      </div>
+      <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${i.parent_notification_required && !["draft","cancelled"].includes(i.status) ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300" : "bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200"}`}>
+       {i.parent_notification_required && !["draft","cancelled"].includes(i.status) ? "Visible in Parent App" : "Hidden from Parent App"}
+      </span>
+     </div>
+     <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+      {i.parent_notification_required
+       ? "Parents can see this disciplinary notice and its corrective actions in the Parent App."
+       : "Only administration staff see this record until you notify and share it with parents."}
+     </p>
+     {data.permissions.canReview && (
+      <div className="mt-3 flex flex-wrap gap-2">
+       {!i.parent_notification_required ? (
+        <Button
+         size="sm"
+         disabled={busy || ["draft","cancelled"].includes(i.status)}
+         onClick={() => mutate(() => api.post(`/discipline/incidents/${id}/parent-visibility`, { visible: true }), "Parent notified & incident shared in Parent App")}
+         className="bg-emerald-600 text-white hover:bg-emerald-700"
+        >
+         <Bell className="mr-1.5 h-3.5 w-3.5" />
+         Notify Parent in App
+        </Button>
+       ) : (
+        <>
+         <Button
+          size="sm"
+          disabled={busy || ["draft","cancelled"].includes(i.status)}
+          onClick={() => mutate(() => api.post(`/discipline/incidents/${id}/parent-visibility`, { visible: true, note: "Reminder notification sent to parent app" }), "Parent notification resent")}
+          className="bg-emerald-600 text-white hover:bg-emerald-700"
+         >
+          <Bell className="mr-1.5 h-3.5 w-3.5" />
+          Notify Again
+         </Button>
+         <Button
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={() => mutate(() => api.post(`/discipline/incidents/${id}/parent-visibility`, { visible: false }), "Incident hidden from Parent App")}
+          className="border-red-200 text-red-700 hover:bg-red-50 dark:border-red-900 dark:text-red-300"
+         >
+          <EyeOff className="mr-1.5 h-3.5 w-3.5" />
+          Hide from Parent App
+         </Button>
+        </>
+       )}
+      </div>
+     )}
+    </div>
+    <div className="flex justify-between text-sm"><span>Current status</span><b className="capitalize text-blue-700">{i.parent_notification_status.replaceAll("_"," ")}</b></div>{data.communications.map(x=><div key={x.id} className="mt-3 rounded-lg border p-3 text-sm"><div className="flex justify-between"><b className="capitalize">{x.status.replaceAll("_"," ")}</b><span className="text-xs text-slate-500">{formatDisciplineDate(x.contacted_at,true)}</span></div>{x.notes&&<p className="mt-1">{x.notes}</p>}</div>)}{data.permissions.canReview&&<div className="mt-4 grid gap-3"><select value={contact.status} onChange={e=>setContact({...contact,status:e.target.value})} className="control">{["pending","message_sent","called","meeting_scheduled","acknowledged"].map(v=><option key={v} value={v}>{v.replaceAll("_"," ")}</option>)}</select><Input value={contact.method} onChange={e=>setContact({...contact,method:e.target.value})}/><Textarea rows={3} value={contact.notes} onChange={e=>setContact({...contact,notes:e.target.value})} placeholder="Communication notes"/><Button variant="outline" disabled={busy} onClick={()=>mutate(()=>api.post(`/discipline/incidents/${id}/parent-communications`,contact),"Parent contact recorded")}><PhoneCall className="mr-2 h-4 w-4"/>Record contact</Button></div>}
+   </Card>
    <Card title="Case timeline"><div className="space-y-4 border-l pl-4">{data.history.map(x=><div key={x.id}><b className="text-sm capitalize">{x.to_status.replaceAll("_"," ")}</b><p className="text-xs text-slate-500">{formatDisciplineDate(x.created_at,true)}{x.changed_by_name?` - ${x.changed_by_name}`:""}</p>{x.note&&<p className="text-xs">{x.note}</p>}</div>)}</div></Card>
    {data.permissions.canReview&&!['completed','cancelled'].includes(i.status)&&<Button className="w-full bg-emerald-600 hover:bg-emerald-700" disabled={busy} onClick={()=>mutate(()=>api.post(`/discipline/incidents/${id}/close`,{note:"Case reviewed and closed"}),"Case closed")}><CheckCircle2 className="mr-2 h-4 w-4"/>Close case</Button>}
   </aside></div>

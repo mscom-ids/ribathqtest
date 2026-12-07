@@ -56,8 +56,8 @@ type Subject = {
     result_group_min_marks?: number | string | null
 }
 type Student = { adm_no: string; name: string; standard: string }
-type Result = { subject_id: string; student_id: string; marks_obtained: number; remarks?: string | null }
-type Draft = Record<string, { marks: string; remarks: string }>
+type Result = { subject_id: string; student_id: string; marks_obtained: number; remarks?: string | null; is_absent?: boolean }
+type Draft = Record<string, { marks: string; remarks: string; absent: boolean }>
 
 const BASE_STANDARDS = ["5th", "6th", "7th", "8th", "9th", "10th", "11th", "12th"]
 const ACCENTS = [
@@ -679,7 +679,7 @@ export function DepartmentExamMarksView({ examId, department, requestedStandard,
         const values: Draft = {}
         selectedSubjects.forEach(subject => {
             const result = results.find(item => item.student_id === selected.adm_no && item.subject_id === subject.id)
-            values[subject.id] = { marks: result ? String(result.marks_obtained) : "", remarks: result?.remarks || "" }
+            values[subject.id] = { marks: result ? String(result.marks_obtained) : "", remarks: result?.remarks || "", absent: !!result?.is_absent }
         })
         setDraft(values)
         setStudent(selected)
@@ -690,7 +690,7 @@ export function DepartmentExamMarksView({ examId, department, requestedStandard,
         for (const subject of selectedSubjects) {
             if (subject.question_count) continue
             const raw = draft[subject.id]?.marks.trim() || ""
-            if (!raw) continue
+            if (draft[subject.id]?.absent || !raw) continue
             const numeric = Number(raw)
             if (!Number.isFinite(numeric) || numeric < 0 || numeric > subject.max_marks) {
                 return alert(`${subject.name}: marks must be a number between 0 and ${subject.max_marks}`)
@@ -698,13 +698,17 @@ export function DepartmentExamMarksView({ examId, department, requestedStandard,
         }
         const updates = selectedSubjects
             .filter(subject => !subject.question_count)
-            .flatMap((subject): Array<{ subject_id: string; student_id: string; clear?: boolean; marks_obtained?: number; remarks?: string | null }> => {
-                const raw = draft[subject.id]?.marks.trim() || ""
+            .flatMap((subject): Array<{ subject_id: string; student_id: string; clear?: boolean; marks_obtained?: number; is_absent?: boolean; remarks?: string | null }> => {
+                const value = draft[subject.id] || { marks: "", remarks: "", absent: false }
+                const raw = value.marks.trim()
                 const hadResult = results.some(item => item.student_id === student.adm_no && item.subject_id === subject.id)
+                if (value.absent) {
+                    return [{ subject_id: subject.id, student_id: student.adm_no, marks_obtained: 0, is_absent: true, remarks: value.remarks || null }]
+                }
                 if (!raw) {
                     return hadResult ? [{ subject_id: subject.id, student_id: student.adm_no, clear: true }] : []
                 }
-                return [{ subject_id: subject.id, student_id: student.adm_no, marks_obtained: Number(raw), remarks: draft[subject.id].remarks || null }]
+                return [{ subject_id: subject.id, student_id: student.adm_no, marks_obtained: Number(raw), is_absent: false, remarks: value.remarks || null }]
             })
         if (!updates.length) return alert("Enter at least one mark")
         setSaving(true)
@@ -808,7 +812,9 @@ export function DepartmentExamMarksView({ examId, department, requestedStandard,
                             ) : visibleStudents.length === 0 ? (
                                 <div className="py-16 text-center text-sm text-muted-foreground">No students found in {standard}.</div>
                             ) : visibleStudents.map(item => {
-                                const entered = selectedSubjects.filter(subject => results.some(result => result.student_id === item.adm_no && result.subject_id === subject.id)).length
+                                const studentResults = results.filter(result => result.student_id === item.adm_no)
+                                const entered = selectedSubjects.filter(subject => studentResults.some(result => result.subject_id === subject.id)).length
+                                const absentCount = selectedSubjects.filter(subject => studentResults.some(result => result.subject_id === subject.id && result.is_absent)).length
                                 const complete = entered === selectedSubjects.length && entered > 0
                                 return (
                                     <button
@@ -825,7 +831,10 @@ export function DepartmentExamMarksView({ examId, department, requestedStandard,
                                         </div>
                                         <div className="text-right">
                                             <p className={complete ? "text-sm font-bold text-emerald-600" : "text-sm font-bold text-slate-700"}>{entered}/{selectedSubjects.length}</p>
-                                            <p className="text-xs text-muted-foreground">marks entered</p>
+                                            <p className="text-xs text-muted-foreground">
+                                                marks entered
+                                                {absentCount > 0 ? <span className="ml-1 font-semibold text-rose-600">· {absentCount} absent</span> : null}
+                                            </p>
                                         </div>
                                         <div className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 transition group-hover:bg-blue-100 group-hover:text-blue-700">
                                             <ChevronRight className="h-4 w-4" />
@@ -856,7 +865,7 @@ export function DepartmentExamMarksView({ examId, department, requestedStandard,
                             </p>
                         )}
                         {selectedSubjects.map(subject => {
-                            const value = draft[subject.id] || { marks: "", remarks: "" }
+                            const value = draft[subject.id] || { marks: "", remarks: "", absent: false }
                             const marks = Number(value.marks)
                             const fieldLocked = !!subject.question_count || examLocked
                             return (
@@ -875,10 +884,19 @@ export function DepartmentExamMarksView({ examId, department, requestedStandard,
                                                 max={subject.max_marks}
                                                 step="any"
                                                 value={value.marks}
-                                                disabled={fieldLocked}
+                                                disabled={fieldLocked || value.absent}
                                                 onChange={event => setDraft(current => ({ ...current, [subject.id]: { ...value, marks: event.target.value } }))}
-                                                className={!subject.result_group && value.marks && marks < subject.min_marks ? "border-red-300" : ""}
+                                                className={!subject.result_group && !value.absent && value.marks && marks < subject.min_marks ? "border-red-300" : ""}
                                             />
+                                            <label className="mt-2 flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={value.absent}
+                                                    disabled={fieldLocked}
+                                                    onChange={event => setDraft(current => ({ ...current, [subject.id]: { ...value, absent: event.target.checked, marks: event.target.checked ? "0" : value.marks } }))}
+                                                />
+                                                Absent
+                                            </label>
                                         </div>
                                         <div>
                                             <Label htmlFor={`remark-${subject.id}`} className="text-xs text-muted-foreground">Optional remark</Label>

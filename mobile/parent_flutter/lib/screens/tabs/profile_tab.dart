@@ -29,17 +29,21 @@ class ProfileScreen extends StatelessWidget {
     return Scaffold(
       backgroundColor: AppColors.surface,
       appBar: AppBar(
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.white,
+        backgroundColor: AppColors.wineDeep,
+        surfaceTintColor: AppColors.wineDeep,
         elevation: 0,
-        title: const Text(
-          'Student Profile & Settings',
-          style: TextStyle(
-            color: AppColors.textPrimary,
-            fontWeight: FontWeight.w800,
-            fontSize: 16.5,
-          ),
+        leading: IconButton(
+          onPressed: () => Navigator.of(context).maybePop(),
+          icon: const Icon(Icons.grid_view_rounded, color: Colors.white),
+          tooltip: 'Back to portal',
         ),
+        title: const Text('Profile', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 17)),
+        actions: [
+          IconButton(
+            onPressed: () {},
+            icon: Icon(Icons.more_horiz_rounded, color: Colors.white),
+          ),
+        ],
       ),
       body: AnimatedBuilder(
         animation: repository,
@@ -115,45 +119,50 @@ class _ProfileTabState extends State<ProfileTab> {
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
         children: [
           Container(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(20, 22, 20, 24),
             decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: AppColors.border),
+              gradient: AppColors.heroGradient,
+              borderRadius: BorderRadius.circular(32),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x332F0918),
+                  blurRadius: 16,
+                  offset: Offset(0, 8),
+                ),
+              ],
             ),
-            child: Row(
+            child: Column(
               children: [
                 StudentAvatar(
                   name: displayName,
                   photoUrl: photoUrl,
                   apiBaseUrl: widget.apiClient.baseUrl,
-                  size: 64,
-                  borderColor: AppColors.emeraldSoft,
-                  borderWidth: 2,
+                  size: 136,
+                  backgroundColor: Colors.white.withValues(alpha: .18),
+                  foregroundColor: Colors.white,
+                  borderColor: Colors.white.withValues(alpha: 0.45),
+                  borderWidth: 3,
                 ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        displayName,
-                        style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Adm No: $displayAdmNo • ${isHafiz ? '✦ Hafiz' : 'Memorizing'}',
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.textMuted,
-                        ),
-                      ),
-                    ],
+                const SizedBox(height: 16),
+                Text(
+                  displayName,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 25, height: 1.1, fontWeight: FontWeight.w900, color: Colors.white),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Admission Number: $displayAdmNo',
+                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: Color(0xFFF3DCDF)),
+                ),
+                const SizedBox(height: 16),
+                _ProfilePill(
+                  text: 'Class: ${profile?.standard ?? child?.standard ?? profile?.hifzStandard ?? '—'}',
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: _ProfilePill(
+                    text: 'Academic Year: ${profile?.batchYear ?? '—'}',
                   ),
                 ),
               ],
@@ -325,6 +334,34 @@ class _ProfileTabState extends State<ProfileTab> {
   }
 }
 
+class _ProfilePill extends StatelessWidget {
+  final String text;
+
+  const _ProfilePill({required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(
+          color: AppColors.wineDeep,
+          fontSize: 13,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
+  }
+}
+
 class _AddressRow extends StatelessWidget {
   final IconData icon;
   final String label;
@@ -345,13 +382,13 @@ class _AddressRow extends StatelessWidget {
           width: 38,
           height: 38,
           decoration: const BoxDecoration(
-            color: Color(0xFFECFDF5),
+            color: AppColors.wineSoft,
             shape: BoxShape.circle,
           ),
           child: Icon(
             icon,
             size: 19,
-            color: AppColors.emerald,
+            color: AppColors.wine,
           ),
         ),
         const SizedBox(width: 14),

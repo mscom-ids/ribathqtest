@@ -14,7 +14,7 @@ class ExamsTab extends StatelessWidget {
     return RefreshIndicator(
       onRefresh: repository.refreshInBackground,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
         children: [
           if (exams.isEmpty)
             const EmptySectionCard(
@@ -86,12 +86,12 @@ class _CollapsibleExamCardState extends State<_CollapsibleExamCard> {
         ? const Color(0xFFFFEBEE)
         : isHonour
             ? const Color(0xFFFFF3CD)
-            : AppColors.emeraldSoft;
+            : AppColors.wineSoft;
     final gradeFg = !pass
         ? const Color(0xFF9E1F28)
         : isHonour
             ? const Color(0xFF8A5300)
-            : AppColors.emeraldDark;
+            : AppColors.wineDeep;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -123,7 +123,7 @@ class _CollapsibleExamCardState extends State<_CollapsibleExamCard> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          'Total: ${exam.totalObtained.toStringAsFixed(1)} / ${exam.totalMax.toStringAsFixed(0)} (${exam.percentage.toStringAsFixed(1)}%)',
+                          'Total: ${exam.totalObtained.toStringAsFixed(1)} / ${exam.totalMax.toStringAsFixed(0)} (${exam.percentage.toStringAsFixed(1)}%)${exam.hasAbsent ? ' • ${exam.absentCount} Absent' : ''}',
                           style: const TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w600,
@@ -186,17 +186,17 @@ class _ExamDetailsBody extends StatelessWidget {
         ? const Color(0xFFFFEBEE)
         : isHonour
             ? const Color(0xFFFFF3CD)
-            : AppColors.emeraldSoft;
+            : AppColors.wineSoft;
     final Color gradeFg = !pass
         ? const Color(0xFF9E1F28)
         : isHonour
             ? const Color(0xFF8A5300)
-            : AppColors.emeraldDark;
+            : AppColors.wineDeep;
     final Color gradeBorder = !pass
         ? const Color(0xFFF2B8B5)
         : isHonour
             ? const Color(0xFFE7BD42)
-            : const Color(0xFFB7DDD3);
+            : const Color(0xFFE4C5CD);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -204,21 +204,22 @@ class _ExamDetailsBody extends StatelessWidget {
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: pass
-                  ? (isHonour
-                      ? const [Color(0xFF0B463C), Color(0xFF136857)]
-                      : const [Color(0xFFF0F7F5), Color(0xFFE4F2EE)])
-                  : const [Color(0xFFFFF2F2), Color(0xFFFFE4E6)],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
+            color: pass && !isHonour ? AppColors.wineSoft : null,
+            gradient: pass && isHonour
+                ? AppColors.heroGradient
+                : !pass
+                    ? const LinearGradient(
+                        colors: [Color(0xFFFFF2F2), AppColors.dangerSoft],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      )
+                    : null,
             borderRadius: BorderRadius.circular(14),
             border: Border.all(
               color: pass
                   ? (isHonour
-                      ? AppColors.emeraldDark
-                      : const Color(0xFFC5E0D9))
+                      ? AppColors.wineDeep
+                      : AppColors.border)
                   : const Color(0xFFF2B8B5),
             ),
           ),
@@ -229,13 +230,13 @@ class _ExamDetailsBody extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'TOTAL SCORE${exam.department != null ? ' • ${exam.department!.toUpperCase()}' : ''}',
+                      'TOTAL SCORE${exam.department != null ? ' • ${exam.department!.toUpperCase()}' : ''}${exam.hasAbsent ? ' • ${exam.absentCount} ABSENT' : ''}',
                       style: TextStyle(
                         fontSize: 10.5,
                         fontWeight: FontWeight.w800,
                         letterSpacing: 0.5,
                         color: (pass && isHonour)
-                            ? const Color(0xFFCFE8E2)
+                            ? const Color(0xFFF3DCDF)
                             : AppColors.textMuted,
                       ),
                     ),
@@ -281,7 +282,7 @@ class _ExamDetailsBody extends StatelessWidget {
                               fontWeight: FontWeight.w800,
                               color: (pass && isHonour)
                                   ? Colors.white
-                                  : AppColors.emeraldDark,
+                                  : AppColors.wineDeep,
                             ),
                           ),
                         ),
@@ -328,14 +329,17 @@ class _ExamDetailsBody extends StatelessWidget {
         ),
         const SizedBox(height: 10),
         ...exam.subjects.map((sub) {
-          final metMin = sub.marksObtained >= sub.minMarks;
+          final isAbsent = sub.isAbsent;
+          final metMin = !isAbsent && sub.marksObtained >= sub.minMarks;
           return Container(
             margin: const EdgeInsets.only(bottom: 8),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
-              color: AppColors.surface,
+              color: isAbsent ? const Color(0xFFFFF5F5) : AppColors.surface,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AppColors.border),
+              border: Border.all(
+                color: isAbsent ? const Color(0xFFF2B8B5) : AppColors.border,
+              ),
             ),
             child: Row(
               children: [
@@ -348,15 +352,46 @@ class _ExamDetailsBody extends StatelessWidget {
                     ),
                   ),
                 ),
-                Text(
-                  '${sub.marksObtained.toStringAsFixed(1)} / ${sub.maxMarks.toStringAsFixed(0)}',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    color: metMin
-                        ? AppColors.emeraldDark
-                        : const Color(0xFF9E1F28),
+                if (isAbsent)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFE4E6),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: const Color(0xFFF2B8B5)),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.person_off_outlined,
+                          size: 13,
+                          color: Color(0xFF9E1F28),
+                        ),
+                        SizedBox(width: 4),
+                        Text(
+                          'ABSENT',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.4,
+                            color: Color(0xFF9E1F28),
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  Text(
+                    '${sub.marksObtained.toStringAsFixed(1)} / ${sub.maxMarks.toStringAsFixed(0)}',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: metMin
+                          ? AppColors.wine
+                          : const Color(0xFF9E1F28),
+                    ),
                   ),
-                ),
               ],
             ),
           );

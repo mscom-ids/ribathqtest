@@ -18,9 +18,12 @@ import {
     bulkRecordReturn,
     getGroupLeaveStudents,
     bulkRecordGroupReturn,
-    getAllLeaves
+    getAllLeaves,
+    getPendingLeaveRequests,
+    reviewLeaveRequest,
 } from '../controllers/leaves.controller';
 import { correctStudentLeave } from '../controllers/leave-corrections.controller';
+import { streamStaffLeaveUpdates } from '../services/staff-leave-realtime.service';
 
 const router = Router();
 const LEAVE_VIEW_ROLES = ['admin', 'principal', 'vice_principal', 'staff', 'usthad', 'mentor'];
@@ -36,6 +39,9 @@ router.get('/', requireRole(LEAVE_MANAGE_ROLES), getAllLeaves); // All leaves fo
 router.get('/eligible-students', getEligibleStudents);
 router.get('/active', getActiveLeaves); // For attendance checks
 router.get('/outside-students', getOutsideStudents); // All currently outside students (any mentor/admin)
+router.get('/requests/stream', streamStaffLeaveUpdates);
+router.get('/requests/pending', getPendingLeaveRequests);
+router.patch('/:id/review', requireRole(LEAVE_RETURN_ROLES), reviewLeaveRequest);
 
 // Institutional Leaves — ADMIN ONLY for creation/deletion
 router.post('/institutional', requireRole(LEAVE_MANAGE_ROLES), createInstitutionalLeave);

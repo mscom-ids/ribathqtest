@@ -32,9 +32,9 @@ class CampusPresenceCard extends StatelessWidget {
     final String detail;
 
     if (isOutside) {
-      bgColor = const Color(0xFFFFF5EB);
-      borderColor = const Color(0xFFF3C69F);
-      badgeBg = const Color(0xFFC25E00);
+      bgColor = const Color(0xFFFFF1F4);
+      borderColor = const Color(0xFFE5A9B7);
+      badgeBg = AppColors.wine;
       badgeFg = Colors.white;
       icon = Icons.directions_walk_rounded;
       badgeText = 'OUTSIDE CAMPUS';
@@ -56,9 +56,9 @@ class CampusPresenceCard extends StatelessWidget {
           ? 'Student is currently outside campus.'
           : parts.join(' • ');
     } else if (isOnCampusLeave) {
-      bgColor = const Color(0xFFEEF5FF);
-      borderColor = const Color(0xFFBED6FA);
-      badgeBg = const Color(0xFF1E5EB8);
+      bgColor = const Color(0xFFF3E9F5);
+      borderColor = const Color(0xFFD8B8DF);
+      badgeBg = const Color(0xFF713C78);
       badgeFg = Colors.white;
       icon = Icons.medical_services_outlined;
       badgeText = 'ON-CAMPUS LEAVE';
@@ -72,10 +72,10 @@ class CampusPresenceCard extends StatelessWidget {
       }
       detail = parts.join(' • ');
     } else {
-      bgColor = Colors.white;
-      borderColor = AppColors.border;
-      badgeBg = AppColors.emeraldSoft;
-      badgeFg = AppColors.emeraldDark;
+      bgColor = AppColors.winePale;
+      borderColor = AppColors.wineSoft;
+      badgeBg = AppColors.wineSoft;
+      badgeFg = AppColors.wine;
       icon = Icons.verified_user_outlined;
       badgeText = 'ON CAMPUS';
       headline = 'Currently Inside Campus';
@@ -98,13 +98,14 @@ class CampusPresenceCard extends StatelessWidget {
             Container(
               padding: const EdgeInsets.all(9),
               decoration: BoxDecoration(
-                color: badgeBg.withValues(alpha: isOutside || isOnCampusLeave ? 0.14 : 1),
+                color: badgeBg.withValues(
+                    alpha: isOutside || isOnCampusLeave ? 0.14 : 1),
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Icon(
                 icon,
                 size: 20,
-                color: isOutside || isOnCampusLeave ? badgeBg : AppColors.emeraldDark,
+                color: isOutside || isOnCampusLeave ? badgeBg : AppColors.wine,
               ),
             ),
             const SizedBox(width: 12),
@@ -131,20 +132,29 @@ class CampusPresenceCard extends StatelessWidget {
                           ),
                         ),
                       ),
-                      const Spacer(),
-                      if (onViewLeaves != null)
-                        Text(
-                          'Leave History →',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            color: isOutside
-                                ? const Color(0xFF9A4900)
-                                : (isOnCampusLeave
-                                    ? const Color(0xFF1E5EB8)
-                                    : AppColors.emeraldDark),
+                      if (onViewLeaves != null) ...[
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: Text(
+                              'Leave History →',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: isOutside
+                                    ? AppColors.wine
+                                    : (isOnCampusLeave
+                                        ? const Color(0xFF713C78)
+                                        : AppColors.wine),
+                              ),
+                            ),
                           ),
                         ),
+                      ] else
+                        const Spacer(),
                     ],
                   ),
                   const SizedBox(height: 6),
@@ -177,16 +187,49 @@ class CampusPresenceCard extends StatelessWidget {
 
 Future<void> openOutCampusLeaveSheet(
   BuildContext context,
-  ParentRepository repository,
-) async {
-  var start = DateTime.now().add(const Duration(hours: 2));
-  var end = start.add(const Duration(days: 1));
-  final reasonCtrl = TextEditingController();
+  ParentRepository repository, {
+  LeaveRecord? initialRecord,
+}) async {
+  DateTime parseInitial(String? raw, DateTime fallback) {
+    if (raw == null || raw.isEmpty) return fallback;
+    return DateTime.tryParse(raw)?.toLocal() ?? fallback;
+  }
+
+  final now = DateTime.now();
+  var start = parseInitial(
+    initialRecord?.startDatetime,
+    now.add(const Duration(hours: 2)),
+  );
+  var end = parseInitial(
+    initialRecord?.endDatetime,
+    start.add(const Duration(days: 1)),
+  );
+  if (!end.isAfter(start)) {
+    end = start.add(const Duration(hours: 12));
+  }
+
+  const categories = [
+    'Personal',
+    'Family Function',
+    'Medical',
+    'Home Visit',
+    'Emergency',
+  ];
+  var selectedCategory = initialRecord?.reasonCategory?.trim().isNotEmpty == true
+      ? initialRecord!.reasonCategory!.trim()
+      : 'Personal';
+  final reasonCtrl = TextEditingController(text: initialRecord?.reason ?? '');
+  final companionCtrl =
+      TextEditingController(text: initialRecord?.companionName ?? '');
+  final relCtrl = TextEditingController(
+    text: initialRecord?.companionRelationship ?? '',
+  );
   var submitting = false;
 
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
+    backgroundColor: Colors.white,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
     ),
@@ -246,7 +289,7 @@ Future<void> openOutCampusLeaveSheet(
             });
           }
 
-          return Padding(
+          return SingleChildScrollView(
             padding: EdgeInsets.fromLTRB(
               18,
               18,
@@ -257,11 +300,45 @@ Future<void> openOutCampusLeaveSheet(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text(
-                  'Out-Campus Leave Request',
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                Text(
+                  initialRecord != null
+                      ? 'Update Leave Request'
+                      : 'Out-Campus Leave Request',
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.wineDeep,
+                  ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: categories.map((cat) {
+                    final selected = selectedCategory == cat;
+                    return ChoiceChip(
+                      label: Text(
+                        cat,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: selected
+                              ? AppColors.wineDeep
+                              : AppColors.textMuted,
+                        ),
+                      ),
+                      selected: selected,
+                      selectedColor: AppColors.wineSoft,
+                      backgroundColor: Colors.white,
+                      side: BorderSide(
+                        color: selected ? AppColors.wine : AppColors.border,
+                      ),
+                      onSelected: (_) =>
+                          setModalState(() => selectedCategory = cat),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 6),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.schedule_rounded),
@@ -288,9 +365,33 @@ Future<void> openOutCampusLeaveSheet(
                   controller: reasonCtrl,
                   maxLines: 2,
                   decoration: const InputDecoration(
-                    labelText: 'Reason (optional)',
+                    labelText: 'Reason / Details (optional)',
                     border: OutlineInputBorder(),
                   ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: companionCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Going With (optional)',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: relCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Relation (e.g. Father)',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 14),
                 FilledButton(
@@ -299,11 +400,24 @@ Future<void> openOutCampusLeaveSheet(
                       : () async {
                           setModalState(() => submitting = true);
                           try {
-                            final msg = await repository.submitLeaveRequest(
-                              start: start,
-                              end: end,
-                              reason: reasonCtrl.text,
-                            );
+                            final msg = initialRecord != null
+                                ? await repository.updateLeaveRequest(
+                                    leaveId: initialRecord.id,
+                                    start: start,
+                                    end: end,
+                                    reason: reasonCtrl.text,
+                                    reasonCategory: selectedCategory,
+                                    companionName: companionCtrl.text,
+                                    companionRelationship: relCtrl.text,
+                                  )
+                                : await repository.submitLeaveRequest(
+                                    start: start,
+                                    end: end,
+                                    reason: reasonCtrl.text,
+                                    reasonCategory: selectedCategory,
+                                    companionName: companionCtrl.text,
+                                    companionRelationship: relCtrl.text,
+                                  );
                             if (!ctx.mounted) return;
                             Navigator.of(ctx).pop();
                             ScaffoldMessenger.of(context).showSnackBar(
@@ -318,7 +432,8 @@ Future<void> openOutCampusLeaveSheet(
                           }
                         },
                   style: FilledButton.styleFrom(
-                    backgroundColor: AppColors.emeraldDark,
+                    backgroundColor: AppColors.wineDeep,
+                    foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 14),
                   ),
                   child: submitting
@@ -330,7 +445,11 @@ Future<void> openOutCampusLeaveSheet(
                             color: Colors.white,
                           ),
                         )
-                      : const Text('Submit Leave Request'),
+                      : Text(
+                          initialRecord != null
+                              ? 'Update & Resubmit'
+                              : 'Submit Leave Request',
+                        ),
                 ),
               ],
             ),
@@ -463,7 +582,7 @@ class _ColumnTimePickerDialogState extends State<_ColumnTimePickerDialog> {
                     padding:
                         const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     decoration: BoxDecoration(
-                      color: AppColors.emeraldSoft,
+                      color: AppColors.wineSoft,
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
@@ -471,7 +590,7 @@ class _ColumnTimePickerDialogState extends State<_ColumnTimePickerDialog> {
                       style: const TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w800,
-                        color: AppColors.emeraldDark,
+                        color: AppColors.wineDeep,
                       ),
                     ),
                   ),
@@ -551,7 +670,7 @@ class _ColumnTimePickerDialogState extends State<_ColumnTimePickerDialog> {
                       'Now',
                       style: TextStyle(
                         fontWeight: FontWeight.w700,
-                        color: AppColors.emeraldDark,
+                        color: AppColors.wineDeep,
                       ),
                     ),
                   ),
@@ -564,7 +683,7 @@ class _ColumnTimePickerDialogState extends State<_ColumnTimePickerDialog> {
                   FilledButton(
                     onPressed: () => Navigator.of(context).pop(_toTimeOfDay()),
                     style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.emeraldDark,
+                      backgroundColor: AppColors.wineDeep,
                       padding: const EdgeInsets.symmetric(
                           horizontal: 18, vertical: 8),
                       shape: RoundedRectangleBorder(
@@ -602,7 +721,7 @@ class _TimeColumnCell extends StatelessWidget {
         height: _ColumnTimePickerDialogState._itemExtent,
         margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
         decoration: BoxDecoration(
-          color: selected ? const Color(0xFFE6F4F0) : Colors.transparent,
+          color: selected ? AppColors.wineSoft : Colors.transparent,
           borderRadius: BorderRadius.circular(8),
         ),
         alignment: Alignment.center,
@@ -611,7 +730,7 @@ class _TimeColumnCell extends StatelessWidget {
           style: TextStyle(
             fontSize: 15,
             fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
-            color: selected ? AppColors.emeraldDark : AppColors.textPrimary,
+            color: selected ? AppColors.wineDeep : AppColors.textPrimary,
           ),
         ),
       ),

@@ -14,68 +14,68 @@ class AttendanceTab extends StatefulWidget {
 }
 
 class _AttendanceTabState extends State<AttendanceTab> {
-  String _scope = 'all'; // 'all' | 'hifz' | 'school'
-  String _overviewRange = '7d'; // '7d' | '14d' | 'month'
-  String? _selectedSlotDate;
+  String? _selectedSessionKey;
 
-  AttendanceSectionData? _resolveActive(AttendanceSectionData root) {
-    if (_scope == 'hifz') return root.hifzAttendance ?? root;
-    if (_scope == 'school') return root.schoolAttendance;
-    return root;
+  static String _sessionKey({required String session, required String classType}) =>
+      '${classType.toLowerCase()}::${session.trim().toLowerCase()}';
+
+  static String _dateLabel(String value) {
+    final parsed = DateTime.tryParse(value);
+    return parsed == null ? value : DateFormat('dd/MM/yyyy').format(parsed);
   }
 
-  static String _localIstTodayYmd() {
-    final ist = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
-    return DateFormat('yyyy-MM-dd').format(ist);
-  }
-
-  static String _shiftYmd(String ymd, int deltaDays) {
-    final parsed = DateTime.tryParse('${ymd}T00:00:00Z');
-    if (parsed == null) return ymd;
-    return DateFormat('yyyy-MM-dd').format(parsed.add(Duration(days: deltaDays)));
-  }
-
-  AttendanceWindowStats _buildStats(
-    AttendanceSectionData root,
-    AttendanceSectionData active,
-    String todayYmd,
-  ) {
-    final anchorEnd = root.overviewEndDate ?? root.monthEndDate ?? todayYmd;
-    if (_overviewRange == 'month') {
-      final monthStart =
-          root.monthStartDate ?? '${anchorEnd.substring(0, 7)}-01';
-      final monthEnd = root.monthEndDate ?? anchorEnd;
-      return active.buildWindowStats(
-        startYmd: monthStart,
-        endYmd: monthEnd,
-        useMonthSummaryTotals: true,
-      );
+  static (Color bg, Color fg) _statusColors(String status) {
+    switch (status.toLowerCase()) {
+      case 'present':
+        return (const Color(0xFFE4F5EC), const Color(0xFF238451));
+      case 'late':
+        return (const Color(0xFFFFF1D8), const Color(0xFFAA6800));
+      case 'absent':
+      case 'outside':
+      case 'leave':
+        return (const Color(0xFFFFE9E7), const Color(0xFFB53D38));
+      case 'cancelled':
+        return (const Color(0xFFF1F3F5), const Color(0xFF68737D));
+      default:
+        return (const Color(0xFFEAF0F5), const Color(0xFF506477));
     }
-    if (_overviewRange == '14d') {
-      final start14 = root.overviewStartDate ?? _shiftYmd(anchorEnd, -13);
-      return active.buildWindowStats(
-        startYmd: start14,
-        endYmd: anchorEnd,
-        useMonthSummaryTotals: false,
-      );
-    }
-    return active.buildWindowStats(
-      startYmd: _shiftYmd(anchorEnd, -6),
-      endYmd: anchorEnd,
-      useMonthSummaryTotals: false,
-    );
   }
 
   @override
   Widget build(BuildContext context) {
     final rootAtt = widget.repository.attendanceData;
-    final active = rootAtt == null ? null : _resolveActive(rootAtt);
-    final todayYmd = rootAtt?.todayDate ?? _localIstTodayYmd();
+    final sessions = rootAtt?.sessions ?? const <AttendanceSessionRow>[];
+    AttendanceSessionRow? selectedSession;
+    for (final session in sessions) {
+      if (_sessionKey(session: session.session, classType: session.classType) ==
+          _selectedSessionKey) {
+        selectedSession = session;
+        break;
+      }
+    }
+    selectedSession ??= sessions.isEmpty ? null : sessions.first;
+    final selectedKey = selectedSession == null
+        ? ''
+        : _sessionKey(
+            session: selectedSession.session,
+            classType: selectedSession.classType,
+          );
+    final selectedEntries = rootAtt?.daily
+            .expand((day) => day.sessions
+                .where((session) =>
+                    _sessionKey(
+                      session: session.session,
+                      classType: session.classType,
+                    ) ==
+                    selectedKey)
+                .map((session) => _AttendanceEntry(day.date, session)))
+            .toList() ??
+        const <_AttendanceEntry>[];
 
     return RefreshIndicator(
       onRefresh: widget.repository.refreshInBackground,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
         children: [
           if (rootAtt == null)
             const EmptySectionCard(
@@ -85,134 +85,285 @@ class _AttendanceTabState extends State<AttendanceTab> {
                   'Pull down when online to download attendance for this month.',
             )
           else ...[
-            _ScopeSelector(
-              selected: _scope,
-              onSelect: (next) => setState(() {
-                _scope = next;
-                _selectedSlotDate = null;
-              }),
+            _SessionSelector(
+              sessions: sessions,
+              selectedKey: selectedKey,
+              onChanged: (next) => setState(() => _selectedSessionKey = next),
             ),
-            const SizedBox(height: 12),
-            if (_scope == 'school' && (active == null || !active.hasAnyActivity))
+            const SizedBox(height: 14),
+            if (selectedSession == null)
               const EmptySectionCard(
-                icon: Icons.school_outlined,
-                title: 'School attendance not started yet',
-                subtitle:
-                    'Once school attendance schedules and entries are started on the portal, daily and weekly/monthly school attendance will appear here automatically.',
+                icon: Icons.event_busy_outlined,
+                title: 'No attendance sessions found',
+                subtitle: 'Attendance sessions will appear here once scheduled.',
               )
-            else if (active != null) ...[
-              _TodayAttendanceCard(
-                todayYmd: todayYmd,
-                monthStartYmd: rootAtt.monthStartDate,
-                monthEndYmd: rootAtt.monthEndDate,
-                todayData: active.dayFor(todayYmd),
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'Attendance Overview',
-                style: TextStyle(
-                  fontSize: 16.5,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.textPrimary,
-                ),
+            else ...[
+              Row(
+                children: [
+                  Expanded(
+                    child: _AttendanceSummaryCard(
+                      label: 'Working days',
+                      value: '${selectedSession.effectiveTotal}',
+                      detail: selectedSession.session,
+                      background: AppColors.burgundyGradient,
+                      foreground: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _AttendanceSummaryCard(
+                      label: 'Present',
+                      value: '${selectedSession.attended}',
+                      detail: selectedSession.effectiveTotal > 0
+                          ? '${((selectedSession.attended / selectedSession.effectiveTotal) * 100).round()}%'
+                          : '0%',
+                      background: const LinearGradient(
+                        colors: [Colors.white, Colors.white],
+                      ),
+                      foreground: AppColors.emerald,
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 10),
-              _RangeSelectorPills(
-                selected: _overviewRange,
-                onSelect: (next) => setState(() {
-                  _overviewRange = next;
-                  _selectedSlotDate = null;
-                }),
+              _AttendanceSummaryCard(
+                label: 'Absent / not marked',
+                value: '${selectedSession.notAttended}',
+                detail: selectedSession.pending > 0
+                    ? '${selectedSession.pending} pending'
+                    : 'For ${selectedSession.session}',
+                background: const LinearGradient(
+                  colors: [Colors.white, Colors.white],
+                ),
+                foreground: AppColors.danger,
               ),
-              const SizedBox(height: 12),
-              Builder(
-                builder: (context) {
-                  final stats = _buildStats(rootAtt, active, todayYmd);
-                  final overviewLabel = _overviewRange == '7d'
-                      ? 'Daily Overview (Last 7 Days)'
-                      : (_overviewRange == '14d'
-                          ? 'Daily Overview (Last 2 Weeks)'
-                          : 'Daily Overview (Monthly)');
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _AttendanceStatisticsCard(stats: stats),
-                      const SizedBox(height: 12),
-                      _DailyOverviewStripCard(
-                        title: overviewLabel,
-                        slots: stats.slots,
-                        selectedDate: _selectedSlotDate,
-                        onSelectDate: (date) => setState(() {
-                          _selectedSlotDate =
-                              _selectedSlotDate == date ? null : date;
-                        }),
-                      ),
-                    ],
-                  );
-                },
-              ),
-              const SizedBox(height: 14),
-              SectionCard(
-                title: 'Class & Session Breakdown',
-                child: active.sessions.isEmpty
-                    ? const Text(
-                        'No session-level records for this month.',
-                        style: TextStyle(color: AppColors.textMuted),
-                      )
-                    : Column(
-                        children: active.sessions.map((row) {
-                          final pct = row.effectiveTotal > 0
-                              ? ((row.attended / row.effectiveTotal) * 100)
-                                  .toStringAsFixed(0)
-                              : '0';
-                          return Container(
-                            margin: const EdgeInsets.only(bottom: 10),
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: AppColors.surface,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: AppColors.border),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        row.session,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w800,
-                                          color: AppColors.textPrimary,
-                                        ),
-                                      ),
-                                    ),
-                                    Text(
-                                      '${row.attended}/${row.effectiveTotal} ($pct%)',
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        color: AppColors.emeraldDark,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  'Attended: ${row.attended}  •  Not attended: ${row.notAttended}  •  Late: ${row.late}'
-                                  '${row.pending > 0 ? '  •  Pending: ${row.pending}' : ''}',
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: AppColors.textMuted,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        }).toList(),
-                      ),
-              ),
+              const SizedBox(height: 16),
+              if (selectedEntries.isEmpty)
+                const EmptySectionCard(
+                  icon: Icons.calendar_month_outlined,
+                  title: 'No daily records for this session',
+                  subtitle: 'Daily attendance will appear here after a class is scheduled.',
+                )
+              else
+                ...selectedEntries.map(
+                  (entry) => _DailySessionCard(entry: entry),
+                ),
             ],
           ],
+        ],
+      ),
+    );
+  }
+}
+
+class _AttendanceEntry {
+  final String date;
+  final AttendanceDailySession session;
+
+  const _AttendanceEntry(this.date, this.session);
+}
+
+class _SessionSelector extends StatelessWidget {
+  final List<AttendanceSessionRow> sessions;
+  final String selectedKey;
+  final ValueChanged<String> onChanged;
+
+  const _SessionSelector({
+    required this.sessions,
+    required this.selectedKey,
+    required this.onChanged,
+  });
+
+  String _key(AttendanceSessionRow row) =>
+      '${row.classType.toLowerCase()}::${row.session.trim().toLowerCase()}';
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 14, 12, 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Attendance',
+                      style: TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1.2,
+                      ),
+                    ),
+                    SizedBox(height: 4),
+                    Text(
+                      'Choose a session',
+                      style: TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppColors.wineSoft,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(Icons.fact_check_outlined, color: AppColors.wine),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonHideUnderline(
+            child: DropdownButton<String>(
+              value: selectedKey.isEmpty ? null : selectedKey,
+              isExpanded: true,
+              borderRadius: BorderRadius.circular(18),
+              hint: const Text('No sessions found'),
+              icon: const Icon(Icons.keyboard_arrow_down_rounded, color: AppColors.wine),
+              style: const TextStyle(
+                color: AppColors.wineDeep,
+                fontSize: 14,
+                fontWeight: FontWeight.w800,
+              ),
+              items: sessions
+                  .map(
+                    (row) => DropdownMenuItem<String>(
+                      value: _key(row),
+                      child: Text(
+                        row.session,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  )
+                  .toList(),
+              onChanged: sessions.isEmpty ? null : (value) {
+                if (value != null) onChanged(value);
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AttendanceSummaryCard extends StatelessWidget {
+  final String label;
+  final String value;
+  final String detail;
+  final LinearGradient background;
+  final Color foreground;
+
+  const _AttendanceSummaryCard({
+    required this.label,
+    required this.value,
+    required this.detail,
+    required this.background,
+    required this.foreground,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isFilled = foreground == Colors.white;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: background,
+        borderRadius: BorderRadius.circular(24),
+        border: isFilled ? null : Border.all(color: AppColors.border),
+        boxShadow: [
+          BoxShadow(
+            color: isFilled ? const Color(0x28350A1A) : const Color(0x10350A1A),
+            blurRadius: 10,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: TextStyle(color: foreground.withValues(alpha: .78), fontSize: 11.5, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          Text(value, style: TextStyle(color: foreground, fontSize: 28, fontWeight: FontWeight.w900)),
+          const SizedBox(height: 3),
+          Text(detail, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: foreground.withValues(alpha: .72), fontSize: 11, fontWeight: FontWeight.w700)),
+        ],
+      ),
+    );
+  }
+}
+
+class _DailySessionCard extends StatelessWidget {
+  final _AttendanceEntry entry;
+
+  const _DailySessionCard({required this.entry});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = _AttendanceTabState._statusColors(entry.session.status);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 11),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: AppColors.border),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x10350A1A),
+            blurRadius: 9,
+            offset: Offset(0, 5),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+            decoration: const BoxDecoration(
+              color: AppColors.wineSoft,
+            ),
+            child: Row(
+              children: [
+                const Text('Date', style: TextStyle(color: AppColors.wineDeep, fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: .7)),
+                const Spacer(),
+                Flexible(
+                  child: Text(entry.session.session, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.right, style: const TextStyle(color: AppColors.wineDeep, fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: .4)),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+            child: Row(
+              children: [
+                Text(_AttendanceTabState._dateLabel(entry.date), style: const TextStyle(color: AppColors.textPrimary, fontSize: 14, fontWeight: FontWeight.w900)),
+                const Spacer(),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(color: colors.$1, borderRadius: BorderRadius.circular(999)),
+                  child: Text(entry.session.statusLabel.toUpperCase(), style: TextStyle(color: colors.$2, fontSize: 11, fontWeight: FontWeight.w900)),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );

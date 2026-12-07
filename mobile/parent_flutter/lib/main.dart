@@ -85,15 +85,24 @@ class _RibathParentAppState extends State<RibathParentApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Ribath Parent',
+      title: 'Ribathul Quran',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(
-          seedColor: AppColors.emerald,
+          seedColor: AppColors.wine,
+          primary: AppColors.wine,
           surface: AppColors.surface,
         ),
         scaffoldBackgroundColor: AppColors.surface,
+        segmentedButtonTheme: SegmentedButtonThemeData(
+          style: SegmentedButton.styleFrom(
+            selectedBackgroundColor: AppColors.wineSoft,
+            selectedForegroundColor: AppColors.wineDeep,
+            foregroundColor: AppColors.textMuted,
+            side: const BorderSide(color: Color(0xFFE5CDD3)),
+          ),
+        ),
       ),
       home: _signedIn
           ? ParentShell(

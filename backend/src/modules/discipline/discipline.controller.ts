@@ -3,6 +3,8 @@ import { db } from '../../config/db';
 import { invalidateCacheByPrefix } from '../../utils/server-cache';
 import { assertCanReportStudent, audit, changeStatus, nextReference, reporterScopeSql, resolveDisciplineActor } from './discipline.service';
 import { cleanText, pagination, parseActionStatus, parseIncidentCreate, parseReview, requiredText } from './discipline.validation';
+import { notifyParentsDisciplineNotice } from '../../services/parent-push.service';
+import { emitParentStudentUpdate } from '../../services/parent-realtime.service';
 
 function respondError(res: Response, error: any, fallback: string) {
     const message = error?.message || fallback;
@@ -181,7 +183,17 @@ export async function reviewIncident(req: Request,res: Response){
         await changeStatus(client,incident.id,next,actor.staffId,input.note);
         if(input.decision==='escalate') await client.query('UPDATE discipline_incidents SET escalated_at=now() WHERE id=$1',[incident.id]);
         await audit(client,{incidentId:incident.id,studentId:incident.student_id,actorId:actor.staffId,action:`review_${input.decision}`,oldValue:incident,newValue:{severity,note:input.note},ipAddress:actor.ipAddress});
-        await client.query('COMMIT'); clearDisciplineCache(); return res.json({success:true});
+        await client.query('COMMIT'); clearDisciplineCache();
+        if (incident.parent_notification_required) {
+            emitParentStudentUpdate({
+                studentId: incident.student_id,
+                type: 'discipline',
+                screen: 'discipline',
+                title: 'Disciplinary Update',
+                body: `Update posted on notice ${incident.reference_no}.`,
+            });
+        }
+        return res.json({success:true});
     }catch(error){await client.query('ROLLBACK');return respondError(res,error,'Failed to review incident');}finally{client.release();}
 }
 
@@ -200,10 +212,19 @@ export async function addStudentResponse(req:Request,res:Response){
 export async function addCorrectiveAction(req:Request,res:Response){
     const client=await db.getClient();
     try{const actor=await resolveDisciplineActor(req);const actionType=requiredText(req.body?.action_type,'Action type',160);await client.query('BEGIN');
-        const incident=await client.query('SELECT student_id FROM discipline_incidents WHERE id=$1 AND deleted_at IS NULL',[String(req.params.id)]);if(!incident.rows[0])throw new Error('Incident not found');
+        const incident=await client.query('SELECT student_id, reference_no, parent_notification_required FROM discipline_incidents WHERE id=$1 AND deleted_at IS NULL',[String(req.params.id)]);if(!incident.rows[0])throw new Error('Incident not found');
         const action=await client.query(`INSERT INTO discipline_actions (incident_id,action_type,instructions,assigned_by,supervisor_id,due_date) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,[String(req.params.id),actionType,cleanText(req.body?.instructions,2000),actor.staffId,cleanText(req.body?.supervisor_id,60),cleanText(req.body?.due_date,20)]);
         await changeStatus(client,String(req.params.id),'action_assigned',actor.staffId,`${actionType} assigned`);await audit(client,{incidentId:String(req.params.id),studentId:incident.rows[0].student_id,actorId:actor.staffId,action:'corrective_action_assigned',newValue:action.rows[0],ipAddress:actor.ipAddress});
-        await client.query('COMMIT');clearDisciplineCache();return res.status(201).json({success:true,action:action.rows[0]});
+        await client.query('COMMIT');clearDisciplineCache();
+        if (incident.rows[0].parent_notification_required) {
+            void notifyParentsDisciplineNotice({
+                studentId: String(incident.rows[0].student_id),
+                incidentId: String(req.params.id),
+                title: 'Disciplinary Action Assigned',
+                body: `${actionType} (${incident.rows[0].reference_no}).`,
+            }).catch(() => {});
+        }
+        return res.status(201).json({success:true,action:action.rows[0]});
     }catch(error){await client.query('ROLLBACK');return respondError(res,error,'Failed to assign action');}finally{client.release();}
 }
 
@@ -212,7 +233,18 @@ export async function updateCorrectiveAction(req:Request,res:Response){
     try{const actor=await resolveDisciplineActor(req);const status=parseActionStatus(req.body?.status);await client.query('BEGIN');const current=await client.query('SELECT * FROM discipline_actions WHERE id=$1 FOR UPDATE',[String(req.params.actionId)]);if(!current.rows[0])throw new Error('Corrective action not found');
         const updated=await client.query(`UPDATE discipline_actions SET status=$2,completion_note=$3,completion_evidence_url=$4,completed_at=CASE WHEN $2='completed' THEN now() ELSE completed_at END,updated_at=now() WHERE id=$1 RETURNING *`,[String(req.params.actionId),status,cleanText(req.body?.note,2000),cleanText(req.body?.evidence_url,1000)]);
         await client.query('INSERT INTO discipline_action_updates (action_id,status,note,evidence_url,updated_by) VALUES ($1,$2,$3,$4,$5)',[String(req.params.actionId),status,cleanText(req.body?.note,2000),cleanText(req.body?.evidence_url,1000),actor.staffId]);
-        await audit(client,{incidentId:current.rows[0].incident_id,actorId:actor.staffId,action:'corrective_action_updated',oldValue:current.rows[0],newValue:updated.rows[0],ipAddress:actor.ipAddress});await client.query('COMMIT');clearDisciplineCache();return res.json({success:true,action:updated.rows[0]});
+        const parentMeta = await client.query(`SELECT student_id, parent_notification_required, reference_no FROM discipline_incidents WHERE id = $1`, [current.rows[0].incident_id]);
+        await audit(client,{incidentId:current.rows[0].incident_id,actorId:actor.staffId,action:'corrective_action_updated',oldValue:current.rows[0],newValue:updated.rows[0],ipAddress:actor.ipAddress});await client.query('COMMIT');clearDisciplineCache();
+        if (parentMeta.rows[0]?.parent_notification_required) {
+            emitParentStudentUpdate({
+                studentId: String(parentMeta.rows[0].student_id),
+                type: 'discipline',
+                screen: 'discipline',
+                title: 'Disciplinary Action Updated',
+                body: `${parentMeta.rows[0].reference_no}: ${status.replace('_', ' ')}.`,
+            });
+        }
+        return res.json({success:true,action:updated.rows[0]});
     }catch(error){await client.query('ROLLBACK');return respondError(res,error,'Failed to update action');}finally{client.release();}
 }
 
@@ -220,7 +252,17 @@ export async function closeIncident(req:Request,res:Response){
     const client=await db.getClient();
     try{const actor=await resolveDisciplineActor(req);await client.query('BEGIN');const incident=await client.query('SELECT * FROM discipline_incidents WHERE id=$1 AND deleted_at IS NULL FOR UPDATE',[String(req.params.id)]);if(!incident.rows[0])throw new Error('Incident not found');
         const pending=await client.query("SELECT count(*)::int count FROM discipline_actions WHERE incident_id=$1 AND status NOT IN ('completed','cancelled')",[String(req.params.id)]);if(pending.rows[0].count>0&&!req.body?.force)throw new Error('Complete or cancel pending corrective actions before closing');
-        await changeStatus(client,String(req.params.id),'completed',actor.staffId,cleanText(req.body?.note,2000));await audit(client,{incidentId:String(req.params.id),studentId:incident.rows[0].student_id,actorId:actor.staffId,action:'incident_closed',newValue:{note:cleanText(req.body?.note,2000)},ipAddress:actor.ipAddress});await client.query('COMMIT');clearDisciplineCache();return res.json({success:true});
+        await changeStatus(client,String(req.params.id),'completed',actor.staffId,cleanText(req.body?.note,2000));await audit(client,{incidentId:String(req.params.id),studentId:incident.rows[0].student_id,actorId:actor.staffId,action:'incident_closed',newValue:{note:cleanText(req.body?.note,2000)},ipAddress:actor.ipAddress});await client.query('COMMIT');clearDisciplineCache();
+        if (incident.rows[0].parent_notification_required) {
+            emitParentStudentUpdate({
+                studentId: String(incident.rows[0].student_id),
+                type: 'discipline',
+                screen: 'discipline',
+                title: 'Disciplinary Case Closed',
+                body: `${incident.rows[0].reference_no} marked completed.`,
+            });
+        }
+        return res.json({success:true});
     }catch(error){await client.query('ROLLBACK');return respondError(res,error,'Failed to close incident');}finally{client.release();}
 }
 

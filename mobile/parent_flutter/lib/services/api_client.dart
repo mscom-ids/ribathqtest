@@ -122,7 +122,7 @@ class ApiClient {
       'installation_id': installationId,
       'platform': Platform.isIOS ? 'ios' : 'android',
       'device_name': Platform.localHostname,
-      'app_version': '1.0.0+1',
+      'app_version': '1.0.3+4',
       'os_version': Platform.operatingSystemVersion,
       if (pushToken != null && pushToken.trim().isNotEmpty)
         'push_token': pushToken.trim(),
@@ -323,6 +323,30 @@ class ApiClient {
     );
   }
 
+  Future<Map<String, dynamic>> patchJson(
+    String path,
+    Map<String, dynamic> body, {
+    bool authenticated = true,
+  }) {
+    return _sendWithRetry(
+      'PATCH',
+      path,
+      body: body,
+      authenticated: authenticated,
+    );
+  }
+
+  Future<Map<String, dynamic>> deleteJson(
+    String path, {
+    bool authenticated = true,
+  }) {
+    return _sendWithRetry(
+      'DELETE',
+      path,
+      authenticated: authenticated,
+    );
+  }
+
   Future<Map<String, dynamic>> _sendWithRetry(
     String method,
     String path, {
@@ -341,6 +365,18 @@ class ApiClient {
       if (method == 'GET') {
         response = await _http
             .get(uri, headers: headers)
+            .timeout(AppConfig.requestTimeout);
+      } else if (method == 'PATCH') {
+        response = await _http
+            .patch(
+              uri,
+              headers: headers,
+              body: jsonEncode(body ?? const {}),
+            )
+            .timeout(AppConfig.requestTimeout);
+      } else if (method == 'DELETE') {
+        response = await _http
+            .delete(uri, headers: headers)
             .timeout(AppConfig.requestTimeout);
       } else {
         response = await _http

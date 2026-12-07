@@ -13,7 +13,9 @@ import {
     ChevronRight,
     ClipboardList,
     Download,
+    Ellipsis,
     FileText,
+    Grid2X2,
     GraduationCap,
     LogOut,
     RefreshCw,
@@ -46,11 +48,18 @@ export type StudentProfile = {
     hifz_mentor?: string | null
     school_mentor?: string | null
     madrasa_mentor?: string | null
+    address?: string | null
+    place?: string | null
+    post?: string | null
+    district?: string | null
+    state?: string | null
+    pincode?: string | null
 }
 
 type AttendanceSession = {
     schedule_id: string
     session: string
+    class_type?: string
     effective_total: number
     attended: number
     not_attended: number
@@ -58,6 +67,20 @@ type AttendanceSession = {
     late: number
     absent: number
     leave: number
+}
+
+type AttendanceDailySession = {
+    schedule_id: string
+    session: string
+    class_type: string
+    start_time?: string | null
+    end_time?: string | null
+    status: "present" | "late" | "absent" | "outside" | "leave" | "pending" | "cancelled"
+}
+
+type AttendanceDay = {
+    date: string
+    sessions: AttendanceDailySession[]
 }
 
 type AttendanceSummary = {
@@ -73,6 +96,7 @@ type AttendanceSummary = {
     leaveClasses: number
     attendanceLabel: string
     sessions: AttendanceSession[]
+    daily?: AttendanceDay[]
 }
 
 type HifzWeek = {
@@ -266,6 +290,27 @@ function formatWeeklyHifzEntry(entry: string) {
 function percentage(part: number, total: number) {
     if (!total) return 0
     return Math.round((part / total) * 100)
+}
+
+function attendanceSessionKey(session: { session: string; class_type?: string | null }) {
+    return `${String(session.class_type || "class").toLowerCase()}::${session.session.trim().toLowerCase()}`
+}
+
+function formatAttendanceDate(value: string) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+    return match ? `${match[3]}/${match[2]}/${match[1]}` : formatDate(value)
+}
+
+function attendanceStatusText(status: AttendanceDailySession["status"]) {
+    return status === "outside" ? "Outside" : status.charAt(0).toUpperCase() + status.slice(1)
+}
+
+function attendanceStatusClass(status: AttendanceDailySession["status"]) {
+    if (status === "present") return "text-emerald-600"
+    if (status === "late") return "text-amber-600"
+    if (status === "cancelled") return "text-slate-500"
+    if (status === "pending") return "text-slate-500"
+    return "text-rose-600"
 }
 
 function valueText(value: string | number | null | undefined, suffix = "") {
@@ -519,7 +564,7 @@ export default function ParentDashboard({ initialPortrait }: { initialPortrait?:
     ]
 
     return (
-        <main className="parent-portal min-h-screen overflow-x-hidden bg-[#eef4ff] text-slate-900">
+        <main className="parent-portal min-h-screen overflow-x-hidden bg-[#f8f6f3] text-slate-900">
             {initialPortrait && (
                 <Suspense fallback={null}>
                     <InitialPortrait request={initialPortrait} onReady={setServerProfiles} />
@@ -527,26 +572,35 @@ export default function ParentDashboard({ initialPortrait }: { initialPortrait?:
             )}
             <style>{printStyles}</style>
             <div className="pointer-events-none fixed inset-0 overflow-hidden">
-                <div className="absolute -left-24 top-8 h-72 w-72 rounded-full bg-sky-200/60 blur-3xl" />
-                <div className="absolute -right-24 top-52 h-80 w-80 rounded-full bg-violet-200/70 blur-3xl" />
-                <div className="absolute bottom-0 left-1/2 h-72 w-72 -translate-x-1/2 rounded-full bg-emerald-100/70 blur-3xl" />
+                <div className="absolute -left-24 top-8 h-72 w-72 rounded-full bg-rose-200/40 blur-3xl" />
+                <div className="absolute -right-24 top-52 h-80 w-80 rounded-full bg-amber-200/35 blur-3xl" />
+                <div className="absolute bottom-0 left-1/2 h-72 w-72 -translate-x-1/2 rounded-full bg-orange-100/60 blur-3xl" />
             </div>
 
             <div className="parent-shell relative mx-auto w-full max-w-7xl px-3 pb-[calc(5.75rem+env(safe-area-inset-bottom))] pt-3 sm:px-5 lg:px-8 lg:pb-10">
-                <header className="no-print mb-3 flex items-center justify-between gap-1 rounded-2xl border border-white/80 bg-white/90 p-2 shadow-sm shadow-blue-100/70 backdrop-blur sm:gap-2 lg:mb-4 lg:rounded-[28px] lg:px-5 lg:py-3">
+                <header className="no-print mb-3 flex items-center justify-between gap-1 rounded-2xl border border-white/80 bg-white/90 p-2 shadow-sm shadow-stone-200/70 backdrop-blur sm:gap-2 lg:mb-4 lg:rounded-[28px] lg:px-5 lg:py-3">
                     <div className="sr-only lg:not-sr-only">
                         <p className="text-xs font-black uppercase tracking-[0.22em] text-blue-500">Ribathul Quran</p>
                         <h1 className="text-xl font-black text-slate-950 xl:text-2xl">Parent Progress Portal</h1>
                     </div>
-                    <div className="flex min-w-0 flex-1 items-center justify-end gap-1 sm:gap-2">
-                        <Button onClick={() => selectMonth(shiftMonth(month, -1))} disabled={month <= FIRST_REPORT_MONTH} aria-label="Previous month" variant="ghost" size="icon" className="size-8 shrink-0 sm:size-10">
+                    <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-2">
+                        <div className="flex min-w-0 flex-1 items-center gap-2 lg:hidden">
+                            <div className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-stone-100 text-xs font-black text-stone-700 ring-2 ring-stone-200">
+                                {student?.photo_url ? (
+                                    // eslint-disable-next-line @next/next/no-img-element -- stored student portrait
+                                    <img src={resolveBackendUrl(student.photo_url)} alt="" className="size-full object-cover" />
+                                ) : student?.name?.slice(0, 2).toUpperCase() || "ST"}
+                            </div>
+                            <p className="min-w-0 truncate text-sm font-black text-slate-950">{student?.name || "Student"}</p>
+                        </div>
+                        <Button onClick={() => selectMonth(shiftMonth(month, -1))} disabled={month <= FIRST_REPORT_MONTH} aria-label="Previous month" variant="ghost" size="icon" className="hidden size-8 shrink-0 sm:size-10 lg:inline-flex">
                             <ChevronLeft className="h-4 w-4" />
                         </Button>
                         <div className="min-w-0 flex-1 text-center lg:min-w-36 lg:flex-none">
                             <p className="text-xs font-black sm:text-sm">{formatMonth(month)}</p>
                             {month !== currentMonth && <button type="button" onClick={() => selectMonth(currentMonth)} className="text-[11px] font-semibold text-blue-700 underline underline-offset-2">Current month</button>}
                         </div>
-                        <Button onClick={() => selectMonth(shiftMonth(month, 1))} disabled={month >= currentMonth} aria-label="Next month" variant="ghost" size="icon" className="size-8 shrink-0 sm:size-10">
+                        <Button onClick={() => selectMonth(shiftMonth(month, 1))} disabled={month >= currentMonth} aria-label="Next month" variant="ghost" size="icon" className="hidden size-8 shrink-0 sm:size-10 lg:inline-flex">
                             <ChevronRight className="h-4 w-4" />
                         </Button>
                         <Button onClick={refreshPortal} disabled={refreshing} aria-label="Refresh" variant="outline" className="size-8 shrink-0 rounded-xl px-0 sm:size-10 lg:w-auto lg:px-3">
@@ -578,7 +632,7 @@ export default function ParentDashboard({ initialPortrait }: { initialPortrait?:
 
                 {tab === "summary" && (
                     <section className="no-print grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
-                        <div className={`relative isolate flex min-w-0 flex-col justify-center overflow-hidden rounded-[28px] px-3 py-4 text-white shadow-xl sm:rounded-[34px] sm:px-7 sm:py-6 ${isHafiz ? "parent-hafiz-card shadow-emerald-900/20" : "bg-gradient-to-br from-blue-700 via-indigo-700 to-violet-800 shadow-blue-200/70"}`}>
+                        <div className="parent-home-card relative isolate flex min-w-0 flex-col justify-center overflow-hidden rounded-[28px] px-3 py-4 text-white shadow-xl shadow-[#5b2924]/25 sm:rounded-[34px] sm:px-7 sm:py-6">
                             <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_50%_50%,rgba(191,219,254,0.24),transparent_66%)]" />
                             <div className="min-w-0 text-center">
                                 {student ? (
@@ -674,6 +728,43 @@ export default function ParentDashboard({ initialPortrait }: { initialPortrait?:
                         </TabsContent>
 
                         <TabsContent value="profile" className="mt-0 space-y-4">
+                            <section className="relative overflow-hidden rounded-[34px] bg-gradient-to-br from-[#6258ef] via-[#5148d2] to-[#302d8f] px-5 pb-5 pt-4 text-white shadow-xl shadow-indigo-200/60 lg:hidden">
+                                <div aria-hidden="true" className="pointer-events-none absolute -right-16 -top-20 size-56 rounded-full border-[26px] border-white/10" />
+                                <div className="relative flex items-center justify-between">
+                                    <Button type="button" variant="ghost" size="icon" onClick={() => selectTab("summary")} aria-label="Back to home" className="size-9 rounded-xl text-white hover:bg-white/15 hover:text-white">
+                                        <Grid2X2 className="size-5" />
+                                    </Button>
+                                    <Button type="button" variant="ghost" size="icon" aria-label="More profile options" className="size-9 rounded-xl text-white hover:bg-white/15 hover:text-white">
+                                        <Ellipsis className="size-5" />
+                                    </Button>
+                                </div>
+                                <div className="relative mt-2 flex flex-col items-center text-center">
+                                    <StudentPhoto student={student} isHafiz={isHafiz} className="size-28 border-cyan-300 bg-white/15 ring-cyan-300/60 sm:size-36" />
+                                    <h2 className="mt-4 max-w-full wrap-anywhere text-2xl font-black leading-tight">{student?.name || "Student"}</h2>
+                                    <p className="mt-2 text-sm font-semibold text-indigo-100">Admission Number: {student?.adm_no || "—"}</p>
+                                    <p className="mt-4 rounded-full bg-white px-6 py-2 text-sm font-black text-indigo-900">Class: {student?.standard || student?.hifz_standard || "—"}</p>
+                                    <p className="mt-3 w-full rounded-full bg-white px-5 py-2 text-sm font-black text-indigo-900">Academic Year: {details?.batch_year || "—"}</p>
+                                </div>
+                            </section>
+
+                            <section className="overflow-hidden rounded-[28px] border border-slate-100 bg-white shadow-sm shadow-stone-200/70 lg:hidden">
+                                <div className="grid grid-cols-2 gap-x-4 gap-y-4 px-5 py-5 text-sm">
+                                    <ProfileFact label="Date of birth" value={formatDate(details?.dob)} />
+                                    <ProfileFact label="School mentor" value={details?.school_mentor || "Unassigned"} />
+                                    <ProfileFact label="Standard" value={details?.standard || "—"} />
+                                    <ProfileFact label="Hifz mentor" value={details?.hifz_mentor || "Unassigned"} />
+                                </div>
+                                <div className="border-t border-slate-100 px-5 py-4">
+                                    <p className="text-xs font-black uppercase tracking-[0.16em] text-slate-400">Address</p>
+                                    <p className="mt-2 wrap-anywhere text-sm font-bold leading-6 text-slate-800">{[details?.address, details?.place, details?.post, details?.district, details?.state, details?.pincode].filter(Boolean).join(", ") || "Address not available"}</p>
+                                </div>
+                                <div className="grid grid-cols-3 border-t border-slate-100 text-center text-sm font-black text-slate-400">
+                                    <span className="border-b-2 border-[#b56a4d] px-2 py-3 text-slate-900">Address</span>
+                                    <span className="px-2 py-3">Parent details</span>
+                                    <span className="px-2 py-3">Reports</span>
+                                </div>
+                            </section>
+
                             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
                                 <InfoTile icon={UserRound} label="DOB" value={formatDate(details?.dob)} />
                                 <InfoTile icon={GraduationCap} label="Batch" value={details?.batch_year || "-"} />
@@ -706,7 +797,7 @@ export default function ParentDashboard({ initialPortrait }: { initialPortrait?:
                 </div>}
             </div>
 
-            <nav aria-label="Parent Portal sections" className="no-print fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] left-1/2 z-40 w-[calc(100%-24px)] max-w-[520px] -translate-x-1/2 rounded-2xl border border-white/80 bg-white/95 px-2 py-1 shadow-2xl shadow-blue-200/70 backdrop-blur lg:hidden">
+            <nav aria-label="Parent Portal sections" className="no-print fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] left-1/2 z-40 w-[calc(100%-24px)] max-w-[520px] -translate-x-1/2 rounded-2xl border border-white/80 bg-white/95 px-2 py-1 shadow-2xl shadow-stone-300/70 backdrop-blur lg:hidden">
                 <div className="flex items-stretch justify-between">
                     {navItems.map((item) => (
                         <BottomTab key={item.key} active={tab === item.key} onClick={() => selectTab(item.key)} icon={item.icon} label={item.label} />
@@ -780,16 +871,25 @@ function StudentPortrait({ student, students, studentIndex, isHafiz, onSelect }:
     )
 }
 
-function StudentPhoto({ student, isHafiz }: { student?: StudentProfile; isHafiz: boolean }) {
+function StudentPhoto({ student, isHafiz, className = "" }: { student?: StudentProfile; isHafiz: boolean; className?: string }) {
     const [failed, setFailed] = useState(false)
     const src = resolveBackendUrl(student?.photo_url)
     return (
-        <div className={`relative grid size-20 shrink-0 place-items-center overflow-hidden rounded-full border-4 text-xl font-black ring-4 sm:size-28 ${isHafiz ? "border-emerald-200 bg-emerald-900 ring-emerald-200/35" : "border-white/70 bg-black/15 ring-white/20"}`}>
+        <div className={`relative grid size-20 shrink-0 place-items-center overflow-hidden rounded-full border-4 text-xl font-black ring-4 sm:size-28 ${isHafiz ? "border-emerald-200 bg-emerald-900 ring-emerald-200/35" : "border-white/70 bg-black/15 ring-white/20"} ${className}`}>
             <span aria-hidden="true">{student?.name.slice(0, 2).toUpperCase()}</span>
             {src && !failed && (
                 // eslint-disable-next-line @next/next/no-img-element -- request the stored portrait directly
                 <img src={src} alt={student?.name ?? ""} fetchPriority="high" decoding="async" onError={() => setFailed(true)} className="absolute inset-0 size-full object-cover" />
             )}
+        </div>
+    )
+}
+
+function ProfileFact({ label, value }: { label: string; value: string }) {
+    return (
+        <div className="min-w-0">
+            <p className="text-xs font-semibold text-slate-400">{label}</p>
+            <p className="mt-1 wrap-anywhere font-black text-slate-900">{value}</p>
         </div>
     )
 }
@@ -839,9 +939,9 @@ function BottomTab({ active, onClick, icon: Icon, label }: {
         <button
             onClick={onClick}
             aria-current={active ? "page" : undefined}
-            className={`flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-xl px-0.5 py-1 text-[10px] font-black transition ${active ? "text-blue-700" : "text-slate-500"}`}
+            className={`flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-2xl px-0.5 py-1 text-[10px] font-black transition ${active ? "text-[#7a3427]" : "text-slate-500"}`}
         >
-            <span className={`flex size-8 items-center justify-center rounded-xl transition ${active ? "bg-blue-600 text-white shadow-lg shadow-blue-200" : "bg-transparent"}`}>
+            <span className={`flex size-8 items-center justify-center rounded-xl transition ${active ? "bg-[#f1ded4] text-[#7a3427] shadow-md shadow-[#d8b5a5]/60" : "bg-transparent"}`}>
                 <Icon className="h-[18px] w-[18px]" />
             </span>
             {label}
@@ -854,8 +954,100 @@ function AttendancePanel({ attendance, attendancePercent, totalClasses }: {
     attendancePercent: number
     totalClasses: number
 }) {
+    const sessions = attendance?.sessions || []
+    const [selectedKey, setSelectedKey] = useState(() => sessions[0] ? attendanceSessionKey(sessions[0]) : "")
+
+    useEffect(() => {
+        if (!sessions.length) {
+            setSelectedKey("")
+            return
+        }
+        if (!sessions.some(session => attendanceSessionKey(session) === selectedKey)) {
+            setSelectedKey(attendanceSessionKey(sessions[0]))
+        }
+    }, [attendance, selectedKey, sessions])
+
+    const selectedSession = sessions.find(session => attendanceSessionKey(session) === selectedKey) || sessions[0]
+    const selectedDailyRows = (attendance?.daily || []).flatMap(day => day.sessions
+        .filter(item => selectedSession && attendanceSessionKey(item) === attendanceSessionKey(selectedSession))
+        .map(item => ({ date: day.date, item })))
+    const selectedTotal = selectedSession?.effective_total || 0
+    const selectedAttended = selectedSession?.attended || 0
+    const selectedAbsent = selectedSession?.not_attended || 0
+
     return (
         <>
+            <div className="space-y-4 lg:hidden">
+                <section className="rounded-[28px] border border-[#dfe8f0] bg-white p-4 shadow-sm shadow-slate-200/70">
+                    <div className="flex items-start justify-between gap-3">
+                        <div>
+                            <p className="text-xs font-black uppercase tracking-[0.16em] text-slate-400">Attendance</p>
+                            <h2 className="mt-1 text-xl font-black text-slate-950">Choose a session</h2>
+                        </div>
+                        <CalendarCheck className="mt-1 size-5 text-[#3e7894]" />
+                    </div>
+                    <label htmlFor="parent-attendance-session" className="sr-only">Attendance session</label>
+                    <select
+                        id="parent-attendance-session"
+                        value={selectedSession ? attendanceSessionKey(selectedSession) : ""}
+                        onChange={event => setSelectedKey(event.target.value)}
+                        disabled={!sessions.length}
+                        className="mt-4 h-12 w-full rounded-2xl border border-[#cfe1eb] bg-[#eef8fc] px-4 text-sm font-black text-[#28546b] outline-none focus:border-[#3e7894] focus:ring-2 focus:ring-[#b8d7e5]"
+                    >
+                        {sessions.length ? sessions.map(session => (
+                            <option key={attendanceSessionKey(session)} value={attendanceSessionKey(session)}>
+                                {session.session}
+                            </option>
+                        )) : <option value="">No sessions found</option>}
+                    </select>
+                </section>
+
+                <div className="grid grid-cols-2 gap-3">
+                    <div className="rounded-[24px] bg-gradient-to-br from-[#167ea5] to-[#3b75d6] p-4 text-white shadow-lg shadow-[#a6cbe0]/70">
+                        <p className="text-xs font-bold text-white/80">Working days</p>
+                        <p className="mt-2 text-3xl font-black tabular-nums">{selectedTotal}</p>
+                        <p className="mt-1 text-xs font-semibold text-white/75">{selectedSession?.session || "Selected session"}</p>
+                    </div>
+                    <div className="rounded-[24px] border border-[#e4e8eb] bg-white p-4 shadow-sm shadow-slate-200/60">
+                        <p className="text-xs font-bold text-emerald-600">Present</p>
+                        <p className="mt-2 text-3xl font-black tabular-nums text-emerald-600">{selectedAttended}</p>
+                        <p className="mt-1 text-xs font-semibold text-slate-400">{percentage(selectedAttended, selectedTotal)}%</p>
+                    </div>
+                    <div className="col-span-2 rounded-[24px] border border-[#e4e8eb] bg-white p-4 shadow-sm shadow-slate-200/60">
+                        <div className="flex items-center justify-between gap-3">
+                            <div>
+                                <p className="text-xs font-bold text-rose-600">Absent / not marked</p>
+                                <p className="mt-1 text-2xl font-black tabular-nums text-rose-600">{selectedAbsent}</p>
+                            </div>
+                            <div className="text-right">
+                                <p className="text-xs font-semibold text-slate-400">Overall month</p>
+                                <p className="mt-1 text-lg font-black text-slate-900">{selectedSession ? percentage(selectedAttended, selectedTotal) : attendancePercent}%</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <section className="space-y-3" aria-label={`${selectedSession?.session || "Session"} attendance by day`}>
+                    {selectedDailyRows.length ? selectedDailyRows.map(({ date, item }, index) => (
+                        <article key={`${date}-${item.schedule_id}-${index}`} className="overflow-hidden rounded-[24px] border border-[#e6e9ed] bg-white shadow-md shadow-slate-200/70">
+                            <div className="grid grid-cols-2 bg-[#dff3fb] px-4 py-3 text-xs font-black uppercase tracking-wide text-[#315a6a]">
+                                <span>Date</span>
+                                <span className="text-right">{selectedSession?.session || "Session"}</span>
+                            </div>
+                            <div className="grid grid-cols-2 items-center px-4 py-4 text-sm">
+                                <span className="font-black text-slate-800">{formatAttendanceDate(date)}</span>
+                                <span className={`text-right font-black ${attendanceStatusClass(item.status)}`}>{attendanceStatusText(item.status)}</span>
+                            </div>
+                        </article>
+                    )) : (
+                        <div className="rounded-[24px] border border-dashed border-slate-300 bg-white px-4 py-10 text-center text-sm font-semibold text-slate-500">
+                            No daily attendance records for this session in the selected month.
+                        </div>
+                    )}
+                </section>
+            </div>
+
+            <div className="hidden space-y-4 lg:block">
             <Card className="rounded-lg border-slate-200">
                 <CardHeader className="pb-3">
                     <CardTitle className="flex items-center gap-2 text-base">
@@ -912,6 +1104,7 @@ function AttendancePanel({ attendance, attendancePercent, totalClasses }: {
                     </div>
                 </CardContent>
             </Card>
+            </div>
         </>
     )
 }
@@ -1428,18 +1621,18 @@ function ReportRow({ area, result, details }: { area: string; result: string; de
 }
 
 const printStyles = `
-    .parent-hafiz-card {
-        background: linear-gradient(125deg, #11324a 4%, #10534d 43%, #08765e 72%, #103f43 100%);
+    .parent-home-card {
+        background: linear-gradient(125deg, #351718 0%, #562522 42%, #7d3e2d 74%, #2c1518 100%);
         background-size: 170% 170%;
         background-position: 68% 50%;
-        animation: parent-hafiz-arrival 1.2s ease-out both;
+        animation: parent-home-arrival 1.2s ease-out both;
     }
-    @keyframes parent-hafiz-arrival {
+    @keyframes parent-home-arrival {
         from { background-position: 0% 45%; }
         to { background-position: 68% 50%; }
     }
     @media (prefers-reduced-motion: reduce) {
-        .parent-hafiz-card { animation: none; }
+        .parent-home-card { animation: none; }
     }
     .print-only {
         display: none;

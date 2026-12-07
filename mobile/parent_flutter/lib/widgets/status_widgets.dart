@@ -1,14 +1,41 @@
 import 'package:flutter/material.dart';
 
 class AppColors {
-  static const emeraldDark = Color(0xFF0B463C);
-  static const emerald = Color(0xFF0F6254);
-  static const emeraldSoft = Color(0xFFE7F3F0);
-  static const gold = Color(0xFFC59B27);
-  static const surface = Color(0xFFF6F8F7);
-  static const border = Color(0xFFE1E8E5);
-  static const textPrimary = Color(0xFF132420);
-  static const textMuted = Color(0xFF5D706A);
+  static const emeraldDark = Color(0xFF166138);
+  static const emerald = Color(0xFF218A50);
+  static const emeraldSoft = Color(0xFFE8F6ED);
+  static const richBrown = Color(0xFF4A071E);
+  static const richBrownSoft = Color(0xFFF8E9ED);
+  static const wineDeep = Color(0xFF4A071E);
+  static const wine = Color(0xFF7B1F40);
+  static const wineMid = Color(0xFF9E4761);
+  static const wineSoft = Color(0xFFF8E9ED);
+  static const winePale = Color(0xFFFFF7F5);
+  static const gold = Color(0xFFC99A32);
+  static const surface = Color(0xFFFCF8F9);
+  static const border = Color(0xFFE8D5DC);
+  static const textPrimary = Color(0xFF29151D);
+  static const textMuted = Color(0xFF735660);
+  static const danger = Color(0xFFB3263E);
+  static const dangerSoft = Color(0xFFFCE5EA);
+
+  static const heroGradient = LinearGradient(
+    colors: [
+      Color(0xFF3A071B),
+      Color(0xFF7B1F40),
+    ],
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+  );
+
+  static const burgundyGradient = LinearGradient(
+    colors: [
+      Color(0xFF3A071B),
+      Color(0xFF7B1F40),
+    ],
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+  );
 }
 
 class SyncStatusStrip extends StatelessWidget {
@@ -34,7 +61,7 @@ class SyncStatusStrip extends StatelessWidget {
     }
 
     Color bg = AppColors.emeraldSoft;
-    Color fg = AppColors.emeraldDark;
+    Color fg = AppColors.emerald;
     IconData icon = Icons.bolt_rounded;
     String text = 'Loaded instantly';
 
@@ -44,13 +71,13 @@ class SyncStatusStrip extends StatelessWidget {
       icon = Icons.cloud_off_rounded;
       text = 'Offline mode • Showing saved data';
     } else if (isSyncing) {
-      bg = AppColors.emeraldSoft;
-      fg = AppColors.emeraldDark;
+      bg = AppColors.wineSoft;
+      fg = AppColors.wineDeep;
       icon = Icons.sync_rounded;
       text = 'Refreshing latest updates...';
     } else if (error != null) {
-      bg = const Color(0xFFFFEBEE);
-      fg = const Color(0xFF9E1F28);
+      bg = AppColors.dangerSoft;
+      fg = AppColors.danger;
       icon = Icons.info_outline_rounded;
       text = error!;
     } else if (lastSyncedAt != null) {
@@ -119,7 +146,7 @@ class MetricTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = accent ?? AppColors.emerald;
+    final color = accent ?? AppColors.wine;
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -315,8 +342,8 @@ class StudentAvatar extends StatelessWidget {
     this.photoUrl,
     required this.apiBaseUrl,
     this.size = 48,
-    this.backgroundColor = AppColors.emeraldSoft,
-    this.foregroundColor = AppColors.emeraldDark,
+    this.backgroundColor = AppColors.wineSoft,
+    this.foregroundColor = AppColors.wineDeep,
     this.borderColor,
     this.borderWidth = 0,
   });

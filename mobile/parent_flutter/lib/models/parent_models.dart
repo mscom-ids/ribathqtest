@@ -164,6 +164,7 @@ class ExamSubjectItem {
   final double maxMarks;
   final double minMarks;
   final int percentage;
+  final bool isAbsent;
 
   ExamSubjectItem({
     required this.subjectId,
@@ -172,9 +173,11 @@ class ExamSubjectItem {
     required this.maxMarks,
     required this.minMarks,
     required this.percentage,
+    this.isAbsent = false,
   });
 
   factory ExamSubjectItem.fromJson(Map<String, dynamic> json) {
+    final rawAbsent = json['is_absent'];
     return ExamSubjectItem(
       subjectId: (json['subject_id'] ?? '').toString(),
       subject: (json['subject'] ?? '').toString(),
@@ -182,6 +185,9 @@ class ExamSubjectItem {
       maxMarks: _asDouble(json['max_marks']) ?? 0,
       minMarks: _asDouble(json['min_marks']) ?? 0,
       percentage: _asInt(json['percentage']) ?? 0,
+      isAbsent: rawAbsent == true ||
+          rawAbsent == 1 ||
+          rawAbsent?.toString().toLowerCase() == 'true',
     );
   }
 }
@@ -208,6 +214,9 @@ class ExamRecord {
     required this.grade,
     required this.subjects,
   });
+
+  int get absentCount => subjects.where((s) => s.isAbsent).length;
+  bool get hasAbsent => subjects.any((s) => s.isAbsent);
 
   factory ExamRecord.fromJson(Map<String, dynamic> json) {
     final rawSubjects = (json['subjects'] as List<dynamic>?) ?? const [];
@@ -855,6 +864,10 @@ class LeaveRecord {
   final String leaveType;
   final String categoryKind;
   final String status;
+  final String? reviewState;
+  final String? reviewNote;
+  final bool canCancel;
+  final bool canEdit;
   final bool isActive;
   final String? reason;
   final String? reasonCategory;
@@ -874,6 +887,10 @@ class LeaveRecord {
     required this.leaveType,
     required this.categoryKind,
     required this.status,
+    this.reviewState,
+    this.reviewNote,
+    this.canCancel = false,
+    this.canEdit = false,
     required this.isActive,
     this.reason,
     this.reasonCategory,
@@ -898,6 +915,20 @@ class LeaveRecord {
       categoryKind == 'institutional' || leaveType == 'institutional';
 
   bool get isOutsideNow => status.toLowerCase() == 'outside';
+
+  bool get isReturnedOnTime =>
+      (status.toLowerCase() == 'returned' ||
+          status.toLowerCase() == 'completed') &&
+      returnStatus?.toLowerCase() != 'late';
+
+  bool get isLateReturn =>
+      status.toLowerCase() == 'returned' &&
+      returnStatus?.toLowerCase() == 'late';
+
+  bool get isChangesRequested =>
+      status.toLowerCase() == 'pending' && reviewState == 'changes_requested';
+
+  bool get isTimesAdjusted => reviewState == 'times_adjusted';
 
   bool get isOnCampusLeaveActive =>
       isOnCampusLeave && status.toLowerCase() == 'approved';
@@ -932,7 +963,7 @@ class LeaveRecord {
       case 'completed':
         return 'COMPLETED';
       case 'pending':
-        return 'PENDING APPROVAL';
+        return isChangesRequested ? 'CHANGES REQUESTED' : 'PENDING APPROVAL';
       case 'cancelled':
         return 'CANCELLED';
       case 'rejected':
@@ -966,11 +997,18 @@ class LeaveRecord {
                 ? 'institutional'
                 : 'outside');
     final status = (_cleanString(json['status']) ?? 'pending').toLowerCase();
+    final reviewState = _cleanString(json['review_state'])?.toLowerCase();
     return LeaveRecord(
       id: (json['id'] ?? '').toString(),
       leaveType: leaveType,
       categoryKind: kind,
       status: status,
+      reviewState: reviewState,
+      reviewNote: _cleanString(json['review_note']),
+      canCancel: json['can_cancel'] == true ||
+          (status == 'pending' && kind != 'institutional'),
+      canEdit: json['can_edit'] == true ||
+          (status == 'pending' && kind != 'institutional'),
       isActive: json['is_active'] == true ||
           status == 'outside' ||
           (status == 'approved' && kind == 'on_campus'),
@@ -1079,12 +1117,381 @@ class LeavesSectionData {
   }
 }
 
+class FinanceLastPayment {
+  final double amount;
+  final String? date;
+  final String? method;
+  final String? receiptNumber;
+
+  const FinanceLastPayment({
+    required this.amount,
+    this.date,
+    this.method,
+    this.receiptNumber,
+  });
+
+  factory FinanceLastPayment.fromJson(Map<String, dynamic> json) {
+    return FinanceLastPayment(
+      amount: _asDouble(json['amount']) ?? 0,
+      date: _cleanString(json['date']),
+      method: _cleanString(json['method']),
+      receiptNumber: _cleanString(json['receipt_number']),
+    );
+  }
+}
+
+class FinanceSummary {
+  final double totalFees;
+  final double totalPaid;
+  final double totalDue;
+  final double creditBalance;
+  final int openCount;
+  final FinanceLastPayment? lastPayment;
+
+  const FinanceSummary({
+    this.totalFees = 0,
+    this.totalPaid = 0,
+    this.totalDue = 0,
+    this.creditBalance = 0,
+    this.openCount = 0,
+    this.lastPayment,
+  });
+
+  factory FinanceSummary.fromJson(Map<String, dynamic>? json) {
+    if (json == null || json.isEmpty) return const FinanceSummary();
+    final last = json['last_payment'] as Map<String, dynamic>?;
+    return FinanceSummary(
+      totalFees: _asDouble(json['total_fees']) ?? 0,
+      totalPaid: _asDouble(json['total_paid']) ?? 0,
+      totalDue: _asDouble(json['total_due']) ?? 0,
+      creditBalance: _asDouble(json['credit_balance']) ?? 0,
+      openCount: _asInt(json['open_count']) ?? 0,
+      lastPayment: last != null ? FinanceLastPayment.fromJson(last) : null,
+    );
+  }
+}
+
+class FinanceObligationItem {
+  final String id;
+  final String type;
+  final String? categoryName;
+  final String description;
+  final double amount;
+  final double paidAmount;
+  final double balance;
+  final String? dueDate;
+  final String? month;
+  final String status;
+
+  const FinanceObligationItem({
+    required this.id,
+    required this.type,
+    this.categoryName,
+    required this.description,
+    required this.amount,
+    required this.paidAmount,
+    required this.balance,
+    this.dueDate,
+    this.month,
+    required this.status,
+  });
+
+  factory FinanceObligationItem.fromJson(Map<String, dynamic> json) {
+    return FinanceObligationItem(
+      id: (json['id'] ?? '').toString(),
+      type: (json['type'] ?? 'charge').toString(),
+      categoryName: _cleanString(json['category_name']),
+      description: _cleanString(json['description']) ?? 'Fee Charge',
+      amount: _asDouble(json['amount']) ?? 0,
+      paidAmount: _asDouble(json['paid_amount']) ?? 0,
+      balance: _asDouble(json['balance']) ?? 0,
+      dueDate: _cleanString(json['due_date']),
+      month: _cleanString(json['month']),
+      status: (_cleanString(json['status']) ?? 'open').toLowerCase(),
+    );
+  }
+}
+
+class FinancePaymentAllocation {
+  final String id;
+  final String description;
+  final double amount;
+
+  const FinancePaymentAllocation({
+    required this.id,
+    required this.description,
+    required this.amount,
+  });
+
+  factory FinancePaymentAllocation.fromJson(Map<String, dynamic> json) {
+    return FinancePaymentAllocation(
+      id: (json['id'] ?? '').toString(),
+      description: _cleanString(json['description']) ?? 'Fee allocation',
+      amount: _asDouble(json['amount']) ?? 0,
+    );
+  }
+}
+
+class FinancePaymentItem {
+  final String id;
+  final double amount;
+  final double allocatedAmount;
+  final double unappliedAmount;
+  final String method;
+  final String? receiptNumber;
+  final String? date;
+  final String? notes;
+  final String? accountName;
+  final List<FinancePaymentAllocation> allocations;
+
+  const FinancePaymentItem({
+    required this.id,
+    required this.amount,
+    required this.allocatedAmount,
+    required this.unappliedAmount,
+    required this.method,
+    this.receiptNumber,
+    this.date,
+    this.notes,
+    this.accountName,
+    this.allocations = const [],
+  });
+
+  factory FinancePaymentItem.fromJson(Map<String, dynamic> json) {
+    final allocRaw = (json['allocations'] as List<dynamic>?) ?? const [];
+    return FinancePaymentItem(
+      id: (json['id'] ?? '').toString(),
+      amount: _asDouble(json['amount']) ?? 0,
+      allocatedAmount: _asDouble(json['allocated_amount']) ?? 0,
+      unappliedAmount: _asDouble(json['unapplied_amount']) ?? 0,
+      method: (_cleanString(json['method']) ?? 'cash').toLowerCase(),
+      receiptNumber: _cleanString(json['receipt_number']),
+      date: _cleanString(json['date']),
+      notes: _cleanString(json['notes']),
+      accountName: _cleanString(json['account_name']),
+      allocations: allocRaw
+          .whereType<Map<String, dynamic>>()
+          .map(FinancePaymentAllocation.fromJson)
+          .toList(),
+    );
+  }
+}
+
+class FinanceSectionData {
+  final FinanceSummary summary;
+  final List<FinanceObligationItem> obligations;
+  final List<FinancePaymentItem> payments;
+
+  const FinanceSectionData({
+    this.summary = const FinanceSummary(),
+    this.obligations = const [],
+    this.payments = const [],
+  });
+
+  factory FinanceSectionData.fromJson(Map<String, dynamic> json) {
+    final root = (json['finance'] is Map<String, dynamic>)
+        ? json['finance'] as Map<String, dynamic>
+        : json;
+    final oblRaw = (root['obligations'] as List<dynamic>?) ?? const [];
+    final payRaw = (root['payments'] as List<dynamic>?) ?? const [];
+    return FinanceSectionData(
+      summary: FinanceSummary.fromJson(
+        root['summary'] as Map<String, dynamic>?,
+      ),
+      obligations: oblRaw
+          .whereType<Map<String, dynamic>>()
+          .map(FinanceObligationItem.fromJson)
+          .toList(),
+      payments: payRaw
+          .whereType<Map<String, dynamic>>()
+          .map(FinancePaymentItem.fromJson)
+          .toList(),
+    );
+  }
+}
+
+class DisciplineSummary {
+  final int totalCount;
+  final int unreadCount;
+  final int activeCount;
+  final String? latestReportedAt;
+
+  const DisciplineSummary({
+    this.totalCount = 0,
+    this.unreadCount = 0,
+    this.activeCount = 0,
+    this.latestReportedAt,
+  });
+
+  factory DisciplineSummary.fromJson(Map<String, dynamic>? json) {
+    if (json == null || json.isEmpty) return const DisciplineSummary();
+    return DisciplineSummary(
+      totalCount: _asInt(json['total_count']) ?? 0,
+      unreadCount: _asInt(json['unread_count']) ?? 0,
+      activeCount: _asInt(json['active_count']) ?? 0,
+      latestReportedAt: _cleanString(json['latest_reported_at']),
+    );
+  }
+}
+
+class DisciplineActionItem {
+  final String id;
+  final String actionType;
+  final String? instructions;
+  final String? dueDate;
+  final String status;
+  final String? completedAt;
+
+  const DisciplineActionItem({
+    required this.id,
+    required this.actionType,
+    this.instructions,
+    this.dueDate,
+    required this.status,
+    this.completedAt,
+  });
+
+  factory DisciplineActionItem.fromJson(Map<String, dynamic> json) {
+    return DisciplineActionItem(
+      id: (json['id'] ?? '').toString(),
+      actionType: _cleanString(json['action_type']) ?? 'Corrective Action',
+      instructions: _cleanString(json['instructions']),
+      dueDate: _cleanString(json['due_date']),
+      status: (_cleanString(json['status']) ?? 'not_started').toLowerCase(),
+      completedAt: _cleanString(json['completed_at']),
+    );
+  }
+}
+
+class DisciplineEvidenceItem {
+  final String id;
+  final String? fileName;
+  final String? fileUrl;
+  final String? mimeType;
+  final String? createdAt;
+
+  const DisciplineEvidenceItem({
+    required this.id,
+    this.fileName,
+    this.fileUrl,
+    this.mimeType,
+    this.createdAt,
+  });
+
+  factory DisciplineEvidenceItem.fromJson(Map<String, dynamic> json) {
+    return DisciplineEvidenceItem(
+      id: (json['id'] ?? '').toString(),
+      fileName: _cleanString(json['file_name']),
+      fileUrl: _cleanString(json['file_url']),
+      mimeType: _cleanString(json['mime_type']),
+      createdAt: _cleanString(json['created_at']),
+    );
+  }
+}
+
+class DisciplineIncidentItem {
+  final String id;
+  final String referenceNo;
+  final String severity;
+  final String status;
+  final String? reportedAt;
+  final String? location;
+  final String shortDescription;
+  final String? immediateAction;
+  final String? studentPosition;
+  final String parentNotificationStatus;
+  final String categoryName;
+  final String offenceName;
+  final bool needsAcknowledgement;
+  final List<DisciplineActionItem> actions;
+  final List<DisciplineEvidenceItem> evidence;
+
+  const DisciplineIncidentItem({
+    required this.id,
+    required this.referenceNo,
+    required this.severity,
+    required this.status,
+    this.reportedAt,
+    this.location,
+    required this.shortDescription,
+    this.immediateAction,
+    this.studentPosition,
+    required this.parentNotificationStatus,
+    required this.categoryName,
+    required this.offenceName,
+    required this.needsAcknowledgement,
+    this.actions = const [],
+    this.evidence = const [],
+  });
+
+  factory DisciplineIncidentItem.fromJson(Map<String, dynamic> json) {
+    final actionsRaw = (json['actions'] as List<dynamic>?) ?? const [];
+    final evidenceRaw = (json['evidence'] as List<dynamic>?) ?? const [];
+    final notifStatus =
+        (_cleanString(json['parent_notification_status']) ?? 'message_sent')
+            .toLowerCase();
+    return DisciplineIncidentItem(
+      id: (json['id'] ?? '').toString(),
+      referenceNo: _cleanString(json['reference_no']) ?? '',
+      severity: (_cleanString(json['severity']) ?? 'minor').toLowerCase(),
+      status: (_cleanString(json['status']) ?? 'submitted').toLowerCase(),
+      reportedAt: _cleanString(json['reported_at']),
+      location: _cleanString(json['location']),
+      shortDescription: _cleanString(json['short_description']) ?? '',
+      immediateAction: _cleanString(json['immediate_action']),
+      studentPosition: _cleanString(json['student_position']),
+      parentNotificationStatus: notifStatus,
+      categoryName: _cleanString(json['category_name']) ?? 'Disciplinary',
+      offenceName: _cleanString(json['offence_name']) ?? 'Notice',
+      needsAcknowledgement: json['needs_acknowledgement'] == true ||
+          notifStatus != 'acknowledged',
+      actions: actionsRaw
+          .whereType<Map<String, dynamic>>()
+          .map(DisciplineActionItem.fromJson)
+          .toList(),
+      evidence: evidenceRaw
+          .whereType<Map<String, dynamic>>()
+          .map(DisciplineEvidenceItem.fromJson)
+          .toList(),
+    );
+  }
+}
+
+class DisciplineSectionData {
+  final DisciplineSummary summary;
+  final List<DisciplineIncidentItem> incidents;
+
+  const DisciplineSectionData({
+    this.summary = const DisciplineSummary(),
+    this.incidents = const [],
+  });
+
+  factory DisciplineSectionData.fromJson(Map<String, dynamic> json) {
+    final root = (json['discipline'] is Map<String, dynamic>)
+        ? json['discipline'] as Map<String, dynamic>
+        : json;
+    final raw = (root['incidents'] as List<dynamic>?) ?? const [];
+    return DisciplineSectionData(
+      summary: DisciplineSummary.fromJson(
+        root['summary'] as Map<String, dynamic>?,
+      ),
+      incidents: raw
+          .whereType<Map<String, dynamic>>()
+          .map(DisciplineIncidentItem.fromJson)
+          .toList(),
+    );
+  }
+}
+
 class HomeSectionData {
   final int leaveDays;
   final int outsideLeaves;
   final int onCampusLeaves;
   final int institutionalLeaves;
+  final int pendingLeavesCount;
   final LeaveStatusInfo leaveStatus;
+  final FinanceSummary financeSummary;
+  final DisciplineSummary disciplineSummary;
   final List<ExamRecord> recentExams;
 
   HomeSectionData({
@@ -1092,7 +1499,10 @@ class HomeSectionData {
     required this.outsideLeaves,
     required this.onCampusLeaves,
     required this.institutionalLeaves,
+    this.pendingLeavesCount = 0,
     this.leaveStatus = const LeaveStatusInfo(),
+    this.financeSummary = const FinanceSummary(),
+    this.disciplineSummary = const DisciplineSummary(),
     required this.recentExams,
   });
 
@@ -1109,8 +1519,15 @@ class HomeSectionData {
       outsideLeaves: outside,
       onCampusLeaves: onCampus,
       institutionalLeaves: institutional,
+      pendingLeavesCount: _asInt(json['pending_leaves_count']) ?? 0,
       leaveStatus: LeaveStatusInfo.fromJson(
         json['leave_status'] as Map<String, dynamic>?,
+      ),
+      financeSummary: FinanceSummary.fromJson(
+        json['finance_summary'] as Map<String, dynamic>?,
+      ),
+      disciplineSummary: DisciplineSummary.fromJson(
+        json['discipline_summary'] as Map<String, dynamic>?,
       ),
       recentExams: examsRaw
           .whereType<Map<String, dynamic>>()

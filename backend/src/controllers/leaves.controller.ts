@@ -6,7 +6,14 @@ import { cachedResult, invalidateCacheByPrefix, makeCacheKey } from '../utils/se
 import { lockAttendanceSessions } from '../services/attendance-session-lock.service';
 import { enqueueMovementNotifications } from '../services/student-movement-notifications.service';
 import { notifyParentsLeaveMovement } from '../services/parent-push.service';
+import { emitStaffLeaveEvent } from '../services/staff-leave-realtime.service';
 import { withInstitutionalExitTiming } from '../utils/institutional-exit-timing';
+import {
+    CHANGES_REQUESTED_PREFIX,
+    TIMES_ADJUSTED_PREFIX,
+    formatLeaveRemarksWithTag,
+    parseLeaveReviewMetadata,
+} from '../utils/leave-review.utils';
 
 const ADMIN_LEAVE_ROLES = ['admin', 'principal', 'vice_principal'];
 const MENTOR_ROLES = ['staff', 'usthad', 'mentor'];
@@ -274,7 +281,32 @@ export const getEligibleStudents = async (req: Request, res: Response) => {
             is_outside: s.current_status === 'outside'
         }));
 
-        res.json({ success: true, students });
+        const pendingStaffId = MENTOR_ROLES.includes(user.role) ? await getStaffId(req) : null;
+        const pendingCountRes = await db.query(
+            pendingStaffId
+                ? `SELECT COUNT(*)::int AS count
+                   FROM student_leaves sl
+                   JOIN students s ON sl.student_id = s.adm_no
+                   WHERE sl.status = 'pending'
+                     AND sl.leave_type <> 'outdoor'
+                     AND sl.institutional_leave_id IS NULL
+                     AND s.status = 'active'
+                     AND (s.hifz_mentor_id = $1 OR (s.hifz_mentor_id IS NULL AND (s.school_mentor_id = $1 OR s.madrasa_mentor_id = $1)))`
+                : `SELECT COUNT(*)::int AS count
+                   FROM student_leaves sl
+                   JOIN students s ON sl.student_id = s.adm_no
+                   WHERE sl.status = 'pending'
+                     AND sl.leave_type <> 'outdoor'
+                     AND sl.institutional_leave_id IS NULL
+                     AND s.status = 'active'`,
+            pendingStaffId ? [pendingStaffId] : [],
+        );
+
+        res.json({
+            success: true,
+            students,
+            pending_leave_requests_count: Number(pendingCountRes.rows[0]?.count || 0),
+        });
     } catch (err) {
         console.error("Error fetching eligible students:", err);
         res.status(500).json({ success: false, error: "Failed to load students" });
@@ -1224,8 +1256,10 @@ export const getLeavesFilter = async (req: Request, res: Response) => {
                         leavesMap.get(rest.group_id).count++;
                     }
                 } else {
+                    const meta = parseLeaveReviewMetadata(rest.remarks);
                     grouped.push({
                         ...rest,
+                        ...meta,
                         is_group: false,
                         student: { name: student_name, standard: school_standard || '', adm_no: student_adm_no, photo_url: student_photo_url }
                     });
@@ -1239,6 +1273,357 @@ export const getLeavesFilter = async (req: Request, res: Response) => {
     } catch (err) {
         console.error('Error fetching leaves:', err);
         res.status(500).json({ success: false, error: 'Failed' });
+    }
+};
+
+/** =============================
+ *  PARENT REQUEST QUEUE & REVIEW
+ *  ============================= */
+
+export const getPendingLeaveRequests = async (req: Request, res: Response) => {
+    try {
+        const user = (req as any).user;
+        const isMentor = MENTOR_ROLES.includes(user.role);
+        let staffId: string | null = null;
+        if (isMentor) {
+            staffId = await getStaffId(req);
+            if (!staffId) {
+                return res.status(403).json({ success: false, error: 'Staff profile not found' });
+            }
+        }
+
+        const params: any[] = [];
+        let scopeSql = '';
+        if (staffId) {
+            params.push(staffId);
+            scopeSql = `AND (s.hifz_mentor_id = $1 OR (s.hifz_mentor_id IS NULL AND (s.school_mentor_id = $1 OR s.madrasa_mentor_id = $1)))`;
+        }
+
+        const result = await db.query(
+            `SELECT sl.*,
+                    s.name AS student_name,
+                    s.adm_no,
+                    s.photo_url AS student_photo_url,
+                    COALESCE(s.hifz_standard, s.standard, s.school_standard, '') AS standard,
+                    s.hifz_mentor_id,
+                    hm.name AS hifz_mentor_name
+             FROM student_leaves sl
+             JOIN students s ON sl.student_id = s.adm_no
+             LEFT JOIN staff hm ON hm.id = s.hifz_mentor_id
+             WHERE sl.status = 'pending'
+               AND sl.leave_type <> 'outdoor'
+               AND sl.institutional_leave_id IS NULL
+               AND s.status = 'active'
+               ${scopeSql}
+             ORDER BY sl.created_at DESC`,
+            params,
+        );
+
+        const requests = result.rows.map((row: any) => {
+            const meta = parseLeaveReviewMetadata(row.remarks);
+            return {
+                ...row,
+                ...meta,
+                is_hifz_mentor: Boolean(staffId && row.hifz_mentor_id === staffId),
+                student: {
+                    adm_no: row.adm_no,
+                    name: row.student_name,
+                    standard: row.standard || '',
+                    photo_url: row.student_photo_url,
+                },
+            };
+        });
+
+        res.json({ success: true, requests });
+    } catch (err) {
+        console.error('Error fetching pending leave requests:', err);
+        res.status(500).json({ success: false, error: 'Failed to load pending leave requests' });
+    }
+};
+
+export const reviewLeaveRequest = async (req: Request, res: Response) => {
+    try {
+        const leaveId = String(req.params.id || '').trim();
+        const user = (req as any).user;
+        const {
+            decision,
+            start_datetime,
+            end_datetime,
+            companion_name,
+            companion_relationship,
+            note,
+            mark_outside_now,
+        } = req.body ?? {};
+
+        if (!leaveId || !['approve', 'reject', 'request_changes', 'mark_exit'].includes(String(decision))) {
+            return res.status(400).json({ success: false, error: 'Choose a valid review decision.' });
+        }
+
+        const isMentor = MENTOR_ROLES.includes(user.role);
+        let staffId: string | null = null;
+        if (isMentor) {
+            staffId = await getStaffId(req);
+            if (!staffId) {
+                return res.status(403).json({ success: false, error: 'Staff profile not found' });
+            }
+        }
+
+        const client = await db.getClient();
+        try {
+            await client.query('BEGIN');
+            const currentRes = await client.query(
+                `SELECT sl.*, s.name AS student_name, s.hifz_mentor_id, s.school_mentor_id, s.madrasa_mentor_id
+                 FROM student_leaves sl
+                 JOIN students s ON s.adm_no = sl.student_id
+                 WHERE sl.id = $1
+                 FOR UPDATE OF sl`,
+                [leaveId],
+            );
+            const leave = currentRes.rows[0];
+            if (!leave) {
+                await client.query('ROLLBACK');
+                return res.status(404).json({ success: false, error: 'Leave request not found' });
+            }
+
+            if (isMentor) {
+                const isAssignedHifz = leave.hifz_mentor_id === staffId;
+                const isFallbackAssigned = !leave.hifz_mentor_id
+                    && (leave.school_mentor_id === staffId || leave.madrasa_mentor_id === staffId);
+                if (!isAssignedHifz && !isFallbackAssigned) {
+                    await client.query('ROLLBACK');
+                    return res.status(403).json({
+                        success: false,
+                        error: 'Only the student\'s assigned Hifz mentor or an administrator can review this request.',
+                    });
+                }
+            }
+
+            const mentorIds = [leave.hifz_mentor_id, leave.school_mentor_id, leave.madrasa_mentor_id].filter(Boolean);
+            const noteText = typeof note === 'string' ? note.trim() : '';
+
+            if (decision === 'mark_exit') {
+                if (leave.status !== 'approved') {
+                    await client.query('ROLLBACK');
+                    return res.status(409).json({ success: false, error: 'Only approved leaves can be marked as outside.' });
+                }
+                const outCheck = await client.query(
+                    `SELECT id FROM student_leaves WHERE student_id = $1 AND status = 'outside' AND id <> $2`,
+                    [leave.student_id, leaveId],
+                );
+                if (outCheck.rows.length > 0) {
+                    await client.query('ROLLBACK');
+                    return res.status(409).json({ success: false, error: 'Student is already outside campus.' });
+                }
+                const exitTime = typeof start_datetime === 'string' && !Number.isNaN(Date.parse(start_datetime))
+                    ? new Date(start_datetime).toISOString()
+                    : new Date().toISOString();
+
+                const updatedRes = await client.query(
+                    `UPDATE student_leaves
+                     SET status = 'outside',
+                         actual_exit_datetime = $2,
+                         updated_at = NOW()
+                     WHERE id = $1
+                     RETURNING *`,
+                    [leaveId, exitTime],
+                );
+                await client.query(
+                    `INSERT INTO student_movements (student_id, leave_id, direction, timestamp, recorded_by)
+                     VALUES ($1, $2, 'out', $3, $4)`,
+                    [leave.student_id, leaveId, exitTime, user.id],
+                );
+                await enqueueMovementNotifications(client, [leaveId], 'student_exit', exitTime);
+                await client.query('COMMIT');
+                invalidateLeaveCaches();
+                void notifyParentsLeaveMovement({
+                    studentIds: [String(leave.student_id)],
+                    event: 'student_exit',
+                    leaveType: String(leave.leave_type || 'out-campus'),
+                    reason: leave.reason_category || leave.reason || undefined,
+                    timestamp: exitTime,
+                }).catch(() => {});
+                emitStaffLeaveEvent({
+                    type: 'leave_request_updated',
+                    leaveId,
+                    studentId: String(leave.student_id),
+                    studentName: leave.student_name,
+                    status: 'outside',
+                    mentorIds,
+                });
+                return res.json({ success: true, leave: updatedRes.rows[0] });
+            }
+
+            if (leave.status !== 'pending') {
+                await client.query('ROLLBACK');
+                return res.status(409).json({
+                    success: false,
+                    error: `This request has already been ${leave.status}.`,
+                });
+            }
+
+            if (decision === 'reject') {
+                const updatedRemarks = noteText || leave.remarks || 'Declined by reviewer';
+                const updatedRes = await client.query(
+                    `UPDATE student_leaves
+                     SET status = 'rejected',
+                         remarks = $2,
+                         approved_by = $3,
+                         updated_at = NOW()
+                     WHERE id = $1
+                     RETURNING *`,
+                    [leaveId, updatedRemarks, user.id],
+                );
+                await client.query('COMMIT');
+                invalidateLeaveCaches();
+                void notifyParentsLeaveMovement({
+                    studentIds: [String(leave.student_id)],
+                    event: 'leave_rejected',
+                    leaveType: String(leave.leave_type || 'out-campus'),
+                    reason: noteText || undefined,
+                    customBody: noteText ? `Request declined: ${noteText}` : 'Your out-campus leave request was declined.',
+                }).catch(() => {});
+                emitStaffLeaveEvent({
+                    type: 'leave_request_updated',
+                    leaveId,
+                    studentId: String(leave.student_id),
+                    studentName: leave.student_name,
+                    status: 'rejected',
+                    mentorIds,
+                });
+                return res.json({ success: true, leave: updatedRes.rows[0] });
+            }
+
+            if (decision === 'request_changes') {
+                const changeNote = noteText || 'Please review the requested exit/return time and update.';
+                const updatedRemarks = formatLeaveRemarksWithTag(CHANGES_REQUESTED_PREFIX, changeNote, leave.remarks);
+                const updatedRes = await client.query(
+                    `UPDATE student_leaves
+                     SET remarks = $2,
+                         updated_at = NOW()
+                     WHERE id = $1
+                     RETURNING *`,
+                    [leaveId, updatedRemarks],
+                );
+                await client.query('COMMIT');
+                invalidateLeaveCaches();
+                void notifyParentsLeaveMovement({
+                    studentIds: [String(leave.student_id)],
+                    event: 'leave_changes_requested',
+                    leaveType: String(leave.leave_type || 'out-campus'),
+                    reason: changeNote,
+                    customBody: `Please update your leave request: ${changeNote}`,
+                }).catch(() => {});
+                emitStaffLeaveEvent({
+                    type: 'leave_request_updated',
+                    leaveId,
+                    studentId: String(leave.student_id),
+                    studentName: leave.student_name,
+                    status: 'pending',
+                    mentorIds,
+                });
+                return res.json({ success: true, leave: updatedRes.rows[0] });
+            }
+
+            // decision === 'approve'
+            const nextStart = typeof start_datetime === 'string' && start_datetime.trim()
+                ? new Date(start_datetime)
+                : new Date(leave.start_datetime);
+            const nextEnd = typeof end_datetime === 'string' && end_datetime.trim()
+                ? new Date(end_datetime)
+                : new Date(leave.end_datetime);
+            if (Number.isNaN(nextStart.getTime()) || Number.isNaN(nextEnd.getTime()) || !(nextEnd > nextStart)) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ success: false, error: 'Return time must be after exit time.' });
+            }
+
+            const startChanged = Math.abs(nextStart.getTime() - new Date(leave.start_datetime).getTime()) > 60_000;
+            const endChanged = Math.abs(nextEnd.getTime() - new Date(leave.end_datetime).getTime()) > 60_000;
+            const timesAdjusted = startChanged || endChanged;
+
+            const markOutside = Boolean(mark_outside_now);
+            if (markOutside) {
+                const outCheck = await client.query(
+                    `SELECT id FROM student_leaves WHERE student_id = $1 AND status = 'outside' AND id <> $2`,
+                    [leave.student_id, leaveId],
+                );
+                if (outCheck.rows.length > 0) {
+                    await client.query('ROLLBACK');
+                    return res.status(409).json({ success: false, error: 'Student is already outside campus.' });
+                }
+            }
+
+            const nextRemarks = timesAdjusted
+                ? formatLeaveRemarksWithTag(
+                    TIMES_ADJUSTED_PREFIX,
+                    noteText || 'Approved with adjusted leave timings',
+                    leave.remarks,
+                )
+                : (noteText || parseLeaveReviewMetadata(leave.remarks).clean_remarks);
+
+            const nextStatus = markOutside ? 'outside' : 'approved';
+            const updatedRes = await client.query(
+                `UPDATE student_leaves
+                 SET status = $2,
+                     start_datetime = $3,
+                     end_datetime = $4,
+                     companion_name = COALESCE(NULLIF($5, ''), companion_name),
+                     companion_relationship = COALESCE(NULLIF($6, ''), companion_relationship),
+                     remarks = $7,
+                     approved_by = $8,
+                     actual_exit_datetime = CASE WHEN $9::boolean THEN $3 ELSE actual_exit_datetime END,
+                     updated_at = NOW()
+                 WHERE id = $1
+                 RETURNING *`,
+                [
+                    leaveId,
+                    nextStatus,
+                    nextStart.toISOString(),
+                    nextEnd.toISOString(),
+                    typeof companion_name === 'string' ? companion_name.trim() : '',
+                    typeof companion_relationship === 'string' ? companion_relationship.trim() : '',
+                    nextRemarks || null,
+                    user.id,
+                    markOutside,
+                ],
+            );
+
+            if (markOutside) {
+                await client.query(
+                    `INSERT INTO student_movements (student_id, leave_id, direction, timestamp, recorded_by)
+                     VALUES ($1, $2, 'out', $3, $4)`,
+                    [leave.student_id, leaveId, nextStart.toISOString(), user.id],
+                );
+                await enqueueMovementNotifications(client, [leaveId], 'student_exit', nextStart.toISOString());
+            }
+
+            await client.query('COMMIT');
+            invalidateLeaveCaches();
+            void notifyParentsLeaveMovement({
+                studentIds: [String(leave.student_id)],
+                event: markOutside ? 'student_exit' : 'leave_approved',
+                leaveType: String(leave.leave_type || 'out-campus'),
+                reason: leave.reason_category || leave.reason || undefined,
+                timestamp: nextStart.toISOString(),
+                timesAdjusted,
+            }).catch(() => {});
+            emitStaffLeaveEvent({
+                type: 'leave_request_updated',
+                leaveId,
+                studentId: String(leave.student_id),
+                studentName: leave.student_name,
+                status: nextStatus,
+                mentorIds,
+            });
+            return res.json({ success: true, leave: updatedRes.rows[0], times_adjusted: timesAdjusted });
+        } catch (e: any) {
+            await client.query('ROLLBACK');
+            throw e;
+        } finally {
+            client.release();
+        }
+    } catch (err) {
+        console.error('Error reviewing leave request:', err);
+        res.status(500).json({ success: false, error: 'Failed to review leave request' });
     }
 };
 
@@ -1564,7 +1949,32 @@ export const getOutsideStudents = async (req: Request, res: Response) => {
             return fallbackResult.rows.map(withInstitutionalExitTiming);
         });
 
-        res.json({ success: true, students });
+        const pendingStaffId = MENTOR_ROLES.includes(user.role) ? await getStaffId(req) : null;
+        const pendingCountRes = await db.query(
+            pendingStaffId
+                ? `SELECT COUNT(*)::int AS count
+                   FROM student_leaves sl
+                   JOIN students s ON sl.student_id = s.adm_no
+                   WHERE sl.status = 'pending'
+                     AND sl.leave_type <> 'outdoor'
+                     AND sl.institutional_leave_id IS NULL
+                     AND s.status = 'active'
+                     AND (s.hifz_mentor_id = $1 OR (s.hifz_mentor_id IS NULL AND (s.school_mentor_id = $1 OR s.madrasa_mentor_id = $1)))`
+                : `SELECT COUNT(*)::int AS count
+                   FROM student_leaves sl
+                   JOIN students s ON sl.student_id = s.adm_no
+                   WHERE sl.status = 'pending'
+                     AND sl.leave_type <> 'outdoor'
+                     AND sl.institutional_leave_id IS NULL
+                     AND s.status = 'active'`,
+            pendingStaffId ? [pendingStaffId] : [],
+        );
+
+        res.json({
+            success: true,
+            students,
+            pending_leave_requests_count: Number(pendingCountRes.rows[0]?.count || 0),
+        });
     } catch (err) {
         console.error('Error fetching outside students:', err);
         res.status(500).json({ success: false, error: 'Failed' });

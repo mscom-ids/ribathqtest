@@ -12,6 +12,7 @@ import api from "@/lib/api"
 import { cachedGet } from "@/lib/api-cache"
 import { clearRoleCache } from "@/lib/auth"
 import { ModeToggle } from "@/components/mode-toggle"
+import { LeaveRequestsLiveListener } from "@/components/leaves/LeaveRequestsLiveListener"
 import { resolveBackendUrl as getPhotoUrl } from "@/lib/utils"
 
 export default function StaffLayout({
@@ -237,6 +238,7 @@ export default function StaffLayout({
             </header>
 
             {/* Main Content */}
+            <LeaveRequestsLiveListener portal="staff" />
             <main className="flex-1 overflow-auto flex flex-col relative pb-20 md:pb-0">
                 {children}
             </main>

@@ -8,6 +8,9 @@ import '../services/parent_repository.dart';
 import '../services/push_notification_service.dart';
 import '../services/realtime_service.dart';
 import '../widgets/status_widgets.dart';
+import 'discipline_screen.dart';
+import 'finance_screen.dart';
+import 'more_hub_screen.dart';
 import 'tabs/attendance_tab.dart';
 import 'tabs/exams_tab.dart';
 import 'tabs/hifz_tab.dart';
@@ -54,6 +57,16 @@ class _ParentShellState extends State<ParentShell> with WidgetsBindingObserver {
         _openProfileScreen();
         return;
       }
+      if (nav.openFinance) {
+        widget.repository.applyPushNavigation(nav);
+        _openFinanceScreen();
+        return;
+      }
+      if (nav.openDiscipline) {
+        widget.repository.applyPushNavigation(nav);
+        _openDisciplineScreen();
+        return;
+      }
       setState(() {
         _tabIndex = nav.tabIndex.clamp(0, 4);
       });
@@ -64,10 +77,18 @@ class _ParentShellState extends State<ParentShell> with WidgetsBindingObserver {
       if (!mounted) return;
       // Immediately refresh current data so UI updates live without manual refresh
       unawaited(widget.repository.refreshInBackground());
+      if (event.opensFinance) {
+        unawaited(widget.repository.fetchFinance(force: true));
+      } else if (event.opensDiscipline) {
+        unawaited(widget.repository.fetchDiscipline(force: true));
+      }
 
       final title = event.title?.trim();
       final body = event.body?.trim();
-      if (title != null && title.isNotEmpty && body != null && body.isNotEmpty) {
+      if (title != null &&
+          title.isNotEmpty &&
+          body != null &&
+          body.isNotEmpty) {
         // Show local notification immediately if FCM isn't configured, or as a
         // safety fallback after 2.5s if a foreground FCM push didn't arrive first.
         if (!widget.pushService.isConfigured) {
@@ -128,6 +149,32 @@ class _ParentShellState extends State<ParentShell> with WidgetsBindingObserver {
                     _openProfileScreen();
                     return;
                   }
+                  if (event.opensFinance) {
+                    widget.repository.applyPushNavigation(
+                      PushTapNavigation(
+                        tabIndex: 0,
+                        studentId: event.studentId,
+                        month: event.month,
+                        type: event.type,
+                        openFinance: true,
+                      ),
+                    );
+                    _openFinanceScreen();
+                    return;
+                  }
+                  if (event.opensDiscipline) {
+                    widget.repository.applyPushNavigation(
+                      PushTapNavigation(
+                        tabIndex: 0,
+                        studentId: event.studentId,
+                        month: event.month,
+                        type: event.type,
+                        openDiscipline: true,
+                      ),
+                    );
+                    _openDisciplineScreen();
+                    return;
+                  }
                   setState(() {
                     _tabIndex = event.tabIndex.clamp(0, 4);
                   });
@@ -173,6 +220,34 @@ class _ParentShellState extends State<ParentShell> with WidgetsBindingObserver {
             widget.realtimeService.stop();
             widget.onSignedOut();
           },
+        ),
+      ),
+    );
+  }
+
+  void _openFinanceScreen() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => FinanceScreen(repository: widget.repository),
+      ),
+    );
+  }
+
+  void _openDisciplineScreen() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => DisciplineScreen(repository: widget.repository),
+      ),
+    );
+  }
+
+  void _openMoreHubScreen() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => MoreHubScreen(
+          repository: widget.repository,
+          onOpenLeaves: () => setState(() => _tabIndex = 4),
+          onOpenProfile: _openProfileScreen,
         ),
       ),
     );
@@ -238,53 +313,60 @@ class _ParentShellState extends State<ParentShell> with WidgetsBindingObserver {
 
         return Scaffold(
           backgroundColor: AppColors.surface,
+          extendBody: true,
           appBar: AppBar(
             backgroundColor: Colors.white,
             surfaceTintColor: Colors.white,
             elevation: 0,
-            titleSpacing: 14,
-            title: children.length > 1
-                ? DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      value: safeStudentId,
-                      isDense: true,
-                      style: const TextStyle(
-                        color: AppColors.textPrimary,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 15.5,
-                      ),
-                      items: children
-                          .map((c) => DropdownMenuItem<String>(
-                                value: c.admNo,
-                                child: Text('${c.name} (${c.admNo})'),
-                              ))
-                          .toList(),
-                      onChanged: (val) {
-                        if (val != null) repo.selectStudent(val);
-                      },
+            titleSpacing: 12,
+            title: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 28,
+                    height: 28,
+                    padding: const EdgeInsets.all(2.5),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF7F7F7),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: AppColors.border),
                     ),
-                  )
-                : Text(
-                    repo.activeChild?.name ?? 'Parent Portal',
-                    style: const TextStyle(
-                      color: AppColors.textPrimary,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(5),
+                      child: Image.asset(
+                        'assets/images/ribath_logo.png',
+                        fit: BoxFit.contain,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  const Text(
+                    'Ribathul Quran',
+                    maxLines: 1,
+                    softWrap: false,
+                    style: TextStyle(
+                      color: AppColors.wineDeep,
                       fontWeight: FontWeight.w800,
                       fontSize: 16.5,
                     ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
                   ),
+                ],
+              ),
+            ),
             actions: [
               Padding(
-                padding: const EdgeInsets.only(right: 6),
+                padding: const EdgeInsets.only(right: 2),
                 child: DropdownButtonHideUnderline(
                   child: DropdownButton<String>(
                     value: repo.selectedMonth,
                     isDense: true,
                     style: const TextStyle(
-                      color: AppColors.emeraldDark,
+                      color: AppColors.wine,
                       fontWeight: FontWeight.w700,
-                      fontSize: 13,
+                      fontSize: 12.5,
                     ),
                     items: months
                         .map((m) => DropdownMenuItem<String>(
@@ -299,17 +381,59 @@ class _ParentShellState extends State<ParentShell> with WidgetsBindingObserver {
                 ),
               ),
               IconButton(
-                onPressed: repo.isSyncingPriority
-                    ? null
-                    : _handleManualRefresh,
+                onPressed: repo.isSyncingPriority ? null : _handleManualRefresh,
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                padding: const EdgeInsets.all(6),
                 icon: repo.isSyncingPriority
                     ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                        width: 17,
+                        height: 17,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: AppColors.wine,
+                        ),
                       )
-                    : const Icon(Icons.refresh_rounded),
+                    : const Icon(
+                        Icons.refresh_rounded,
+                        size: 21,
+                        color: AppColors.wineDeep,
+                      ),
                 tooltip: 'Sync now',
+              ),
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  IconButton(
+                    onPressed: _openMoreHubScreen,
+                    visualDensity: VisualDensity.compact,
+                    constraints:
+                        const BoxConstraints(minWidth: 36, minHeight: 36),
+                    padding: const EdgeInsets.all(6),
+                    icon: const Icon(
+                      Icons.more_vert_rounded,
+                      size: 21,
+                      color: AppColors.wineDeep,
+                    ),
+                    tooltip: 'More (Finance, Discipline, Profile)',
+                  ),
+                  if ((repo.homeData?.financeSummary.totalDue ?? 0) > 0 ||
+                      (repo.homeData?.disciplineSummary.unreadCount ?? 0) > 0 ||
+                      (repo.homeData?.pendingLeavesCount ?? 0) > 0)
+                    Positioned(
+                      right: 6,
+                      top: 7,
+                      child: Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: AppColors.danger,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 1.2),
+                        ),
+                      ),
+                    ),
+                ],
               ),
               Padding(
                 padding: const EdgeInsets.only(right: 10, left: 2),
@@ -325,8 +449,8 @@ class _ParentShellState extends State<ParentShell> with WidgetsBindingObserver {
                       photoUrl: repo.profileData?.photoUrl ??
                           repo.activeChild?.photoUrl,
                       apiBaseUrl: widget.apiClient.baseUrl,
-                      size: 34,
-                      borderColor: AppColors.emerald,
+                      size: 32,
+                      borderColor: AppColors.wine,
                       borderWidth: 1.5,
                     ),
                   ),
@@ -336,6 +460,64 @@ class _ParentShellState extends State<ParentShell> with WidgetsBindingObserver {
           ),
           body: Column(
             children: [
+              if (children.length > 1)
+                Container(
+                  width: double.infinity,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  decoration: const BoxDecoration(
+                    color: AppColors.winePale,
+                    border: Border(
+                      top: BorderSide(color: AppColors.border),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.people_alt_outlined,
+                        size: 16,
+                        color: AppColors.wine,
+                      ),
+                      const SizedBox(width: 8),
+                      const Text(
+                        'Student:',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<String>(
+                            value: safeStudentId,
+                            isDense: true,
+                            isExpanded: true,
+                            style: const TextStyle(
+                              color: AppColors.wineDeep,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13.5,
+                            ),
+                            items: children
+                                .map((c) => DropdownMenuItem<String>(
+                                      value: c.admNo,
+                                      child: Text(
+                                        '${c.name} (${c.admNo})',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ))
+                                .toList(),
+                            onChanged: (val) {
+                              if (val != null) repo.selectStudent(val);
+                            },
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               SyncStatusStrip(
                 isOffline: repo.isOffline,
                 isSyncing:
@@ -355,6 +537,8 @@ class _ParentShellState extends State<ParentShell> with WidgetsBindingObserver {
                       onOpenAttendance: () => setState(() => _tabIndex = 1),
                       onOpenLeaves: () => setState(() => _tabIndex = 4),
                       onOpenProfile: _openProfileScreen,
+                      onOpenFinance: _openFinanceScreen,
+                      onOpenDiscipline: _openDisciplineScreen,
                     ),
                     AttendanceTab(repository: repo),
                     HifzTab(repository: repo),
@@ -365,46 +549,172 @@ class _ParentShellState extends State<ParentShell> with WidgetsBindingObserver {
               ),
             ],
           ),
-          bottomNavigationBar: NavigationBar(
+          bottomNavigationBar: ParentBottomNavigation(
             selectedIndex: _tabIndex,
-            backgroundColor: Colors.white,
-            indicatorColor: AppColors.emeraldSoft,
-            onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
-            destinations: const [
-              NavigationDestination(
-                icon: Icon(Icons.home_outlined),
-                selectedIcon:
-                    Icon(Icons.home_rounded, color: AppColors.emeraldDark),
-                label: 'Home',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.fact_check_outlined),
-                selectedIcon: Icon(Icons.fact_check_rounded,
-                    color: AppColors.emeraldDark),
-                label: 'Attendance',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.auto_stories_outlined),
-                selectedIcon: Icon(Icons.auto_stories_rounded,
-                    color: AppColors.emeraldDark),
-                label: 'Hifz',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.school_outlined),
-                selectedIcon:
-                    Icon(Icons.school_rounded, color: AppColors.emeraldDark),
-                label: 'Exams',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.event_note_outlined),
-                selectedIcon: Icon(Icons.event_note_rounded,
-                    color: AppColors.emeraldDark),
-                label: 'Leaves',
-              ),
-            ],
+            onSelected: (idx) => setState(() => _tabIndex = idx),
           ),
         );
       },
+    );
+  }
+}
+
+class ParentBottomNavigation extends StatelessWidget {
+  final int selectedIndex;
+  final ValueChanged<int> onSelected;
+
+  const ParentBottomNavigation({
+    super.key,
+    required this.selectedIndex,
+    required this.onSelected,
+  });
+
+  static const _items = [
+    (Icons.home_outlined, Icons.home_rounded, 'Home'),
+    (Icons.fact_check_outlined, Icons.fact_check_rounded, 'Attendance'),
+    (Icons.auto_stories_outlined, Icons.auto_stories_rounded, 'Hifz'),
+    (Icons.school_outlined, Icons.school_rounded, 'Exams'),
+    (Icons.event_note_outlined, Icons.event_note_rounded, 'Leaves'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final textScaler = MediaQuery.textScalerOf(context).clamp(
+      minScaleFactor: 0.85,
+      maxScaleFactor: 1.15,
+    );
+    return SafeArea(
+      top: false,
+      child: Align(
+        alignment: Alignment.bottomCenter,
+        heightFactor: 1.0,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: Container(
+              height: 56,
+              padding: const EdgeInsets.all(5),
+              decoration: BoxDecoration(
+                gradient: AppColors.burgundyGradient,
+                borderRadius: BorderRadius.circular(999),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x403A071B),
+                    blurRadius: 16,
+                    offset: Offset(0, 7),
+                  ),
+                ],
+              ),
+              child: Material(
+                type: MaterialType.transparency,
+                child: MediaQuery(
+                  data: MediaQuery.of(context).copyWith(textScaler: textScaler),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: List.generate(_items.length, (index) {
+                      final item = _items[index];
+                      final active = selectedIndex == index;
+                      final pillContent = AnimatedContainer(
+                        duration: const Duration(milliseconds: 240),
+                        curve: Curves.easeOutCubic,
+                        padding: EdgeInsets.symmetric(
+                          horizontal: active ? 13 : 0,
+                        ),
+                        decoration: BoxDecoration(
+                          color:
+                              active ? AppColors.winePale : Colors.transparent,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Center(
+                          widthFactor: active ? 1.0 : null,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.center,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 200),
+                                  transitionBuilder: (child, animation) =>
+                                      ScaleTransition(
+                                    scale: animation,
+                                    child: FadeTransition(
+                                      opacity: animation,
+                                      child: child,
+                                    ),
+                                  ),
+                                  child: Icon(
+                                    active ? item.$2 : item.$1,
+                                    key: ValueKey('${item.$3}-$active'),
+                                    size: 20,
+                                    color: active
+                                        ? AppColors.wineDeep
+                                        : Colors.white.withValues(alpha: 0.82),
+                                  ),
+                                ),
+                                AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 220),
+                                  switchInCurve: Curves.easeOutCubic,
+                                  switchOutCurve: Curves.easeInCubic,
+                                  transitionBuilder: (child, animation) =>
+                                      FadeTransition(
+                                    opacity: animation,
+                                    child: SizeTransition(
+                                      sizeFactor: animation,
+                                      axis: Axis.horizontal,
+                                      alignment: Alignment.centerLeft,
+                                      child: child,
+                                    ),
+                                  ),
+                                  child: active
+                                      ? Padding(
+                                          key: ValueKey(item.$3),
+                                          padding:
+                                              const EdgeInsets.only(left: 6),
+                                          child: Text(
+                                            item.$3,
+                                            maxLines: 1,
+                                            softWrap: false,
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: AppColors.wineDeep,
+                                            ),
+                                          ),
+                                        )
+                                      : const SizedBox.shrink(
+                                          key: ValueKey('empty'),
+                                        ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+
+                      final tapTarget = ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: InkWell(
+                          onTap: () => onSelected(index),
+                          borderRadius: BorderRadius.circular(999),
+                          child: pillContent,
+                        ),
+                      );
+
+                      if (active) {
+                        return tapTarget;
+                      }
+                      return Expanded(child: tapTarget);
+                    }),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

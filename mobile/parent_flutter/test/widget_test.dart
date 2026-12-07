@@ -391,4 +391,72 @@ void main() {
     expect(picked!.hour, 21);
     expect(picked!.minute, 5);
   });
+
+  test('ExamSubjectItem and ExamRecord parse is_absent cleanly', () {
+    final absentExam = ExamRecord.fromJson({
+      'id': 'exam-absent-1',
+      'title': 'Half Yearly',
+      'department': 'School',
+      'total_obtained': 80,
+      'total_max': 150,
+      'percentage': 53.3,
+      'grade': 'F',
+      'subjects': [
+        {
+          'subject_id': 'sub-1',
+          'subject': 'Mathematics',
+          'marks_obtained': 0,
+          'max_marks': 50,
+          'min_marks': 18,
+          'is_absent': true,
+          'percentage': 0,
+        },
+        {
+          'subject_id': 'sub-2',
+          'subject': 'English',
+          'marks_obtained': 42,
+          'max_marks': 50,
+          'min_marks': 18,
+          'is_absent': false,
+          'percentage': 84,
+        },
+        {
+          'subject_id': 'sub-3',
+          'subject': 'Science',
+          'marks_obtained': 38,
+          'max_marks': 50,
+          'min_marks': 18,
+          'is_absent': 1,
+          'percentage': 76,
+        },
+      ],
+    });
+
+    expect(absentExam.hasAbsent, true);
+    expect(absentExam.absentCount, 2);
+    expect(absentExam.subjects[0].isAbsent, true);
+    expect(absentExam.subjects[1].isAbsent, false);
+    expect(absentExam.subjects[2].isAbsent, true);
+
+    final presentExam = ExamRecord.fromJson({
+      'id': 'exam-present-1',
+      'title': 'Monthly Test',
+      'total_obtained': 45,
+      'total_max': 50,
+      'percentage': 90,
+      'grade': 'A+',
+      'subjects': [
+        {
+          'subject_id': 'sub-1',
+          'subject': 'Quran',
+          'marks_obtained': 45,
+          'max_marks': 50,
+          'min_marks': 18,
+          'percentage': 90,
+        },
+      ],
+    });
+    expect(presentExam.hasAbsent, false);
+    expect(presentExam.absentCount, 0);
+  });
 }

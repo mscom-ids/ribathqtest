@@ -4,6 +4,8 @@ import { invalidateCacheByPrefix } from '../../utils/server-cache';
 import { assertCanReportStudent, audit, changeStatus, resolveDisciplineActor } from './discipline.service';
 import { PARENT_STATUSES } from './discipline.types';
 import { cleanText, parseIncidentCreate } from './discipline.validation';
+import { notifyParentsDisciplineNotice } from '../../services/parent-push.service';
+import { emitParentStudentUpdate } from '../../services/parent-realtime.service';
 
 function fail(res: Response, error: any, fallback: string) {
     const message = error?.message || fallback;
@@ -103,9 +105,113 @@ export async function recordParentCommunication(req: Request, res: Response) {
         await client.query('UPDATE discipline_incidents SET parent_notification_required=true,parent_notification_status=$2,updated_at=now() WHERE id=$1', [String(req.params.id), status]);
         await audit(client, { incidentId: String(req.params.id), studentId: incident.rows[0].student_id, actorId: actor.staffId, action: 'parent_contacted', newValue: communication.rows[0], ipAddress: actor.ipAddress });
         await client.query('COMMIT'); clearCache();
+        void notifyParentsDisciplineNotice({
+            studentId: String(incident.rows[0].student_id),
+            incidentId: String(req.params.id),
+            title: 'Disciplinary Notice Shared',
+            body: cleanText(req.body?.notes, 200) || 'A disciplinary update is now visible in your Parent Portal.',
+        }).catch(() => {});
         return res.status(201).json({ success: true, communication: communication.rows[0] });
     } catch (error) {
         await client.query('ROLLBACK');
         return fail(res, error, 'Failed to record parent communication');
     } finally { client.release(); }
+}
+
+export async function setIncidentParentVisibility(req: Request, res: Response) {
+    const client = await db.getClient();
+    try {
+        const actor = await resolveDisciplineActor(req);
+        const visible = Boolean(req.body?.visible);
+        const notifyNote = cleanText(req.body?.note, 500);
+        await client.query('BEGIN');
+        const current = await client.query(
+            `SELECT i.id, i.student_id, i.reference_no, i.status, i.parent_notification_required, i.parent_notification_status,
+                    c.name AS category_name, o.name AS offence_name
+             FROM discipline_incidents i
+             JOIN discipline_categories c ON c.id = i.category_id
+             JOIN discipline_offence_types o ON o.id = i.offence_type_id
+             WHERE i.id = $1 AND i.deleted_at IS NULL
+             FOR UPDATE OF i`,
+            [String(req.params.id)],
+        );
+        const incident = current.rows[0];
+        if (!incident) throw new Error('Incident not found');
+        if (visible && ['draft', 'cancelled'].includes(String(incident.status))) {
+            throw new Error('Submit the incident before sharing it with parents');
+        }
+
+        const nextStatus = visible
+            ? (incident.parent_notification_status === 'not_required' || incident.parent_notification_status === 'pending'
+                ? 'message_sent'
+                : incident.parent_notification_status)
+            : 'not_required';
+
+        await client.query(
+            `UPDATE discipline_incidents
+             SET parent_notification_required = $2,
+                 parent_notification_status = $3,
+                 updated_at = now()
+             WHERE id = $1`,
+            [incident.id, visible, nextStatus],
+        );
+
+        if (visible) {
+            await client.query(
+                `INSERT INTO discipline_parent_communications (incident_id, status, method, notes, contacted_by, contacted_at)
+                 VALUES ($1, $2, 'Parent App', $3, $4, now())`,
+                [
+                    incident.id,
+                    nextStatus === 'acknowledged' ? 'acknowledged' : 'message_sent',
+                    notifyNote || 'Shared with parent mobile app by administration',
+                    actor.staffId,
+                ],
+            );
+        }
+
+        await audit(client, {
+            incidentId: incident.id,
+            studentId: incident.student_id,
+            actorId: actor.staffId,
+            action: visible ? 'parent_app_notified' : 'parent_app_hidden',
+            oldValue: {
+                parent_notification_required: incident.parent_notification_required,
+                parent_notification_status: incident.parent_notification_status,
+            },
+            newValue: {
+                parent_notification_required: visible,
+                parent_notification_status: nextStatus,
+            },
+            ipAddress: actor.ipAddress,
+        });
+
+        await client.query('COMMIT');
+        clearCache();
+
+        if (visible) {
+            void notifyParentsDisciplineNotice({
+                studentId: String(incident.student_id),
+                incidentId: String(incident.id),
+                title: 'Disciplinary Notice',
+                body: notifyNote || `${incident.category_name} — ${incident.offence_name} (${incident.reference_no})`,
+            }).catch(() => {});
+        } else {
+            emitParentStudentUpdate({
+                studentId: String(incident.student_id),
+                type: 'discipline',
+                screen: 'discipline',
+            });
+        }
+
+        return res.json({
+            success: true,
+            parent_notification_required: visible,
+            parent_notification_status: nextStatus,
+        });
+    } catch (error) {
+        await client.query('ROLLBACK');
+        return fail(res, error, 'Failed to update parent visibility');
+    } finally {
+        client.release();
+    }
 }

@@ -149,7 +149,7 @@ async function fetchStudentYearlyData(
     ),
     // Exam results for this student (linked to academic year via exam)
     db.query(
-      `SELECT er.id, er.marks_obtained, er.remarks,
+      `SELECT er.id, er.marks_obtained, er.remarks, er.is_absent,
               es.max_marks, es.min_marks, es.name AS subject_name,
               e.id AS exam_id, e.title AS exam_name, e.department::text AS department,
               e.start_date AS exam_date, e.academic_year_id
@@ -550,11 +550,12 @@ export const getStudentYearlyReport = async (req: Request, res: Response) => {
       const maxMarks = Number(result.max_marks || 0);
       const minMarks = Number(result.min_marks || 0);
       const grade = maxMarks > 0
-        ? (obtained < minMarks ? 'F' : hifzGrade((obtained / maxMarks) * 100))
+        ? ((Boolean(result.is_absent) || obtained < minMarks) ? 'F' : hifzGrade((obtained / maxMarks) * 100))
         : null;
       exam.subjects.push({
         subject_name: result.subject_name,
         marks_obtained: result.marks_obtained,
+        is_absent: result.is_absent,
         max_marks: maxMarks,
         grade,
         remarks: result.remarks,

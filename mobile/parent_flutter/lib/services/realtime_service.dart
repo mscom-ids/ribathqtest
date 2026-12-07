@@ -25,7 +25,12 @@ class RealtimeUpdateEvent {
     required this.timestamp,
   });
 
-  bool get opensProfile => screen.toLowerCase() == 'profile' || type.toLowerCase() == 'profile';
+  bool get opensProfile =>
+      screen.toLowerCase() == 'profile' || type.toLowerCase() == 'profile';
+  bool get opensFinance =>
+      screen.toLowerCase() == 'finance' || type.toLowerCase() == 'finance';
+  bool get opensDiscipline =>
+      screen.toLowerCase() == 'discipline' || type.toLowerCase() == 'discipline';
 
   int get tabIndex {
     final s = screen.toLowerCase();

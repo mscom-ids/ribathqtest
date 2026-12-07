@@ -247,11 +247,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   Container(
                     padding: const EdgeInsets.all(22),
                     decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [AppColors.emeraldDark, AppColors.emerald],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
+                      gradient: AppColors.heroGradient,
                       borderRadius: BorderRadius.circular(22),
                     ),
                     child: Column(
@@ -293,7 +289,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                         ? 'Parent Portal'
                                         : 'Parent Portal • Instant & Offline',
                                     style: TextStyle(
-                                      color: Color(0xFFD6EDE7),
+                                      color: Color(0xFFF3DCDF),
                                       fontSize: 12.5,
                                     ),
                                   ),
@@ -431,7 +427,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         FilledButton(
                           onPressed: _isLoading ? null : _submit,
                           style: FilledButton.styleFrom(
-                            backgroundColor: AppColors.emeraldDark,
+                            backgroundColor: AppColors.wineDeep,
                             padding: const EdgeInsets.symmetric(vertical: 15),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(14),

@@ -282,10 +282,19 @@ export async function notifyParentsAttendanceMarked(options: {
 
 export async function notifyParentsLeaveMovement(options: {
   studentIds: string[];
-  event: 'student_exit' | 'student_return' | 'leave_requested' | 'leave_approved';
+  event:
+    | 'student_exit'
+    | 'student_return'
+    | 'leave_requested'
+    | 'leave_approved'
+    | 'leave_rejected'
+    | 'leave_changes_requested'
+    | 'leave_cancelled';
   leaveType?: string;
   reason?: string;
   timestamp?: string;
+  customBody?: string;
+  timesAdjusted?: boolean;
 }) {
   const uniqueIds = Array.from(
     new Set(
@@ -305,16 +314,34 @@ export async function notifyParentsLeaveMovement(options: {
     : options.event === 'student_return'
       ? (isOnCampus ? 'On-Campus Leave Completed' : 'Campus Return Recorded')
       : options.event === 'leave_approved'
-        ? (isOnCampus ? 'On-Campus Leave Recorded' : 'Leave Request Approved')
-        : 'Leave Update';
+        ? (options.timesAdjusted
+            ? 'Leave Approved (Times Updated)'
+            : (isOnCampus ? 'On-Campus Leave Recorded' : 'Leave Request Approved'))
+        : options.event === 'leave_rejected'
+          ? 'Leave Request Declined'
+          : options.event === 'leave_changes_requested'
+            ? 'Leave Request Needs Changes'
+            : options.event === 'leave_cancelled'
+              ? 'Leave Request Cancelled'
+              : 'Leave Update';
 
-  const actionText = options.event === 'student_exit'
-    ? `checked out from campus${reasonSuffix}`
-    : options.event === 'student_return'
-      ? (isOnCampus ? `completed on-campus leave${reasonSuffix}` : `returned to campus${reasonSuffix}`)
-      : options.event === 'leave_approved'
-        ? (isOnCampus ? `is on an on-campus leave${reasonSuffix}` : `had a leave request approved${reasonSuffix}`)
-        : `has a campus leave update${reasonSuffix}`;
+  const actionText = options.customBody?.trim()
+    ? options.customBody.trim()
+    : options.event === 'student_exit'
+      ? `checked out from campus${reasonSuffix}`
+      : options.event === 'student_return'
+        ? (isOnCampus ? `completed on-campus leave${reasonSuffix}` : `returned to campus${reasonSuffix}`)
+        : options.event === 'leave_approved'
+          ? (options.timesAdjusted
+              ? `had leave approved with adjusted times${reasonSuffix}`
+              : (isOnCampus ? `is on an on-campus leave${reasonSuffix}` : `had a leave request approved${reasonSuffix}`))
+          : options.event === 'leave_rejected'
+            ? `leave request was declined${reasonSuffix}`
+            : options.event === 'leave_changes_requested'
+              ? `leave request needs changes${reasonSuffix}`
+              : options.event === 'leave_cancelled'
+                ? `leave request was cancelled${reasonSuffix}`
+                : `has a campus leave update${reasonSuffix}`;
 
   for (const studentId of uniqueIds) {
     emitParentStudentUpdate({
@@ -322,7 +349,7 @@ export async function notifyParentsLeaveMovement(options: {
       type: 'leave',
       screen: 'leaves',
       title: label,
-      body: `${studentId} ${actionText}.`,
+      body: options.customBody?.trim() ? options.customBody.trim() : `${studentId} ${actionText}.`,
     });
   }
 
@@ -336,7 +363,7 @@ export async function notifyParentsLeaveMovement(options: {
     return {
       studentId,
       title: label,
-      body: `${studentName} ${actionText}.`,
+      body: options.customBody?.trim() ? `${studentName}: ${options.customBody.trim()}` : `${studentName} ${actionText}.`,
       data: {
         type: 'leave',
         screen: 'leaves',
@@ -431,6 +458,80 @@ export async function notifyParentsHifzRecorded(options: {
         student_id: studentId,
         ...(month ? { month } : {}),
         ...(dateText ? { date: dateText } : {}),
+      },
+    },
+  ]);
+}
+
+export async function notifyParentsFinanceUpdate(options: {
+  studentId: string;
+  title: string;
+  body: string;
+  notifyPush?: boolean;
+}) {
+  const studentId = String(options.studentId || '').trim().toUpperCase();
+  if (!studentId) return;
+
+  emitParentStudentUpdate({
+    studentId,
+    type: 'finance',
+    screen: 'finance',
+    title: options.title,
+    body: options.body,
+  });
+
+  if (options.notifyPush === false || !getFirebaseMessaging()) return;
+
+  const studentRes = await db.query(`SELECT name FROM students WHERE adm_no = $1 LIMIT 1`, [studentId]);
+  const studentName = String(studentRes.rows[0]?.name || studentId);
+
+  await sendParentPushMessages([
+    {
+      studentId,
+      title: options.title,
+      body: `${studentName}: ${options.body}`,
+      data: {
+        type: 'finance',
+        screen: 'finance',
+        student_id: studentId,
+      },
+    },
+  ]);
+}
+
+export async function notifyParentsDisciplineNotice(options: {
+  studentId: string;
+  incidentId: string;
+  title: string;
+  body: string;
+  notifyPush?: boolean;
+}) {
+  const studentId = String(options.studentId || '').trim().toUpperCase();
+  if (!studentId) return;
+
+  emitParentStudentUpdate({
+    studentId,
+    type: 'discipline',
+    screen: 'discipline',
+    title: options.title,
+    body: options.body,
+  });
+
+  if (options.notifyPush === false || !getFirebaseMessaging()) return;
+
+  const studentRes = await db.query(`SELECT name FROM students WHERE adm_no = $1 LIMIT 1`, [studentId]);
+  const studentName = String(studentRes.rows[0]?.name || studentId);
+
+  await sendParentPushMessages([
+    {
+      studentId,
+      title: options.title,
+      body: `${studentName}: ${options.body}`,
+      data: {
+        type: 'discipline',
+        screen: 'discipline',
+        incident_id: options.incidentId,
+        student_id: studentId,
       },
     },
   ]);

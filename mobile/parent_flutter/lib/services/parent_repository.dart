@@ -32,6 +32,8 @@ class ParentRepository extends ChangeNotifier {
   AttendanceSectionData? attendanceData;
   HifzSectionData? hifzData;
   LeavesSectionData? leavesData;
+  FinanceSectionData? financeData;
+  DisciplineSectionData? disciplineData;
   List<ExamRecord> examsData = const [];
   List<StudentBadge> badgesData = const [];
   StudentProfileData? profileData;
@@ -39,6 +41,8 @@ class ParentRepository extends ChangeNotifier {
   bool isHydratedFromCache = false;
   bool isSyncingPriority = false;
   bool isPrefetchingSecondary = false;
+  bool isLoadingFinance = false;
+  bool isLoadingDiscipline = false;
   bool isOffline = false;
   bool sessionExpired = false;
   String? syncError;
@@ -46,6 +50,8 @@ class ParentRepository extends ChangeNotifier {
 
   int _syncGeneration = 0;
   String? _registeredPushToken;
+  String? _financeFetchedStudentId;
+  String? _disciplineFetchedStudentId;
 
   ChildSummary? get activeChild {
     if (children.isEmpty) return null;
@@ -190,8 +196,21 @@ class ParentRepository extends ChangeNotifier {
   }
 
   Future<void> _loadSectionsFromCache(String studentId, String month) async {
-    final sections =
-        await cacheDb.getAllSectionsForStudentMonth(studentId, month);
+    final results = await Future.wait([
+      cacheDb.getAllSectionsForStudentMonth(studentId, month),
+      cacheDb.getSection(studentId, 'global', 'finance'),
+      cacheDb.getSection(studentId, 'global', 'discipline'),
+    ]);
+    final sections = results[0] as Map<String, CachedSectionRecord>;
+    final cachedFinance = results[1] as CachedSectionRecord?;
+    final cachedDiscipline = results[2] as CachedSectionRecord?;
+
+    if (_financeFetchedStudentId != studentId) {
+      _financeFetchedStudentId = null;
+    }
+    if (_disciplineFetchedStudentId != studentId) {
+      _disciplineFetchedStudentId = null;
+    }
 
     homeData = sections.containsKey('home')
         ? HomeSectionData.fromJson(sections['home']!.payload)
@@ -231,12 +250,26 @@ class ParentRepository extends ChangeNotifier {
                 const {},
           )
         : null;
+    financeData = cachedFinance != null
+        ? FinanceSectionData.fromJson(cachedFinance.payload)
+        : null;
+    disciplineData = cachedDiscipline != null
+        ? DisciplineSectionData.fromJson(cachedDiscipline.payload)
+        : null;
 
     DateTime? latest;
     for (final entry in sections.values) {
       if (latest == null || entry.updatedAt.isAfter(latest)) {
         latest = entry.updatedAt;
       }
+    }
+    if (cachedFinance != null &&
+        (latest == null || cachedFinance.updatedAt.isAfter(latest))) {
+      latest = cachedFinance.updatedAt;
+    }
+    if (cachedDiscipline != null &&
+        (latest == null || cachedDiscipline.updatedAt.isAfter(latest))) {
+      latest = cachedDiscipline.updatedAt;
     }
     lastSyncedAt = latest;
   }
@@ -358,6 +391,9 @@ class ParentRepository extends ChangeNotifier {
       cacheDb.putSection(studentId, month, 'home', {
         'leave_days': payload['leave_days'],
         'leave_status': payload['leave_status'],
+        'pending_leaves_count': payload['pending_leaves_count'],
+        'finance_summary': payload['finance_summary'],
+        'discipline_summary': payload['discipline_summary'],
         'exams': payload['exams'],
       }),
       cacheDb.putSection(studentId, month, 'attendance', {
@@ -473,10 +509,125 @@ class ParentRepository extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> fetchFinance({bool force = false}) async {
+    final studentId = selectedStudentId;
+    if (!apiClient.hasSession || studentId == null || studentId.isEmpty) {
+      return;
+    }
+    if (!force &&
+        financeData != null &&
+        _financeFetchedStudentId == studentId) {
+      return;
+    }
+
+    isLoadingFinance = true;
+    notifyListeners();
+    try {
+      final payload = await apiClient.getJson(
+        '/parent/dashboard',
+        query: {
+          'student_id': studentId,
+          'month': selectedMonth,
+          'view': 'finance',
+        },
+      );
+      await cacheDb.putSection(studentId, 'global', 'finance', payload);
+      if (selectedStudentId == studentId) {
+        final parsed = FinanceSectionData.fromJson(payload);
+        financeData = parsed;
+        _financeFetchedStudentId = studentId;
+        if (homeData != null) {
+          homeData = HomeSectionData(
+            leaveDays: homeData!.leaveDays,
+            outsideLeaves: homeData!.outsideLeaves,
+            onCampusLeaves: homeData!.onCampusLeaves,
+            institutionalLeaves: homeData!.institutionalLeaves,
+            pendingLeavesCount: homeData!.pendingLeavesCount,
+            leaveStatus: homeData!.leaveStatus,
+            financeSummary: parsed.summary,
+            disciplineSummary: homeData!.disciplineSummary,
+            recentExams: homeData!.recentExams,
+          );
+        }
+        isOffline = false;
+      }
+    } on ApiException catch (e) {
+      if (e.isUnauthorized) {
+        sessionExpired = true;
+      } else if (e.isNetworkError) {
+        isOffline = true;
+      }
+    } catch (_) {
+      // Preserve offline cache on error.
+    } finally {
+      isLoadingFinance = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> fetchDiscipline({bool force = false}) async {
+    final studentId = selectedStudentId;
+    if (!apiClient.hasSession || studentId == null || studentId.isEmpty) {
+      return;
+    }
+    if (!force &&
+        disciplineData != null &&
+        _disciplineFetchedStudentId == studentId) {
+      return;
+    }
+
+    isLoadingDiscipline = true;
+    notifyListeners();
+    try {
+      final payload = await apiClient.getJson(
+        '/parent/dashboard',
+        query: {
+          'student_id': studentId,
+          'month': selectedMonth,
+          'view': 'discipline',
+        },
+      );
+      await cacheDb.putSection(studentId, 'global', 'discipline', payload);
+      if (selectedStudentId == studentId) {
+        final parsed = DisciplineSectionData.fromJson(payload);
+        disciplineData = parsed;
+        _disciplineFetchedStudentId = studentId;
+        if (homeData != null) {
+          homeData = HomeSectionData(
+            leaveDays: homeData!.leaveDays,
+            outsideLeaves: homeData!.outsideLeaves,
+            onCampusLeaves: homeData!.onCampusLeaves,
+            institutionalLeaves: homeData!.institutionalLeaves,
+            pendingLeavesCount: homeData!.pendingLeavesCount,
+            leaveStatus: homeData!.leaveStatus,
+            financeSummary: homeData!.financeSummary,
+            disciplineSummary: parsed.summary,
+            recentExams: homeData!.recentExams,
+          );
+        }
+        isOffline = false;
+      }
+    } on ApiException catch (e) {
+      if (e.isUnauthorized) {
+        sessionExpired = true;
+      } else if (e.isNetworkError) {
+        isOffline = true;
+      }
+    } catch (_) {
+      // Preserve offline cache on error.
+    } finally {
+      isLoadingDiscipline = false;
+      notifyListeners();
+    }
+  }
+
   Future<String> submitLeaveRequest({
     required DateTime start,
     required DateTime end,
     String? reason,
+    String? reasonCategory,
+    String? companionName,
+    String? companionRelationship,
   }) async {
     final studentId = selectedStudentId;
     if (studentId == null || studentId.isEmpty) {
@@ -489,10 +640,63 @@ class ParentRepository extends ChangeNotifier {
       'start_datetime': start.toIso8601String(),
       'end_datetime': end.toIso8601String(),
       if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
+      if (reasonCategory != null && reasonCategory.trim().isNotEmpty)
+        'reason_category': reasonCategory.trim(),
+      if (companionName != null && companionName.trim().isNotEmpty)
+        'companion_name': companionName.trim(),
+      if (companionRelationship != null &&
+          companionRelationship.trim().isNotEmpty)
+        'companion_relationship': companionRelationship.trim(),
     });
 
     await refreshInBackground();
     return res['message']?.toString() ?? 'Leave request submitted.';
+  }
+
+  Future<String> updateLeaveRequest({
+    required String leaveId,
+    required DateTime start,
+    required DateTime end,
+    String? reason,
+    String? reasonCategory,
+    String? companionName,
+    String? companionRelationship,
+  }) async {
+    final studentId = selectedStudentId;
+    if (studentId == null || studentId.isEmpty) {
+      throw const ApiException('No student selected.');
+    }
+
+    final res = await apiClient.patchJson('/parent/leaves/$leaveId', {
+      'student_id': studentId,
+      'start_datetime': start.toIso8601String(),
+      'end_datetime': end.toIso8601String(),
+      if (reason != null) 'reason': reason.trim(),
+      if (reasonCategory != null) 'reason_category': reasonCategory.trim(),
+      if (companionName != null) 'companion_name': companionName.trim(),
+      if (companionRelationship != null)
+        'companion_relationship': companionRelationship.trim(),
+    });
+
+    await refreshInBackground();
+    return res['message']?.toString() ?? 'Leave request updated.';
+  }
+
+  Future<String> cancelLeaveRequest(String leaveId) async {
+    final res = await apiClient.postJson('/parent/leaves/$leaveId/cancel', {});
+    await refreshInBackground();
+    return res['message']?.toString() ?? 'Leave request cancelled.';
+  }
+
+  Future<void> acknowledgeDisciplineNotice(
+    String incidentId, {
+    String? note,
+  }) async {
+    await apiClient.postJson('/parent/discipline/$incidentId/acknowledge', {
+      if (note != null && note.trim().isNotEmpty) 'note': note.trim(),
+    });
+    await fetchDiscipline(force: true);
+    await refreshInBackground();
   }
 
   Future<void> ensurePushTokenRegistered() async {
@@ -520,6 +724,10 @@ class ParentRepository extends ChangeNotifier {
     attendanceData = null;
     hifzData = null;
     leavesData = null;
+    financeData = null;
+    disciplineData = null;
+    _financeFetchedStudentId = null;
+    _disciplineFetchedStudentId = null;
     examsData = const [];
     badgesData = const [];
     profileData = null;

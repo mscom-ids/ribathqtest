@@ -4,6 +4,7 @@ import { allocateOldestFirst, moneyToPaise, paiseToMoney } from '../../utils/fin
 import { findPermission, listCurrentPermissions, requireFinanceCapability, requireFinanceManager } from './finance.auth';
 import { buildFinanceAccessProfile, buildLedgerViewAccessProfile } from './finance.scope';
 import { FinanceActor, FinanceError, FinancePermission, isFinanceManager, isFinanceReadRole } from './finance.types';
+import { notifyParentsFinanceUpdate } from '../../services/parent-push.service';
 import {
     boundedLimit,
     capability,
@@ -453,6 +454,13 @@ export async function createCharge(actor: FinanceActor, body: any) {
             },
         });
         await client.query('COMMIT');
+        if (approvalStatus === 'approved') {
+            void notifyParentsFinanceUpdate({
+                studentId,
+                title: 'New Fee Charge Added',
+                body: `${description} (₹${parsedAmount.value}).`,
+            }).catch(() => {});
+        }
         return { obligation, duplicate: false, account: await getStudentAccount(actor, studentId) };
     } catch (error) {
         await client.query('ROLLBACK');
@@ -620,6 +628,11 @@ export async function recordPayment(actor: FinanceActor, body: any) {
             },
         });
         await client.query('COMMIT');
+        void notifyParentsFinanceUpdate({
+            studentId,
+            title: 'Payment Received',
+            body: `₹${parsedAmount.value} recorded via ${method.toUpperCase()}${receiptNumber ? ` (Receipt ${receiptNumber})` : ''}.`,
+        }).catch(() => {});
         return { payment, duplicate: false, account: await getStudentAccount(actor, studentId) };
     } catch (error) {
         await client.query('ROLLBACK');
@@ -764,6 +777,12 @@ export async function reversePayment(actor: FinanceActor, paymentIdInput: unknow
             },
         });
         await client.query('COMMIT');
+        void notifyParentsFinanceUpdate({
+            studentId: payment.student_id,
+            title: 'Payment Updated',
+            body: `Payment of ₹${payment.amount} was reversed.`,
+            notifyPush: false,
+        }).catch(() => {});
         return { payment: reversed.rows[0], duplicate: false };
     } catch (error) {
         await client.query('ROLLBACK');
@@ -818,6 +837,12 @@ export async function replaceCharge(actor: FinanceActor, obligationIdInput: unkn
             metadata: { original_id: obligationId, reason, old_amount: original.amount, new_amount: amount.value },
         });
         await client.query('COMMIT');
+        void notifyParentsFinanceUpdate({
+            studentId: original.student_id,
+            title: 'Fee Charge Updated',
+            body: `${description} updated to ₹${amount.value}.`,
+            notifyPush: false,
+        }).catch(() => {});
         return { obligation: replacement, original_id: obligationId };
     } catch (error) {
         await client.query('ROLLBACK');
@@ -870,6 +895,12 @@ export async function correctPublishedMonthlyFee(actor: FinanceActor, obligation
                 corrected_amount: amount.value, service_month: original.service_month },
         });
         await client.query('COMMIT');
+        void notifyParentsFinanceUpdate({
+            studentId: original.student_id,
+            title: 'Monthly Fee Updated',
+            body: `${original.description} adjusted to ₹${amount.value}.`,
+            notifyPush: false,
+        }).catch(() => {});
         return { obligation: replacement, original_id: obligationId };
     } catch (error) {
         await client.query('ROLLBACK');
@@ -956,6 +987,11 @@ export async function replacePayment(actor: FinanceActor, paymentIdInput: unknow
                 allocations: allocation.allocations.map(item => ({ obligation_id: item.obligation_id, amount: item.amount })) },
         });
         await client.query('COMMIT');
+        void notifyParentsFinanceUpdate({
+            studentId: original.student_id,
+            title: 'Payment Receipt Updated',
+            body: `Payment adjusted to ₹${amount.value}.`,
+        }).catch(() => {});
         return { payment: replacement, original_id: paymentId };
     } catch (error) {
         await client.query('ROLLBACK');

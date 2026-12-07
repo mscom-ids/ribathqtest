@@ -9,6 +9,7 @@ import { cachedGet } from "@/lib/api-cache"
 import { clearRoleCache } from "@/lib/auth"
 import { clearMentorFocus } from "@/lib/mentor-focus"
 import { ModeToggle } from "@/components/mode-toggle"
+import { LeaveRequestsLiveListener } from "@/components/leaves/LeaveRequestsLiveListener"
 import { resolveBackendUrl } from "@/lib/utils"
 import { LeadershipMobileMenu } from "@/components/leadership/LeadershipMobileMenu"
 
@@ -72,6 +73,7 @@ export function LeadershipShell({ children }: { children: React.ReactNode }) {
   const moreItems = items.filter(item => !primaryItems.some(primary => primary.href === item.href))
   const isActive = (href: string) => pathname === href || (href !== "/leadership" && pathname.startsWith(href + "/"))
   return <div className="leadership-portal min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100" data-portal="leadership">
+    <LeaveRequestsLiveListener portal="leadership" />
     <header className="leadership-header border-b border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900">
       <div className="leadership-header-grid mx-auto max-w-[1600px] px-4 py-3 lg:px-6">
         <Link href="/leadership" className="flex min-w-0 items-center gap-2.5"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-slate-200 bg-white dark:border-slate-700"><img src="/logo.png" alt="Ribathul Quran" className="h-8 w-8 object-contain" /></span><span className="min-w-0"><span className="block truncate text-[15px] font-bold tracking-tight text-slate-900 dark:text-white lg:text-base">Leadership Portal</span><span className="mt-0.5 block text-[10px] font-medium tracking-wide text-slate-400">Institution workspace</span></span></Link>

@@ -13,6 +13,7 @@ import { InstitutionalExitModal } from "@/app/admin/leaves/institutional-exit-mo
 import { OutsideStudentsPanel } from "@/app/admin/leaves/tabs/outside-students-panel"
 import { LeaveTable } from "@/app/admin/leaves/tabs/leave-table"
 import { RecordReturnModal } from "@/app/admin/leaves/record-return-modal"
+import { MarkExitApprovedButton, PendingLeaveRequestsSection } from "@/components/leaves/PendingLeaveRequestsSection"
 
 export interface StudentLeave {
     id: string
@@ -117,6 +118,9 @@ export default function StaffLeavesPage() {
     useEffect(() => {
         // eslint-disable-next-line react-hooks/set-state-in-effect
         void fetchLeaves()
+        const onChanged = () => void fetchLeaves(true)
+        window.addEventListener("rqp:leave-requests-changed", onChanged)
+        return () => window.removeEventListener("rqp:leave-requests-changed", onChanged)
     }, [])
 
     useEffect(() => {
@@ -130,6 +134,9 @@ export default function StaffLeavesPage() {
         l.student_id.toLowerCase().includes(searchQuery.toLowerCase())
     )
 
+    const approvedOutCampusLeaves = filtered.filter(
+        l => (l.leave_type === "out-campus" || l.leave_type === "personal") && l.status === "approved"
+    )
     const internalLeaves = filtered.filter(l => l.leave_type === "internal" || l.leave_type === "on-campus")
     const institutionalLeaves = filtered.filter(l => l.leave_type === "institutional")
 
@@ -162,6 +169,9 @@ export default function StaffLeavesPage() {
                         On-Campus Leave
                     </Button>
                 </div>
+
+                {/* ── Parent Leave Requests Queue ── */}
+                <PendingLeaveRequestsSection onUpdated={() => void fetchLeaves(true)} />
 
                 {/* ── Stats Row ── */}
                 <div className="grid grid-cols-3 gap-3">
@@ -210,7 +220,64 @@ export default function StaffLeavesPage() {
 
                 {/* ── Tab Content ── */}
                 {activeTab === "outside" && (
-                    <OutsideStudentsPanel />
+                    <div className="space-y-4">
+                        {approvedOutCampusLeaves.length > 0 && (
+                            <div className="bg-white dark:bg-[#0f172a] rounded-xl border border-purple-200 dark:border-purple-900/50 p-4 space-y-3">
+                                <div className="flex items-center justify-between gap-2">
+                                    <div>
+                                        <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                                            Approved &amp; Ready for Exit
+                                        </h3>
+                                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                                            Approved parent out-campus requests waiting for physical campus departure
+                                        </p>
+                                    </div>
+                                    <Badge className="bg-purple-100 text-purple-700 border-purple-300 hover:bg-purple-100">
+                                        {approvedOutCampusLeaves.length}
+                                    </Badge>
+                                </div>
+                                <div className="space-y-2.5">
+                                    {approvedOutCampusLeaves.map(item => (
+                                        <div
+                                            key={item.id}
+                                            className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-lg border border-slate-200 dark:border-slate-800 p-3 bg-slate-50/70 dark:bg-slate-900/50"
+                                        >
+                                            <div className="min-w-0 space-y-0.5">
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    <span className="font-semibold text-sm text-slate-900 dark:text-white">
+                                                        {item.student?.name || item.student_id}
+                                                    </span>
+                                                    <Badge variant="outline" className="text-[11px]">
+                                                        {item.student?.adm_no || item.student_id}
+                                                    </Badge>
+                                                    {item.reason_category && (
+                                                        <Badge variant="outline" className="text-[11px] bg-purple-50 text-purple-700 border-purple-200">
+                                                            {item.reason_category}
+                                                        </Badge>
+                                                    )}
+                                                </div>
+                                                <div className="text-xs text-slate-600 dark:text-slate-300">
+                                                    {format(new Date(item.start_datetime), "dd MMM hh:mm a")}
+                                                    {item.end_datetime ? ` → ${format(new Date(item.end_datetime), "dd MMM hh:mm a")}` : ""}
+                                                </div>
+                                                {item.reason && (
+                                                    <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                                                        {item.reason}
+                                                    </div>
+                                                )}
+                                            </div>
+                                            <MarkExitApprovedButton
+                                                leaveId={item.id}
+                                                studentName={item.student?.name}
+                                                onDone={() => void fetchLeaves(true)}
+                                            />
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                        <OutsideStudentsPanel />
+                    </div>
                 )}
 
                 {activeTab === "institutional" && (

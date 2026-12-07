@@ -38,14 +38,15 @@ class _LeavesTabState extends State<LeavesTab> {
     return RefreshIndicator(
       onRefresh: repo.refreshInBackground,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
         children: [
           CampusPresenceCard(status: leaveStatus),
           const SizedBox(height: 12),
           FilledButton.icon(
             onPressed: () => openOutCampusLeaveSheet(context, repo),
             style: FilledButton.styleFrom(
-              backgroundColor: AppColors.emeraldDark,
+              backgroundColor: AppColors.wineDeep,
+              foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(vertical: 13),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
@@ -65,19 +66,19 @@ class _LeavesTabState extends State<LeavesTab> {
                 _LeaveSummaryStat(
                   label: 'Out-Campus',
                   value: '$outsideDays',
-                  color: const Color(0xFFB55D1B),
+                  color: AppColors.wineMid,
                 ),
                 const SizedBox(width: 8),
                 _LeaveSummaryStat(
                   label: 'On-Campus',
                   value: '$onCampusDays',
-                  color: const Color(0xFF1E5EB8),
+                  color: AppColors.wine,
                 ),
                 const SizedBox(width: 8),
                 _LeaveSummaryStat(
                   label: 'Institutional',
                   value: '$institutionalDays',
-                  color: AppColors.emeraldDark,
+                  color: AppColors.richBrown,
                 ),
               ],
             ),
@@ -122,10 +123,60 @@ class _LeavesTabState extends State<LeavesTab> {
                   'Out-campus movements, on-campus medical/internal leaves, and institutional leaves will appear here.',
             )
           else
-            ...filtered.map((item) => _LeaveHistoryCard(record: item)),
+            ...filtered.map(
+              (item) => _LeaveHistoryCard(
+                record: item,
+                onEdit: item.canEdit
+                    ? () => openOutCampusLeaveSheet(
+                          context,
+                          repo,
+                          initialRecord: item,
+                        )
+                    : null,
+                onCancel: item.canCancel
+                    ? () => _confirmCancelLeave(item)
+                    : null,
+              ),
+            ),
         ],
       ),
     );
+  }
+
+  Future<void> _confirmCancelLeave(LeaveRecord record) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Cancel Leave Request'),
+        content: const Text(
+          'Are you sure you want to cancel this pending out-campus leave request?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Keep'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Cancel Request'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      final msg = await widget.repository.cancelLeaveRequest(record.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(msg)),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString())),
+      );
+    }
   }
 }
 
@@ -195,14 +246,14 @@ class _FilterChipBtn extends StatelessWidget {
         style: TextStyle(
           fontSize: 12.5,
           fontWeight: FontWeight.w700,
-          color: selected ? AppColors.emeraldDark : AppColors.textMuted,
+          color: selected ? AppColors.wine : AppColors.textMuted,
         ),
       ),
       selected: selected,
-      selectedColor: AppColors.emeraldSoft,
+      selectedColor: AppColors.wineSoft,
       backgroundColor: Colors.white,
       side: BorderSide(
-        color: selected ? AppColors.emerald : AppColors.border,
+        color: selected ? AppColors.wine : AppColors.border,
       ),
       onSelected: (_) => onTap(),
     );
@@ -211,41 +262,60 @@ class _FilterChipBtn extends StatelessWidget {
 
 class _LeaveHistoryCard extends StatelessWidget {
   final LeaveRecord record;
+  final VoidCallback? onEdit;
+  final VoidCallback? onCancel;
 
-  const _LeaveHistoryCard({required this.record});
+  const _LeaveHistoryCard({
+    required this.record,
+    this.onEdit,
+    this.onCancel,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final isLateReturn = record.status == 'returned' &&
-        record.returnStatus?.toLowerCase() == 'late';
+    final isLateReturn = record.isLateReturn;
+    final isReturnedOnTime = record.isReturnedOnTime;
     final Color statusBg;
     final Color statusFg;
     switch (record.status) {
       case 'outside':
-        statusBg = const Color(0xFFFFF0E0);
-        statusFg = const Color(0xFFC25E00);
+        statusBg = AppColors.wineSoft;
+        statusFg = AppColors.wineDeep;
         break;
       case 'approved':
-        statusBg = const Color(0xFFE7F0FF);
-        statusFg = const Color(0xFF1E5EB8);
+        statusBg = const Color(0xFFF3E8FF);
+        statusFg = const Color(0xFF6D28D9);
         break;
       case 'pending':
-        statusBg = const Color(0xFFFFF8E1);
-        statusFg = const Color(0xFF9C6F00);
+        if (record.isChangesRequested) {
+          statusBg = const Color(0xFFFFEDD5);
+          statusFg = const Color(0xFFC2410C);
+        } else {
+          statusBg = const Color(0xFFFEF3C7);
+          statusFg = const Color(0xFFB45309);
+        }
+        break;
+      case 'rejected':
+        statusBg = AppColors.dangerSoft;
+        statusFg = AppColors.danger;
         break;
       case 'cancelled':
-      case 'rejected':
-        statusBg = const Color(0xFFFFEBEE);
-        statusFg = const Color(0xFFB3261E);
+        statusBg = const Color(0xFFF3F4F6);
+        statusFg = const Color(0xFF4B5563);
         break;
-      default:
+      case 'returned':
+      case 'completed':
         if (isLateReturn) {
-          statusBg = const Color(0xFFFFEBEE);
-          statusFg = const Color(0xFFB3261E);
+          statusBg = AppColors.dangerSoft;
+          statusFg = AppColors.danger;
         } else {
           statusBg = AppColors.emeraldSoft;
-          statusFg = AppColors.emeraldDark;
+          statusFg = AppColors.emerald;
         }
+        break;
+      default:
+        statusBg = AppColors.wineSoft;
+        statusFg = AppColors.wineDeep;
     }
 
     return Padding(
@@ -253,14 +323,16 @@ class _LeaveHistoryCard extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: record.isActive ? AppColors.winePale : Colors.white,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
             color: record.isActive
                 ? statusFg.withValues(alpha: 0.4)
                 : isLateReturn
-                    ? const Color(0xFFE5B5B2)
-                    : AppColors.border,
+                    ? const Color(0xFFE7B6BF)
+                    : isReturnedOnTime
+                        ? const Color(0xFFBCE3CA)
+                        : AppColors.border,
           ),
         ),
         child: Column(
@@ -332,7 +404,7 @@ class _LeaveHistoryCard extends StatelessWidget {
                 label: record.isOnCampusLeave ? 'Completed' : 'Returned',
                 value: record.formattedReturn!,
                 highlightColor:
-                    isLateReturn ? const Color(0xFFB3261E) : null,
+                    isLateReturn ? AppColors.danger : AppColors.emerald,
               ),
             if (record.companionName != null)
               _MetaLine(
@@ -342,14 +414,111 @@ class _LeaveHistoryCard extends StatelessWidget {
                     ? '${record.companionName} (${record.companionRelationship})'
                     : record.companionName!,
               ),
+            if (record.isChangesRequested && record.reviewNote != null) ...[
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFF7ED),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFFDBA74)),
+                ),
+                child: Text(
+                  'Mentor note: ${record.reviewNote}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF9A3412),
+                  ),
+                ),
+              ),
+            ] else if (record.isTimesAdjusted &&
+                record.reviewNote != null) ...[
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF5F3FF),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFD8B4FE)),
+                ),
+                child: Text(
+                  'Adjusted schedule: ${record.reviewNote}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF6D28D9),
+                  ),
+                ),
+              ),
+            ],
             if (record.remarks != null &&
                 record.remarks!.toLowerCase() !=
-                    record.displayTitle.toLowerCase())
+                    record.displayTitle.toLowerCase() &&
+                record.remarks != record.reviewNote)
               _MetaLine(
                 icon: Icons.notes_rounded,
                 label: 'Notes',
                 value: record.remarks!,
               ),
+            if (onEdit != null || onCancel != null) ...[
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  if (onEdit != null)
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: onEdit,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.wineDeep,
+                          side: const BorderSide(color: AppColors.border),
+                          padding: const EdgeInsets.symmetric(vertical: 9),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        icon: const Icon(Icons.edit_outlined, size: 16),
+                        label: Text(
+                          record.isChangesRequested
+                              ? 'Update & Resubmit'
+                              : 'Edit Request',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (onEdit != null && onCancel != null)
+                    const SizedBox(width: 8),
+                  if (onCancel != null)
+                    OutlinedButton.icon(
+                      onPressed: onCancel,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.danger,
+                        side: const BorderSide(color: Color(0xFFE9BCC5)),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 9,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      icon: const Icon(Icons.close_rounded, size: 16),
+                      label: const Text(
+                        'Cancel',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
           ],
         ),
       ),

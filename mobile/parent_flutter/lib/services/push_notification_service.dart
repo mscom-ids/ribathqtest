@@ -12,6 +12,8 @@ class PushTapNavigation {
   final String? month;
   final String type;
   final bool openProfile;
+  final bool openFinance;
+  final bool openDiscipline;
 
   const PushTapNavigation({
     required this.tabIndex,
@@ -19,6 +21,8 @@ class PushTapNavigation {
     this.month,
     required this.type,
     this.openProfile = false,
+    this.openFinance = false,
+    this.openDiscipline = false,
   });
 }
 
@@ -181,7 +185,7 @@ class PushNotificationService {
     if (title == null && body == null) return;
 
     await showLocalNotification(
-      title: title ?? 'Ribath Parent Portal',
+      title: title ?? 'Ribathul Quran',
       body: body ?? '',
       data: message.data,
     );
@@ -222,6 +226,8 @@ class PushNotificationService {
 
     int tabIndex = 0;
     var openProfile = false;
+    var openFinance = false;
+    var openDiscipline = false;
     if (screen == 'exams' || type == 'exam' || type == 'exam_finalized') {
       tabIndex = 3;
     } else if (screen == 'attendance' ||
@@ -232,6 +238,10 @@ class PushNotificationService {
       tabIndex = 2;
     } else if (screen == 'leaves' || screen == 'leave' || type == 'leave') {
       tabIndex = 4;
+    } else if (screen == 'finance' || type == 'finance') {
+      openFinance = true;
+    } else if (screen == 'discipline' || type == 'discipline') {
+      openDiscipline = true;
     } else if (screen == 'profile' || type == 'profile') {
       openProfile = true;
     }
@@ -243,6 +253,8 @@ class PushNotificationService {
         month: month,
         type: type,
         openProfile: openProfile,
+        openFinance: openFinance,
+        openDiscipline: openDiscipline,
       ),
     );
   }

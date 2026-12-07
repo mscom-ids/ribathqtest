@@ -45,7 +45,7 @@ class _HifzTabState extends State<HifzTab> {
     return RefreshIndicator(
       onRefresh: widget.repository.refreshInBackground,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 28),
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 100),
         children: [
           if (hifz == null)
             const EmptySectionCard(
@@ -81,13 +81,13 @@ class _HifzTabState extends State<HifzTab> {
                     padding:
                         const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFD1FAE5),
+                      gradient: AppColors.burgundyGradient,
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: const Text(
                       '✦ Hafiz',
                       style: TextStyle(
-                        color: Color(0xFF047857),
+                        color: Color(0xFFFDE69B),
                         fontSize: 12,
                         fontWeight: FontWeight.w800,
                       ),
@@ -121,6 +121,8 @@ class _HifzTabState extends State<HifzTab> {
                           label: 'New revision',
                           value: '${_fmtNum(hifz.newRevision)} juz',
                           tone: _Tone.blue,
+                          gradient: AppColors.heroGradient,
+                          filled: true,
                         ),
                         _PastelStatCard(
                           label: 'Old revision',
@@ -144,6 +146,8 @@ class _HifzTabState extends State<HifzTab> {
                           label: 'New Hifz pages',
                           value: _fmtNum(hifz.newPages),
                           tone: _Tone.blue,
+                          gradient: AppColors.heroGradient,
+                          filled: true,
                         ),
                         _PastelStatCard(
                           label: 'Recent revision',
@@ -172,9 +176,9 @@ class _HifzTabState extends State<HifzTab> {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFEEF2FF),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFC7D2FE)),
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.border),
                 ),
                 child: Wrap(
                   spacing: 8,
@@ -186,7 +190,7 @@ class _HifzTabState extends State<HifzTab> {
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
-                        color: Color(0xFF3730A3),
+                        color: AppColors.wine,
                       ),
                     ),
                     Text(
@@ -198,7 +202,7 @@ class _HifzTabState extends State<HifzTab> {
                       style: const TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w800,
-                        color: Color(0xFF1E1B4B),
+                        color: AppColors.wineDeep,
                       ),
                     ),
                     if (assessment != null && !assessment.gradeVisible)
@@ -206,7 +210,7 @@ class _HifzTabState extends State<HifzTab> {
                         'Available ${assessment.gradeAvailableOn ?? 'month-end'}',
                         style: const TextStyle(
                           fontSize: 12,
-                          color: Color(0xFF475569),
+                          color: AppColors.textMuted,
                         ),
                       )
                     else if (assessment?.totalPoints != null)
@@ -215,7 +219,7 @@ class _HifzTabState extends State<HifzTab> {
                         '${assessment.bonusPoints != null && assessment.bonusPoints! > 0 ? ' • +${_fmtNum(assessment.bonusPoints!)} bonus' : ''}',
                         style: const TextStyle(
                           fontSize: 12,
-                          color: Color(0xFF475569),
+                          color: AppColors.textMuted,
                         ),
                       ),
                   ],
@@ -229,7 +233,7 @@ class _HifzTabState extends State<HifzTab> {
                   fontSize: 11.5,
                   fontWeight: FontWeight.w800,
                   letterSpacing: 0.4,
-                  color: Color(0xFF475569),
+                  color: AppColors.textMuted,
                 ),
               ),
               const SizedBox(height: 8),
@@ -263,24 +267,24 @@ enum _Tone { blue, orange, emerald, violet }
 
 extension on _Tone {
   Color get bg => switch (this) {
-        _Tone.blue => const Color(0xFFEFF6FF),
-        _Tone.orange => const Color(0xFFFFF7ED),
-        _Tone.emerald => const Color(0xFFECFDF5),
-        _Tone.violet => const Color(0xFFF5F3FF),
+        _Tone.blue => const Color(0xFFFCECEF),
+        _Tone.orange => const Color(0xFFFFF2EC),
+        _Tone.emerald => const Color(0xFFFFF7E6),
+        _Tone.violet => const Color(0xFFF7EEF6),
       };
 
   Color get border => switch (this) {
-        _Tone.blue => const Color(0xFFDBEAFE),
-        _Tone.orange => const Color(0xFFFFEDD5),
-        _Tone.emerald => const Color(0xFFD1FAE5),
-        _Tone.violet => const Color(0xFFEDE9FE),
+        _Tone.blue => const Color(0xFFF2CDD6),
+        _Tone.orange => const Color(0xFFF6D4C7),
+        _Tone.emerald => const Color(0xFFF0DAB0),
+        _Tone.violet => const Color(0xFFE5CBE2),
       };
 
   Color get fg => switch (this) {
-        _Tone.blue => const Color(0xFF1D4ED8),
-        _Tone.orange => const Color(0xFFC2410C),
-        _Tone.emerald => const Color(0xFF047857),
-        _Tone.violet => const Color(0xFF6D28D9),
+        _Tone.blue => AppColors.wine,
+        _Tone.orange => const Color(0xFF9B3A26),
+        _Tone.emerald => const Color(0xFF8A5600),
+        _Tone.violet => const Color(0xFF6B2D63),
       };
 }
 
@@ -289,22 +293,38 @@ class _PastelStatCard extends StatelessWidget {
   final String value;
   final String? detail;
   final _Tone tone;
+  final LinearGradient? gradient;
+  final bool filled;
 
   const _PastelStatCard({
     required this.label,
     required this.value,
     this.detail,
     required this.tone,
+    this.gradient,
+    this.filled = false,
   });
 
   @override
   Widget build(BuildContext context) {
+    final primaryFg = filled ? Colors.white : AppColors.wineDeep;
+    final subFg = filled ? const Color(0xFFF3DCDF) : AppColors.textMuted;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: tone.bg,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: tone.border),
+        color: gradient == null ? Colors.white : null,
+        gradient: gradient,
+        borderRadius: BorderRadius.circular(16),
+        border: filled ? null : Border.all(color: AppColors.border),
+        boxShadow: filled
+            ? const [
+                BoxShadow(
+                  color: Color(0x28350A1A),
+                  blurRadius: 10,
+                  offset: Offset(0, 4),
+                ),
+              ]
+            : null,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -315,7 +335,7 @@ class _PastelStatCard extends StatelessWidget {
             style: TextStyle(
               fontSize: 11.5,
               fontWeight: FontWeight.w700,
-              color: tone.fg,
+              color: subFg,
             ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -326,7 +346,7 @@ class _PastelStatCard extends StatelessWidget {
             style: TextStyle(
               fontSize: 20,
               fontWeight: FontWeight.w800,
-              color: tone.fg,
+              color: primaryFg,
             ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -338,7 +358,7 @@ class _PastelStatCard extends StatelessWidget {
               style: TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.w600,
-                color: tone.fg.withValues(alpha: 0.85),
+                color: subFg.withValues(alpha: 0.9),
               ),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -410,22 +430,26 @@ class _WeeklyHifzTableCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
+        border: Border.all(color: AppColors.border),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Indigo Week Header
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-            color: const Color(0xFFEEF2FF),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: const BoxDecoration(
+              color: AppColors.wineSoft,
+              border: Border(
+                bottom: BorderSide(color: AppColors.border),
+              ),
+            ),
             child: Text(
               'Week ${week.week}',
               style: const TextStyle(
                 fontSize: 13.5,
                 fontWeight: FontWeight.w800,
-                color: Color(0xFF4338CA),
+                color: AppColors.wineDeep,
               ),
             ),
           ),
@@ -434,10 +458,9 @@ class _WeeklyHifzTableCard extends StatelessWidget {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             decoration: const BoxDecoration(
-              color: Color(0xFFF8FAFC),
+              color: AppColors.winePale,
               border: Border(
-                top: BorderSide(color: Color(0xFFF1F5F9)),
-                bottom: BorderSide(color: Color(0xFFF1F5F9)),
+                bottom: BorderSide(color: AppColors.border),
               ),
             ),
             child: Row(
@@ -489,7 +512,7 @@ class _WeeklyHifzTableCard extends StatelessWidget {
             final hasEntries = columns.any((c) => c.entries(day).isNotEmpty);
             final isFriday = day.day.toLowerCase().startsWith('fri');
             final rowColor = hasEntries
-                ? const Color(0xFFF0FDF4)
+                ? const Color(0xFFFFF6F7)
                 : (isFriday ? const Color(0xFFFFFBEB) : Colors.white);
 
             final dayNum = day.date.length >= 10
@@ -552,7 +575,7 @@ class _WeeklyHifzTableCard extends StatelessWidget {
                               width: 5,
                               height: 5,
                               decoration: const BoxDecoration(
-                                color: Color(0xFF10B981),
+                                color: AppColors.wine,
                                 shape: BoxShape.circle,
                               ),
                             ),
@@ -668,7 +691,7 @@ class _WeeklyHifzTableCard extends StatelessWidget {
           // Summary Footer Row
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-            color: const Color(0xFFF1F5F9),
+            color: const Color(0xFFFAF0F2),
             child: Row(
               children: [
                 const SizedBox(
@@ -678,7 +701,7 @@ class _WeeklyHifzTableCard extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,
-                      color: Color(0xFF475569),
+                      color: AppColors.textMuted,
                     ),
                   ),
                 ),
@@ -774,7 +797,7 @@ class _YearSummaryCard extends StatelessWidget {
                     'Att: $att • $grade',
                     style: const TextStyle(
                       fontWeight: FontWeight.w700,
-                      color: AppColors.emeraldDark,
+                      color: AppColors.wineDeep,
                     ),
                   ),
                 );

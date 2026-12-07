@@ -4,8 +4,8 @@ import { getGuardianChildren, getGuardianSession } from '../controllers/guardian
 
 export type ParentRealtimeEvent = {
   studentId: string;
-  type: 'hifz' | 'attendance' | 'leave' | 'exam' | 'profile' | 'refresh';
-  screen: 'hifz' | 'attendance' | 'home' | 'exams' | 'leaves' | 'profile';
+  type: 'hifz' | 'attendance' | 'leave' | 'exam' | 'profile' | 'finance' | 'discipline' | 'refresh';
+  screen: 'hifz' | 'attendance' | 'home' | 'exams' | 'leaves' | 'profile' | 'finance' | 'discipline';
   title?: string;
   body?: string;
   month?: string;
