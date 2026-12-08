@@ -664,6 +664,7 @@ export async function recordPayment(actor: FinanceActor, body: any) {
         await client.query('BEGIN');
         const duplicate = await client.query(
             `SELECT *,
+                    date::text AS date,
                     student_id = $2
                     AND amount = $3::numeric
                     AND method = $4

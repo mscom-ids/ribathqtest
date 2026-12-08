@@ -641,12 +641,139 @@ async function runMonthlyPublishSqlTest() {
     }
 }
 
+async function runBackdatedConfirmationSelectionTest() {
+    const originalQuery = db.query;
+    const originalGetClient = db.getClient;
+    const managerActor: FinanceActor = {
+        userId: '11111111-1111-4111-8111-111111111111',
+        staffId: '11111111-1111-4111-8111-111111111111',
+        role: 'admin',
+        name: 'Admin Test',
+        email: 'admin@test.local',
+        ipAddress: '127.0.0.1',
+    };
+    const existingDecId = 'c5e90d90-90b5-4818-a605-88f127de2745';
+    const createdJulyId = '8b097366-2e7b-4c43-8693-1d273938bb75';
+    const accUpi = '33333333-3333-4333-8333-333333333333';
+    const oblAdmission = '44444444-4444-4444-8444-444444444444';
+    let duplicateCheckSql = '';
+    let duplicateHit = false;
+
+    const existingDecPayment = {
+        id: existingDecId,
+        student_id: 'R438',
+        amount: '8000.00',
+        allocated_amount: '8000.00',
+        unapplied_amount: '0.00',
+        method: 'upi',
+        payment_account_id: accUpi,
+        account_name: 'Hafiz Siraj Adany',
+        account_type: 'upi',
+        receipt_number: 'RQ-2612-0023',
+        written_receipt_number: '7524/151',
+        fee_receipt_number: 7524,
+        fee_receipt_book_number: 151,
+        date: '2026-12-02',
+        status: 'posted',
+        allocations: [],
+        splits: [],
+    };
+    let createdJulyPayment: any = null;
+
+    const mockRouter = async (sql: string, params: any[] = []) => {
+        if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 } as any;
+        if (sql.includes('FROM finance_staff_permissions')) return { rows: [], rowCount: 0 } as any;
+        if (sql.includes('WHERE idempotency_key = $1')) {
+            duplicateCheckSql = sql;
+            if (duplicateHit && createdJulyPayment) {
+                return { rows: [{ ...createdJulyPayment, same_request: true }], rowCount: 1 } as any;
+            }
+            return { rows: [], rowCount: 0 } as any;
+        }
+        if (sql.includes('FROM students')) {
+            return { rows: [{ adm_no: 'R438', name: 'RAAHIL SARFARAZ KHAN', status: 'active', standard: '6th', division: 'A', photo_url: null }], rowCount: 1 } as any;
+        }
+        if (sql.includes('FROM payment_accounts WHERE id = ANY')) {
+            return { rows: [{ id: accUpi, account_type: 'upi', account_holder: 'Hafiz Siraj Adany' }], rowCount: 1 } as any;
+        }
+        if (sql.includes('FROM finance_obligations') && sql.includes('FOR UPDATE')) {
+            return { rows: [{ id: oblAdmission, balance: '20000.00', due_date: '2026-05-18', allocation_priority: 5 }], rowCount: 1 } as any;
+        }
+        if (sql.includes('INSERT INTO finance_payments')) {
+            createdJulyPayment = {
+                id: createdJulyId,
+                student_id: params[0],
+                amount: params[1],
+                allocated_amount: params[2],
+                unapplied_amount: params[3],
+                method: params[4],
+                payment_account_id: params[5],
+                account_name: 'Hafiz Siraj Adany',
+                account_type: 'upi',
+                receipt_number: params[6] || 'RQ-2607-0261',
+                written_receipt_number: params[7],
+                fee_receipt_number: params[8],
+                fee_receipt_book_number: params[9],
+                date: params[10],
+                status: 'posted',
+                allocations: [{ obligation_id: oblAdmission, amount: '20000.00', description: 'Admission Fee' }],
+                splits: [],
+            };
+            duplicateHit = true;
+            return { rows: [createdJulyPayment], rowCount: 1 } as any;
+        }
+        if (sql.includes('FROM finance_payments p')) {
+            return { rows: [existingDecPayment, ...(createdJulyPayment ? [createdJulyPayment] : [])], rowCount: createdJulyPayment ? 2 : 1 } as any;
+        }
+        return { rows: [], rowCount: 0 } as any;
+    };
+
+    try {
+        db.query = mockRouter as any;
+        db.getClient = (async () => ({ query: mockRouter, release() {} })) as any;
+
+        const out = await recordPayment(managerActor, {
+            student_id: 'R438',
+            amount: '20000',
+            method: 'upi',
+            payment_account_id: accUpi,
+            date: '2026-07-12',
+            fee_receipt_number: '7018',
+            allocations: [{ obligation_id: oblAdmission, amount: '20000' }],
+            idempotency_key: 'backdated-r438-test',
+        });
+        assert.equal(out.duplicate, false);
+        assert.equal(out.payment.id, createdJulyId);
+        assert.equal(out.payment.date, '2026-07-12');
+        assert.equal(out.account.payments[0].id, existingDecId);
+        assert.equal(out.account.payments.find((p: any) => p.id === out.payment.id)?.receipt_number, 'RQ-2607-0261');
+
+        const retry = await recordPayment(managerActor, {
+            student_id: 'R438',
+            amount: '20000',
+            method: 'upi',
+            payment_account_id: accUpi,
+            date: '2026-07-12',
+            fee_receipt_number: '7018',
+            allocations: [{ obligation_id: oblAdmission, amount: '20000' }],
+            idempotency_key: 'backdated-r438-test',
+        });
+        assert.equal(retry.duplicate, true);
+        assert.equal(retry.payment.id, createdJulyId);
+        assert.match(duplicateCheckSql, /date::text AS date/);
+    } finally {
+        db.query = originalQuery;
+        db.getClient = originalGetClient;
+    }
+}
+
 async function runAll() {
     await runQueryRegressions();
     await runMonthlyFeeAndOpeningBalanceTests();
     await runFinance20Tests();
     await runSplitTendersAndBookReceiptTests();
     await runMonthlyPublishSqlTest();
+    await runBackdatedConfirmationSelectionTest();
 }
 
 runAll()

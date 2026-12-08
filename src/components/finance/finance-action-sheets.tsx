@@ -1157,6 +1157,8 @@ export function CollectPaymentSheet({
     async function submit(event: React.FormEvent) {
         event.preventDefault()
         if (!studentId || paymentAmount <= 0 || !validWithAdvance || !tenderValid) return
+        const previousPaymentIds = new Set((studentAccount?.payments || []).map(p => p.id))
+        const hadLoadedAccount = Boolean(studentAccount && studentFinanceId(studentAccount.student) === studentId)
         setSaving(true)
         try {
             const tenderPayload = buildPaymentTenderPayload(tenderState, accounts)
@@ -1184,7 +1186,9 @@ export function CollectPaymentSheet({
             const createdPayment =
                 (recordedId ? nextAccount?.payments?.find(p => p.id === recordedId) : undefined) ||
                 result.payment ||
-                nextAccount?.payments?.find(p => p.status !== "reversed") ||
+                (hadLoadedAccount
+                    ? nextAccount?.payments?.find(p => p.status !== "reversed" && !previousPaymentIds.has(p.id))
+                    : undefined) ||
                 null
             if (nextAccount && createdPayment) {
                 setStudentAccount(nextAccount)

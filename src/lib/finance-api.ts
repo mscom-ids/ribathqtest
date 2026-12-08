@@ -530,6 +530,16 @@ function responseData<T>(response: { data: T }) {
     return response.data
 }
 
+function normalizePayment(payment: FinancePayment): FinancePayment {
+    return {
+        ...payment,
+        amount: Number(payment.amount || 0),
+        allocated_amount: payment.allocated_amount != null ? Number(payment.allocated_amount) : undefined,
+        unapplied_amount: payment.unapplied_amount != null ? Number(payment.unapplied_amount) : undefined,
+        refunded_amount: payment.refunded_amount != null ? Number(payment.refunded_amount) : undefined,
+    }
+}
+
 function normalizeAccount(account: StudentFinanceAccount): StudentFinanceAccount {
     const normalizeItem = (item: FinanceOpenItem): FinanceOpenItem => ({
         ...item,
@@ -549,10 +559,12 @@ function normalizeAccount(account: StudentFinanceAccount): StudentFinanceAccount
         ...account,
         open_items: (account.open_items || []).map(normalizeItem),
         obligation_history: (account.obligation_history || []).map(normalizeItem),
+        payments: account.payments ? account.payments.map(normalizePayment) : account.payments,
     }
 }
 
 function normalizeMutation(result: MutationResponse) {
+    if (result.payment) result.payment = normalizePayment(result.payment)
     if (result.account) result.account = normalizeAccount(result.account)
     return result
 }
