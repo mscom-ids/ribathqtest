@@ -1,11 +1,86 @@
 "use client"
 
-import { Banknote, CheckCircle2, Landmark, Plus, Split, Trash2 } from "lucide-react"
+import { Banknote, BookOpen, CheckCircle2, Landmark, Plus, Split, Trash2 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import { decimalMoney, type FinancePayment, type PaymentAccount, type RecordPaymentSplitInput } from "@/lib/finance-api"
-import { money } from "./finance-utils"
+import { calculateFeeReceiptBook, money } from "./finance-utils"
+
+export function FeeReceiptBookFields({
+    value,
+    onChange,
+    qualifies = false,
+    periodLabel = "",
+    includesAdFee = false,
+    idPrefix = "payment",
+}: {
+    value: string
+    onChange: (digitsOnly: string) => void
+    qualifies?: boolean
+    periodLabel?: string
+    includesAdFee?: boolean
+    idPrefix?: string
+}) {
+    const cleanDigits = value.replace(/\D/g, "").slice(0, 12)
+    const bookNumber = calculateFeeReceiptBook(cleanDigits)
+
+    return (
+        <div
+            className={`space-y-2 rounded-2xl border p-3.5 transition ${
+                qualifies
+                    ? "border-amber-200 bg-amber-50/60 dark:border-amber-900/50 dark:bg-amber-950/20"
+                    : "border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950"
+            }`}
+        >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <Label
+                    htmlFor={`${idPrefix}-fee-receipt-no`}
+                    className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-700 dark:text-slate-200"
+                >
+                    <BookOpen className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                    Fee Receipt & Book # (Monthly & Ad.Fee)
+                </Label>
+                {bookNumber !== null && (
+                    <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900 dark:bg-amber-900/60 dark:text-amber-200">
+                        {cleanDigits}/{bookNumber}
+                    </span>
+                )}
+            </div>
+            <div className="grid grid-cols-[1fr_132px] gap-2.5">
+                <div>
+                    <Label htmlFor={`${idPrefix}-fee-receipt-no`} className="sr-only">
+                        Fee receipt number (digits only)
+                    </Label>
+                    <Input
+                        id={`${idPrefix}-fee-receipt-no`}
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        value={cleanDigits}
+                        onChange={event => onChange(event.target.value.replace(/\D/g, "").slice(0, 12))}
+                        placeholder="Receipt # (numbers only, e.g. 6801)"
+                    />
+                </div>
+                <div className="flex h-10 flex-col justify-center rounded-md border border-slate-200 bg-slate-50 px-3 dark:border-slate-800 dark:bg-slate-900">
+                    <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        Book # (Auto)
+                    </span>
+                    <span className="text-sm font-black text-slate-900 dark:text-white">
+                        {bookNumber !== null ? `#${bookNumber}` : "—"}
+                    </span>
+                </div>
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {bookNumber !== null
+                    ? `Saves Fee Receipt #${cleanDigits} in Receipt Book #${bookNumber} (50 receipts/book).`
+                    : qualifies
+                        ? `Enter numeric receipt number (covers ${periodLabel || "Monthly / Ad.Fee"}${includesAdFee ? " + Ad.Fee" : ""}) — Book # calculates automatically.`
+                        : "Enter numbers only (e.g. 6801 auto-calculates Book #137; 6851 -> Book #138). Optional."}
+            </p>
+        </div>
+    )
+}
 
 export type CollectionDestinationMode = "cash" | "account" | "split"
 

@@ -239,6 +239,40 @@ export function formatPaymentTenders(
     return payment.account_name ? `${base} · ${payment.account_name}` : base
 }
 
+export const FEE_RECEIPT_PER_BOOK = 50
+
+export function calculateFeeReceiptBook(receiptNumber: number | string | null | undefined): number | null {
+    const digits = String(receiptNumber ?? "").replace(/\D/g, "")
+    if (!digits) return null
+    const parsed = Number(digits)
+    if (!Number.isSafeInteger(parsed) || parsed < 1) return null
+    return Math.ceil(parsed / FEE_RECEIPT_PER_BOOK)
+}
+
+export function extractFeeReceiptDigits(
+    payment: Pick<FinancePayment, "fee_receipt_number" | "written_receipt_number">,
+): string {
+    if (payment.fee_receipt_number != null && String(payment.fee_receipt_number).trim() !== "") {
+        return String(payment.fee_receipt_number).replace(/\D/g, "")
+    }
+    const legacy = String(payment.written_receipt_number || "").trim()
+    const match = legacy.match(/^([0-9]+)\s*\/\s*[0-9]+$/) || legacy.match(/([0-9]+)\s*\/\s*[0-9]+/)
+    return match ? match[1] : legacy.replace(/\D/g, "")
+}
+
+export function formatFeeReceiptLabel(
+    payment: Pick<FinancePayment, "fee_receipt_number" | "fee_receipt_book_number" | "written_receipt_number">,
+): string | null {
+    if (payment.fee_receipt_number != null && payment.fee_receipt_book_number != null) {
+        return `Fee Receipt #${payment.fee_receipt_number} · Book #${payment.fee_receipt_book_number}`
+    }
+    const legacy = String(payment.written_receipt_number || "").trim()
+    if (!legacy) return null
+    const pair = legacy.match(/^([0-9]+)\s*\/\s*([0-9]+)$/)
+    if (pair) return `Fee Receipt #${pair[1]} · Book #${pair[2]}`
+    return `Book #${legacy}`
+}
+
 export function summarizeMonthlyReceiptPeriod(
     items: Array<{
         obligation_type?: string
@@ -320,6 +354,7 @@ export function printFinanceReceipt({
         </tr>
     `).join("")
 
+    const feeReceiptLabel = formatFeeReceiptLabel(payment)
     const bodyHtml = `
         <div class="header">
             <div>
@@ -329,7 +364,7 @@ export function printFinanceReceipt({
             <div style="text-align:right">
                 ${statusBadge}
                 <div class="sub" style="margin-top:4px">Receipt: <strong>${escapeHtml(receiptNo)}</strong></div>
-                ${payment.written_receipt_number ? `<div class="sub">Fee Book #: <strong>${escapeHtml(payment.written_receipt_number)}</strong></div>` : ""}
+                ${feeReceiptLabel ? `<div class="sub"><strong>${escapeHtml(feeReceiptLabel)}</strong></div>` : ""}
             </div>
         </div>
         <div class="grid">
@@ -380,15 +415,18 @@ export function printStudentStatement({ account }: { account: StudentFinanceAcco
         </tr>
     `).join("")
 
-    const paymentRows = payments.slice(0, 20).map(p => `
+    const paymentRows = payments.slice(0, 20).map(p => {
+        const feeLabel = formatFeeReceiptLabel(p)
+        return `
         <tr>
             <td>${escapeHtml(shortDate(p.date || p.created_at))}</td>
-            <td>${escapeHtml(p.written_receipt_number ? `${p.receipt_number || "Payment"} · Book ${p.written_receipt_number}` : (p.receipt_number || "Payment"))}</td>
+            <td>${escapeHtml(feeLabel ? `${p.receipt_number || "Payment"} · ${feeLabel}` : (p.receipt_number || "Payment"))}</td>
             <td>${escapeHtml(formatPaymentTenders(p))}</td>
             <td>${escapeHtml(p.status === "reversed" ? "Reversed" : "Posted")}</td>
             <td class="num"><strong>${escapeHtml(money(p.amount))}</strong></td>
         </tr>
-    `).join("")
+    `
+    }).join("")
 
     const bodyHtml = `
         <div class="header">

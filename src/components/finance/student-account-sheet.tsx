@@ -32,6 +32,8 @@ import {
     allocateOldestFirst,
     buildWhatsAppFinanceUrl,
     currentMonthValue,
+    extractFeeReceiptDigits,
+    formatFeeReceiptLabel,
     formatPaymentTenders,
     money,
     printFinanceReceipt,
@@ -44,6 +46,7 @@ import {
 import {
     buildPaymentTenderPayload,
     createDefaultTenderState,
+    FeeReceiptBookFields,
     isPaymentTenderValid,
     PaymentTenderPicker,
     tenderStateFromPayment,
@@ -280,7 +283,7 @@ export function StudentAccountSheet({
             setEditDate(String(payment.date || "").slice(0, 10))
             setEditTenderState(tenderStateFromPayment(payment))
             setEditReceipt(payment.receipt_number || payment.reference_number || "")
-            setEditWrittenReceipt(payment.written_receipt_number || "")
+            setEditWrittenReceipt(extractFeeReceiptDigits(payment))
             setEditNotes(payment.notes || "")
             setEditAllowUnapplied(Number(payment.unapplied_amount || 0) > 0)
             setEditAllocations(Object.fromEntries((payment.allocations || []).map(item => [item.obligation_id || item.item_id || item.open_item_id || "", String(item.amount)])))
@@ -315,7 +318,7 @@ export function StudentAccountSheet({
                         amount: editAmount,
                         ...buildPaymentTenderPayload(editTenderState, paymentAccounts),
                         receipt_number: editReceipt || undefined,
-                        written_receipt_number: editWrittenReceipt.trim(),
+                        fee_receipt_number: editWrittenReceipt.trim(),
                         date: editDate,
                         notes: editNotes || undefined,
                         allow_unapplied: editAllowUnapplied || undefined,
@@ -578,10 +581,10 @@ export function StudentAccountSheet({
                                                                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                                                                     {shortDateTime(payment.created_at || payment.date)} · {formatPaymentTenders(payment)}
                                                                 </p>
-                                                                {(payment.receipt_number || payment.reference_number || payment.written_receipt_number) && (
+                                                                {(payment.receipt_number || payment.reference_number || formatFeeReceiptLabel(payment)) && (
                                                                     <p className="mt-1 text-xs font-medium text-slate-600 dark:text-slate-300">
                                                                         {payment.receipt_number || payment.reference_number ? `Receipt #${payment.receipt_number || payment.reference_number}` : ""}
-                                                                        {payment.written_receipt_number ? `${payment.receipt_number || payment.reference_number ? " · " : ""}Book #${payment.written_receipt_number}` : ""}
+                                                                        {formatFeeReceiptLabel(payment) ? `${payment.receipt_number || payment.reference_number ? " · " : ""}${formatFeeReceiptLabel(payment)}` : ""}
                                                                     </p>
                                                                 )}
                                                                 {Boolean(payment.splits?.length) && (
@@ -881,20 +884,20 @@ export function StudentAccountSheet({
                     {editing?.kind === "obligation" && editing.item.type === "monthly_fee" &&
                         <p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">This changes only this student’s published fee for {shortDate(editing.item.month)}. The original bill remains in history. Use ₹0 for a full waiver.</p>}
                     {editing?.kind === "payment" && <>
+                        <FeeReceiptBookFields
+                            value={editWrittenReceipt}
+                            onChange={setEditWrittenReceipt}
+                            idPrefix="edit-payment"
+                        />
                         <PaymentTenderPicker
                             value={editTenderState}
                             onChange={setEditTenderState}
                             accounts={paymentAccounts}
                             totalAmount={editPaymentTotal}
                         />
-                        <div className="grid grid-cols-2 gap-3">
-                            <label className="block space-y-1 text-sm font-semibold text-slate-900 dark:text-white">System receipt / ref
-                                <Input value={editReceipt} onChange={event => setEditReceipt(event.target.value)} />
-                            </label>
-                            <label className="block space-y-1 text-sm font-semibold text-slate-900 dark:text-white">Fee Receipt Book #
-                                <Input value={editWrittenReceipt} onChange={event => setEditWrittenReceipt(event.target.value)} placeholder="e.g. Sep 2026 - 8535/160" />
-                            </label>
-                        </div>
+                        <label className="block space-y-1 text-sm font-semibold text-slate-900 dark:text-white">System receipt / ref
+                            <Input value={editReceipt} onChange={event => setEditReceipt(event.target.value)} />
+                        </label>
                         <label className="block space-y-1 text-sm font-semibold text-slate-900 dark:text-white">Notes
                             <Textarea value={editNotes} onChange={event => setEditNotes(event.target.value)} />
                         </label>

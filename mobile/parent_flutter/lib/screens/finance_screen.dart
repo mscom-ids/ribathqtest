@@ -298,8 +298,8 @@ class _FinanceScreenState extends State<FinanceScreen> {
                                               : summary.lastPayment!.method!.toUpperCase(),
                                         if (summary.lastPayment!.receiptNumber != null)
                                           '#${summary.lastPayment!.receiptNumber}',
-                                        if (summary.lastPayment!.writtenReceiptNumber != null)
-                                          'Book #${summary.lastPayment!.writtenReceiptNumber}',
+                                        if (summary.lastPayment!.formattedFeeReceiptLabel != null)
+                                          summary.lastPayment!.formattedFeeReceiptLabel!,
                                       ].join(' • '),
                                       style: const TextStyle(
                                         fontSize: 11.5,
@@ -676,13 +676,13 @@ class _FinanceScreenState extends State<FinanceScreen> {
                       ),
                     ),
                     if (payment.receiptNumber != null ||
-                        payment.writtenReceiptNumber != null)
+                        payment.formattedFeeReceiptLabel != null)
                       Text(
                         [
                           if (payment.receiptNumber != null)
                             'Receipt #${payment.receiptNumber}',
-                          if (payment.writtenReceiptNumber != null)
-                            'Book #${payment.writtenReceiptNumber}',
+                          if (payment.formattedFeeReceiptLabel != null)
+                            payment.formattedFeeReceiptLabel!,
                         ].join(' • '),
                         style: const TextStyle(
                           fontSize: 11.5,
@@ -746,8 +746,8 @@ class _FinanceScreenState extends State<FinanceScreen> {
     final receiptText = [
       'RIBATHUL QURAN — FEE RECEIPT',
       if (payment.receiptNumber != null) 'Receipt No: ${payment.receiptNumber}',
-      if (payment.writtenReceiptNumber != null)
-        'Fee Book No: ${payment.writtenReceiptNumber}',
+      if (payment.formattedFeeReceiptLabel != null)
+        payment.formattedFeeReceiptLabel!,
       'Student: $studentName ($admNo)',
       'Date: ${_fmtDate(payment.date)}',
       'Amount Paid: ${_fmtInr(payment.amount)}',
@@ -834,10 +834,13 @@ class _FinanceScreenState extends State<FinanceScreen> {
                         'Receipt No',
                         payment.receiptNumber ?? payment.id,
                       ),
-                      if (payment.writtenReceiptNumber != null)
+                      if (payment.formattedFeeReceiptLabel != null)
                         _ReceiptLine(
-                          'Fee Book #',
-                          payment.writtenReceiptNumber!,
+                          'Fee Receipt & Book',
+                          payment.feeReceiptNumber != null &&
+                                  payment.feeReceiptBookNumber != null
+                              ? '#${payment.feeReceiptNumber} (Book #${payment.feeReceiptBookNumber})'
+                              : (payment.writtenReceiptNumber ?? ''),
                         ),
                       _ReceiptLine('Date', _fmtDate(payment.date)),
                       _ReceiptLine('Method', methodLabel),

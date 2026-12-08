@@ -505,7 +505,9 @@ async function getParentFinanceSummary(studentId: string) {
                             'date', fp.date,
                             'method', fp.method,
                             'receipt_number', fp.receipt_number,
-                            'written_receipt_number', fp.written_receipt_number
+                            'written_receipt_number', fp.written_receipt_number,
+                            'fee_receipt_number', fp.fee_receipt_number,
+                            'fee_receipt_book_number', fp.fee_receipt_book_number
                          )
                          FROM finance_payments fp
                          WHERE fp.student_id = $1 AND fp.status = 'posted'
@@ -561,7 +563,9 @@ async function getParentFinanceDetail(studentId: string) {
             db.query(
                 `SELECT p.id, p.amount, p.allocated_amount, p.unapplied_amount,
                         COALESCE(p.refunded_amount, 0) AS refunded_amount,
-                        p.method, p.receipt_number, p.written_receipt_number, p.date::text AS date,
+                        p.method, p.receipt_number, p.written_receipt_number,
+                        p.fee_receipt_number, p.fee_receipt_book_number,
+                        p.date::text AS date,
                         CASE
                           WHEN p.notes IS NOT NULL AND p.notes LIKE 'Imported legacy payment%' THEN NULL
                           ELSE p.notes
@@ -643,6 +647,8 @@ async function getParentFinanceDetail(studentId: string) {
                 unapplied_amount: Number(p.unapplied_amount || 0),
                 refunded_amount: Number(p.refunded_amount || 0),
                 written_receipt_number: p.written_receipt_number || null,
+                fee_receipt_number: p.fee_receipt_number != null ? Number(p.fee_receipt_number) : null,
+                fee_receipt_book_number: p.fee_receipt_book_number != null ? Number(p.fee_receipt_book_number) : null,
                 splits: Array.isArray(p.splits)
                     ? p.splits.map((sp: any) => ({
                         ...sp,

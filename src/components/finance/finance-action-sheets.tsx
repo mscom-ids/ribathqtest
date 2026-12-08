@@ -39,6 +39,7 @@ import {
     allocateOldestFirst,
     buildWhatsAppFinanceUrl,
     currentMonthValue,
+    formatFeeReceiptLabel,
     formatPaymentTenders,
     money,
     printFinanceReceipt,
@@ -50,6 +51,7 @@ import {
 import {
     buildPaymentTenderPayload,
     createDefaultTenderState,
+    FeeReceiptBookFields,
     isPaymentTenderValid,
     PaymentTenderPicker,
     type PaymentTenderState,
@@ -1161,7 +1163,7 @@ export function CollectPaymentSheet({
                 ...tenderPayload,
                 date: paymentDate,
                 reference_number: reference.trim() || undefined,
-                written_receipt_number: writtenReceipt.trim() || undefined,
+                fee_receipt_number: writtenReceipt.trim() || undefined,
                 notes: notes.trim() || undefined,
                 allow_unapplied: allowUnapplied || undefined,
                 allocations: allocationEntries.map(({ obligationId, amount: allocationAmount }) => ({
@@ -1208,7 +1210,7 @@ export function CollectPaymentSheet({
                                 <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-600 dark:text-emerald-400" />
                                 <p className="mt-2 text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
                                     Receipt {recordedReceipt.payment.receipt_number || "Issued"}
-                                    {recordedReceipt.payment.written_receipt_number ? ` · Book ${recordedReceipt.payment.written_receipt_number}` : ""}
+                                    {formatFeeReceiptLabel(recordedReceipt.payment) ? ` · ${formatFeeReceiptLabel(recordedReceipt.payment)}` : ""}
                                 </p>
                                 <p className="mt-1 text-3xl font-black text-slate-950 dark:text-white">
                                     {money(recordedReceipt.payment.amount)}
@@ -1273,7 +1275,7 @@ export function CollectPaymentSheet({
                                         totalDue: summaryValue(recordedReceipt.account.summary, "total_due", "outstanding"),
                                         overdue: summaryValue(recordedReceipt.account.summary, "overdue"),
                                         lastReceiptNumber: recordedReceipt.payment.receipt_number,
-                                        writtenReceiptNumber: recordedReceipt.payment.written_receipt_number,
+                                        writtenReceiptNumber: formatFeeReceiptLabel(recordedReceipt.payment) || recordedReceipt.payment.written_receipt_number,
                                         lastPaidAmount: Number(recordedReceipt.payment.amount),
                                         accounts,
                                     })}
@@ -1323,46 +1325,21 @@ export function CollectPaymentSheet({
                                 </div>
                             </div>
 
+                            <FeeReceiptBookFields
+                                value={writtenReceipt}
+                                onChange={setWrittenReceipt}
+                                qualifies={receiptPeriodSummary.qualifies}
+                                periodLabel={receiptPeriodSummary.periodLabel}
+                                includesAdFee={receiptPeriodSummary.includesAdFee}
+                                idPrefix="collect-payment"
+                            />
+
                             <PaymentTenderPicker
                                 value={tenderState}
                                 onChange={setTenderState}
                                 accounts={accounts}
                                 totalAmount={paymentAmount}
                             />
-
-                            <div className={`space-y-2 rounded-2xl border p-3.5 transition ${
-                                receiptPeriodSummary.qualifies
-                                    ? "border-amber-200 bg-amber-50/60 dark:border-amber-900/50 dark:bg-amber-950/20"
-                                    : "border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950"
-                            }`}>
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <Label htmlFor="payment-written-receipt" className="text-xs font-bold uppercase tracking-wide text-slate-700 dark:text-slate-200">
-                                        Fee Receipt Book # (Monthly & Ad.Fee)
-                                    </Label>
-                                    {receiptPeriodSummary.qualifies && receiptPeriodSummary.suggestedPrefix && !writtenReceipt.trim() && (
-                                        <Button
-                                            type="button"
-                                            size="xs"
-                                            variant="outline"
-                                            className="h-6 border-amber-300 bg-white px-2 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-slate-900 dark:text-amber-200"
-                                            onClick={() => setWrittenReceipt(receiptPeriodSummary.suggestedPrefix)}
-                                        >
-                                            Prefill &quot;{receiptPeriodSummary.suggestedPrefix}&quot;
-                                        </Button>
-                                    )}
-                                </div>
-                                <Input
-                                    id="payment-written-receipt"
-                                    value={writtenReceipt}
-                                    onChange={event => setWrittenReceipt(event.target.value)}
-                                    placeholder={receiptPeriodSummary.suggestedPrefix ? `e.g. ${receiptPeriodSummary.suggestedPrefix}8535/160` : "e.g. Sep 2026 - 8535/160 or 66838/123"}
-                                />
-                                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                    {receiptPeriodSummary.qualifies
-                                        ? `Written receipt covers ${receiptPeriodSummary.periodLabel || "Monthly / Ad.Fee"}${receiptPeriodSummary.includesAdFee ? " (incl. Ad.Fee)" : ""} — format ReceiptNo/BookNo.`
-                                        : "Optional book reference used only when payment includes Monthly Fee or Admission Fee."}
-                                </p>
-                            </div>
 
                             <div className="grid gap-4 sm:grid-cols-2">
                                 <div className="space-y-2">

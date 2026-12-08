@@ -222,7 +222,9 @@ void main() {
           'unapplied_amount': 0,
           'method': 'split',
           'receipt_number': 'RQ-2612-0009',
-          'written_receipt_number': 'Jun 26 - Oct 26 - 1234/152',
+          'written_receipt_number': '6801/137',
+          'fee_receipt_number': 6801,
+          'fee_receipt_book_number': 137,
           'date': '2026-12-02',
           'splits': [
             {'id': 's1', 'method': 'bank', 'account_name': 'Trust Bank', 'amount': 50000},
@@ -326,7 +328,7 @@ void main() {
     await tester.tap(find.text('Receipts (2)'));
     await tester.pumpAndSettle();
     expect(find.text('Receipt #RCPT-2026-11'), findsOneWidget);
-    expect(find.textContaining('Book #Jun 26 - Oct 26 - 1234/152'), findsOneWidget);
+    expect(find.textContaining('Fee Receipt #6801 • Book #137'), findsOneWidget);
     expect(find.textContaining('Trust Bank'), findsOneWidget);
 
     // 4. DisciplineScreen renders shared incident + Acknowledge button

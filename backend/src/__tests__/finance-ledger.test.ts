@@ -16,7 +16,7 @@ import {
     replacePayment,
     workspace,
 } from '../modules/finance/finance.service';
-import { resolvePaymentTenders } from '../modules/finance/finance.validation';
+import { resolvePaymentTenders, resolveWrittenFeeReceipt } from '../modules/finance/finance.validation';
 import { publishMonthlyFees } from '../modules/finance/finance.billing';
 import type { FinanceActor, FinancePermission } from '../modules/finance/finance.types';
 
@@ -466,7 +466,9 @@ async function runSplitTendersAndBookReceiptTests() {
                 payment_account_id: params[5],
                 receipt_number: params[6] || `RQ-2612-000${insertedPayments.length}`,
                 written_receipt_number: params[7],
-                date: params[8],
+                fee_receipt_number: params[8],
+                fee_receipt_book_number: params[9],
+                date: params[10],
                 status: 'posted',
             };
             return { rows: [row], rowCount: 1 } as any;
@@ -498,7 +500,9 @@ async function runSplitTendersAndBookReceiptTests() {
                     allocation_status: 'strict',
                     refunded_amount: '0.00',
                     receipt_number: 'RQ-2612-0001',
-                    written_receipt_number: 'Jun 26 - Oct 26 - 1234/152',
+                    written_receipt_number: '6801/137',
+                    fee_receipt_number: 6801,
+                    fee_receipt_book_number: 137,
                 }],
                 rowCount: 1,
             } as any;
@@ -516,11 +520,35 @@ async function runSplitTendersAndBookReceiptTests() {
         db.query = mockRouter as any;
         db.getClient = (async () => ({ query: mockRouter, release() {} })) as any;
 
+        // 1b. resolveWrittenFeeReceipt enforces numbers-only receipt & computes book ceil(n/50)
+        assert.deepEqual(resolveWrittenFeeReceipt({ fee_receipt_number: '6801' }), {
+            feeReceiptNumber: 6801,
+            feeReceiptBookNumber: 137,
+            writtenReceiptNumber: '6801/137',
+            provided: true,
+        });
+        assert.deepEqual(resolveWrittenFeeReceipt({ fee_receipt_number: '6851' }), {
+            feeReceiptNumber: 6851,
+            feeReceiptBookNumber: 138,
+            writtenReceiptNumber: '6851/138',
+            provided: true,
+        });
+        assert.deepEqual(resolveWrittenFeeReceipt({ written_receipt_number: '7532/151' }), {
+            feeReceiptNumber: 7532,
+            feeReceiptBookNumber: 151,
+            writtenReceiptNumber: '7532/151',
+            provided: true,
+        });
+        assert.throws(
+            () => resolveWrittenFeeReceipt({ fee_receipt_number: 'Sep-6801' }),
+            /must contain numbers only/i,
+        );
+
         const rec = await recordPayment(managerActor, {
             student_id: 'R292',
             amount: '80400',
             method: 'split',
-            written_receipt_number: 'Jun 26 - Oct 26 - 1234/152',
+            fee_receipt_number: '6801',
             splits: [
                 { method: 'bank', payment_account_id: accA, amount: '50000', reference_number: 'UTR-A' },
                 { method: 'upi', payment_account_id: accB, amount: '30400', reference_number: 'UTR-B' },
@@ -529,7 +557,9 @@ async function runSplitTendersAndBookReceiptTests() {
             idempotency_key: 'split-test-1',
         });
         assert.equal(rec.payment.method, 'split');
-        assert.equal(rec.payment.written_receipt_number, 'Jun 26 - Oct 26 - 1234/152');
+        assert.equal(rec.payment.written_receipt_number, '6801/137');
+        assert.equal(rec.payment.fee_receipt_number, 6801);
+        assert.equal(rec.payment.fee_receipt_book_number, 137);
         assert.equal(insertedSplits.length, 2);
         assert.equal(rec.payment.splits.length, 2);
 
@@ -547,7 +577,9 @@ async function runSplitTendersAndBookReceiptTests() {
             idempotency_key: 'split-edit-1',
         });
         assert.equal(rep.payment.method, 'split');
-        assert.equal(rep.payment.written_receipt_number, 'Jun 26 - Oct 26 - 1234/152');
+        assert.equal(rep.payment.written_receipt_number, '6801/137');
+        assert.equal(rep.payment.fee_receipt_number, 6801);
+        assert.equal(rep.payment.fee_receipt_book_number, 137);
         assert.equal(insertedSplits.length, 2);
     } finally {
         db.query = originalQuery;

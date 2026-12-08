@@ -226,6 +226,8 @@ type ParentFinanceSummary = {
         method: string
         receipt_number?: string | null
         written_receipt_number?: string | null
+        fee_receipt_number?: number | string | null
+        fee_receipt_book_number?: number | string | null
     } | null
 }
 
@@ -253,6 +255,8 @@ type ParentFinancePayment = {
     method: string
     receipt_number?: string | null
     written_receipt_number?: string | null
+    fee_receipt_number?: number | string | null
+    fee_receipt_book_number?: number | string | null
     date?: string | null
     notes?: string | null
     account_name?: string | null
@@ -1605,8 +1609,12 @@ function FinancePanel({ finance }: { finance: ParentFinanceDetail }) {
                                     <p className="text-xs text-slate-500">
                                         {formatDate(payment.date)}{payment.account_name ? ` · ${payment.account_name}` : ""}
                                     </p>
-                                    {payment.written_receipt_number && (
-                                        <p className="mt-0.5 text-xs font-semibold text-amber-800">Fee Receipt Book: {payment.written_receipt_number}</p>
+                                    {(payment.fee_receipt_number || payment.written_receipt_number) && (
+                                        <p className="mt-0.5 text-xs font-semibold text-amber-800">
+                                            {payment.fee_receipt_number && payment.fee_receipt_book_number
+                                                ? `Fee Receipt #${payment.fee_receipt_number} · Book #${payment.fee_receipt_book_number}`
+                                                : `Fee Receipt Book: ${payment.written_receipt_number}`}
+                                        </p>
                                     )}
                                     {Boolean(payment.splits?.length) && (
                                         <div className="mt-1 flex flex-wrap gap-1.5">

@@ -89,6 +89,53 @@ export function paymentMethod(input: unknown) {
     return value;
 }
 
+export const FEE_RECEIPT_PER_BOOK = 50;
+
+export function calculateFeeReceiptBook(receiptNumber: number) {
+    return Math.ceil(receiptNumber / FEE_RECEIPT_PER_BOOK);
+}
+
+export type ResolvedWrittenFeeReceipt = {
+    feeReceiptNumber: number | null;
+    feeReceiptBookNumber: number | null;
+    writtenReceiptNumber: string | null;
+    provided: boolean;
+};
+
+export function resolveWrittenFeeReceipt(body: any): ResolvedWrittenFeeReceipt {
+    const provided = body != null && ('fee_receipt_number' in body || 'written_receipt_number' in body);
+    const rawPrimary = body?.fee_receipt_number ?? body?.written_receipt_number;
+    if (rawPrimary === undefined || rawPrimary === null || String(rawPrimary).trim() === '') {
+        return {
+            feeReceiptNumber: null,
+            feeReceiptBookNumber: null,
+            writtenReceiptNumber: null,
+            provided,
+        };
+    }
+
+    const raw = String(rawPrimary).trim();
+    const pairMatch = raw.match(/^([0-9]+)\s*\/\s*([0-9]+)$/);
+    const digitsSource = pairMatch ? pairMatch[1] : raw;
+    if (!/^[0-9]+$/.test(digitsSource)) {
+        throw new FinanceError(400, 'Fee receipt number must contain numbers only (e.g. 6801).', 'VALIDATION_ERROR');
+    }
+    if (digitsSource.length > 12) {
+        throw new FinanceError(400, 'Fee receipt number is too long.', 'VALIDATION_ERROR');
+    }
+    const feeReceiptNumber = Number(digitsSource);
+    if (!Number.isSafeInteger(feeReceiptNumber) || feeReceiptNumber < 1) {
+        throw new FinanceError(400, 'Fee receipt number must be greater than 0.', 'VALIDATION_ERROR');
+    }
+    const feeReceiptBookNumber = calculateFeeReceiptBook(feeReceiptNumber);
+    return {
+        feeReceiptNumber,
+        feeReceiptBookNumber,
+        writtenReceiptNumber: `${feeReceiptNumber}/${feeReceiptBookNumber}`,
+        provided,
+    };
+}
+
 export function resolvePaymentTenders(body: any, totalPaise: number): ResolvedPaymentTenders {
     const rawSplits = body?.splits;
     if (rawSplits !== undefined && rawSplits !== null) {

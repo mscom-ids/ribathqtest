@@ -1,7 +1,7 @@
 name: ribath_parent
 description: Cache-first offline-ready Flutter Parent Portal for Ribathul Quran with FCM push notifications.
 publish_to: "none"
-version: 1.0.5+6
+version: 1.0.6+7
 
 environment:
   sdk: ">=3.3.0 <4.0.0"

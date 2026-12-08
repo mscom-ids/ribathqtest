@@ -245,6 +245,8 @@ export type FinancePayment = {
     account_name?: string | null
     receipt_number?: string | null
     written_receipt_number?: string | null
+    fee_receipt_number?: number | string | null
+    fee_receipt_book_number?: number | string | null
     reference_number?: string | null
     notes?: string | null
     date?: string
@@ -343,6 +345,8 @@ export type FinanceReportResponse = {
             standard?: string | null
             reference?: string | null
             written_receipt_number?: string | null
+            fee_receipt_number?: number | string | null
+            fee_receipt_book_number?: number | string | null
             description?: string | null
             method_or_category?: string | null
             amount: number | string
@@ -422,6 +426,7 @@ export type RecordPaymentInput = {
     reference_number?: string
     receipt_number?: string
     written_receipt_number?: string
+    fee_receipt_number?: string
     splits?: RecordPaymentSplitInput[]
     date?: string
     notes?: string

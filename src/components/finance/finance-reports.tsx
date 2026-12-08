@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { financeApi, financeErrorMessage, type FinanceReportResponse } from "@/lib/finance-api"
-import { downloadFinanceCsv, money, shortDate, todayValue } from "./finance-utils"
+import { downloadFinanceCsv, formatFeeReceiptLabel, money, shortDate, todayValue } from "./finance-utils"
 
 function firstDayOfMonth(dateStr: string) {
     return `${dateStr.slice(0, 7)}-01`
@@ -78,6 +78,8 @@ export function FinanceReportsPanel({
             item.student_id,
             item.reference,
             item.written_receipt_number,
+            item.fee_receipt_number != null ? String(item.fee_receipt_number) : "",
+            item.fee_receipt_book_number != null ? String(item.fee_receipt_book_number) : "",
             item.description,
             item.method_or_category,
             item.actor_name,
@@ -103,12 +105,13 @@ export function FinanceReportsPanel({
         if (!filteredTransactions.length) return
         downloadFinanceCsv(
             `finance-report-${fromDate}-to-${toDate}`,
-            ["Date", "Type", "Reference", "Fee Book Receipt", "Adm No", "Student", "Standard", "Category / Method", "Description", "Amount", "Allocated / Paid", "Remaining / Unapplied", "Recorded By"],
+            ["Date", "Type", "Reference", "Fee Receipt #", "Receipt Book #", "Adm No", "Student", "Standard", "Category / Method", "Description", "Amount", "Allocated / Paid", "Remaining / Unapplied", "Recorded By"],
             filteredTransactions.map(row => [
                 row.entry_date,
                 row.entry_type,
                 row.reference || "",
-                row.written_receipt_number || "",
+                row.fee_receipt_number != null ? String(row.fee_receipt_number) : "",
+                row.fee_receipt_book_number != null ? String(row.fee_receipt_book_number) : (row.written_receipt_number || ""),
                 row.student_id,
                 row.student_name,
                 row.standard || "",
@@ -289,7 +292,11 @@ export function FinanceReportsPanel({
                                                     {row.method_or_category || row.entry_type}
                                                 </Badge>
                                                 {row.reference && <p className="mt-1 text-xs text-slate-500">{row.reference}</p>}
-                                                {row.written_receipt_number && <p className="mt-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">Book #{row.written_receipt_number}</p>}
+                                                {formatFeeReceiptLabel(row) && (
+                                                    <p className="mt-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                                                        {formatFeeReceiptLabel(row)}
+                                                    </p>
+                                                )}
                                             </td>
                                             <td className="max-w-xs truncate px-4 py-3 text-xs text-slate-600 dark:text-slate-300">
                                                 {row.description || "—"}{row.actor_name ? ` · ${row.actor_name}` : ""}

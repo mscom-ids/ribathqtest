@@ -1117,12 +1117,31 @@ class LeavesSectionData {
   }
 }
 
+String? _formatFeeReceiptLabel(
+  int? receiptNo,
+  int? bookNo,
+  String? legacyWritten,
+) {
+  if (receiptNo != null && bookNo != null) {
+    return 'Fee Receipt #$receiptNo • Book #$bookNo';
+  }
+  final raw = legacyWritten?.trim();
+  if (raw == null || raw.isEmpty) return null;
+  final match = RegExp(r'^([0-9]+)\s*/\s*([0-9]+)$').firstMatch(raw);
+  if (match != null) {
+    return 'Fee Receipt #${match.group(1)} • Book #${match.group(2)}';
+  }
+  return 'Book #$raw';
+}
+
 class FinanceLastPayment {
   final double amount;
   final String? date;
   final String? method;
   final String? receiptNumber;
   final String? writtenReceiptNumber;
+  final int? feeReceiptNumber;
+  final int? feeReceiptBookNumber;
 
   const FinanceLastPayment({
     required this.amount,
@@ -1130,7 +1149,15 @@ class FinanceLastPayment {
     this.method,
     this.receiptNumber,
     this.writtenReceiptNumber,
+    this.feeReceiptNumber,
+    this.feeReceiptBookNumber,
   });
+
+  String? get formattedFeeReceiptLabel => _formatFeeReceiptLabel(
+        feeReceiptNumber,
+        feeReceiptBookNumber,
+        writtenReceiptNumber,
+      );
 
   factory FinanceLastPayment.fromJson(Map<String, dynamic> json) {
     return FinanceLastPayment(
@@ -1139,6 +1166,8 @@ class FinanceLastPayment {
       method: _cleanString(json['method']),
       receiptNumber: _cleanString(json['receipt_number']),
       writtenReceiptNumber: _cleanString(json['written_receipt_number']),
+      feeReceiptNumber: _asInt(json['fee_receipt_number']),
+      feeReceiptBookNumber: _asInt(json['fee_receipt_book_number']),
     );
   }
 }
@@ -1282,6 +1311,8 @@ class FinancePaymentItem {
   final String method;
   final String? receiptNumber;
   final String? writtenReceiptNumber;
+  final int? feeReceiptNumber;
+  final int? feeReceiptBookNumber;
   final String? date;
   final String? notes;
   final String? accountName;
@@ -1297,12 +1328,20 @@ class FinancePaymentItem {
     required this.method,
     this.receiptNumber,
     this.writtenReceiptNumber,
+    this.feeReceiptNumber,
+    this.feeReceiptBookNumber,
     this.date,
     this.notes,
     this.accountName,
     this.splits = const [],
     this.allocations = const [],
   });
+
+  String? get formattedFeeReceiptLabel => _formatFeeReceiptLabel(
+        feeReceiptNumber,
+        feeReceiptBookNumber,
+        writtenReceiptNumber,
+      );
 
   factory FinancePaymentItem.fromJson(Map<String, dynamic> json) {
     final allocRaw = (json['allocations'] as List<dynamic>?) ?? const [];
@@ -1316,6 +1355,8 @@ class FinancePaymentItem {
       method: (_cleanString(json['method']) ?? 'cash').toLowerCase(),
       receiptNumber: _cleanString(json['receipt_number']),
       writtenReceiptNumber: _cleanString(json['written_receipt_number']),
+      feeReceiptNumber: _asInt(json['fee_receipt_number']),
+      feeReceiptBookNumber: _asInt(json['fee_receipt_book_number']),
       date: _cleanString(json['date']),
       notes: _cleanString(json['notes']),
       accountName: _cleanString(json['account_name']),

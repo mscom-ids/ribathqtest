@@ -27,6 +27,7 @@ import {
     requiredText,
     requiredUuid,
     resolvePaymentTenders,
+    resolveWrittenFeeReceipt,
     ResolvedPaymentSplit,
     ResolvedPaymentTenders,
     studentScope,
@@ -266,7 +267,8 @@ export async function getStudentAccount(actor: FinanceActor, studentIdInput: unk
             `SELECT p.id, p.amount, p.allocated_amount, p.unapplied_amount, p.refunded_amount,
                     p.method, p.method AS payment_method,
                     p.payment_account_id, pa.account_holder AS account_name,
-                    p.receipt_number, p.written_receipt_number, p.notes, p.date, p.status, p.allocation_status, p.created_at,
+                    p.receipt_number, p.written_receipt_number, p.fee_receipt_number, p.fee_receipt_book_number,
+                    p.notes, p.date, p.status, p.allocation_status, p.created_at,
                     COALESCE(
                         (
                             SELECT json_agg(
@@ -649,7 +651,7 @@ export async function recordPayment(actor: FinanceActor, body: any) {
         'Receipt number',
         120,
     );
-    const writtenReceiptNumber = optionalText(body?.written_receipt_number || body?.fee_receipt_number, 'Written receipt number', 240);
+    const feeReceipt = resolveWrittenFeeReceipt(body);
     const paymentDate = body?.date ? date(body.date, 'Payment date') : currentDate();
     const notes = optionalText(body?.notes, 'Notes', 1000);
     const key = idempotencyKey(body?.idempotency_key);
@@ -669,11 +671,23 @@ export async function recordPayment(actor: FinanceActor, body: any) {
                     AND ($6::text IS NULL OR receipt_number IS NOT DISTINCT FROM $6::text)
                     AND date = $7::date
                     AND notes IS NOT DISTINCT FROM $8::text
-                    AND written_receipt_number IS NOT DISTINCT FROM $9::text AS same_request
+                    AND written_receipt_number IS NOT DISTINCT FROM $9::text
+                    AND fee_receipt_number IS NOT DISTINCT FROM $10::bigint AS same_request
              FROM finance_payments
              WHERE idempotency_key = $1
              LIMIT 1`,
-            [key, studentId, parsedAmount.value, tenders.method, tenders.paymentAccountId, receiptNumber, paymentDate, notes, writtenReceiptNumber],
+            [
+                key,
+                studentId,
+                parsedAmount.value,
+                tenders.method,
+                tenders.paymentAccountId,
+                receiptNumber,
+                paymentDate,
+                notes,
+                feeReceipt.writtenReceiptNumber,
+                feeReceipt.feeReceiptNumber,
+            ],
         );
         if (duplicate.rows[0]) {
             const row = duplicate.rows[0];
@@ -712,10 +726,12 @@ export async function recordPayment(actor: FinanceActor, body: any) {
             const paymentResult = await client.query(
                 `INSERT INTO finance_payments
                     (student_id, amount, allocated_amount, unapplied_amount, allocation_status,
-                     method, payment_account_id, receipt_number, written_receipt_number, date, notes, status, idempotency_key, recorded_by)
+                     method, payment_account_id, receipt_number, written_receipt_number,
+                     fee_receipt_number, fee_receipt_book_number,
+                     date, notes, status, idempotency_key, recorded_by)
                  VALUES ($1, $2, $3, $4,
                          'strict',
-                         $5, $6, $7, $8, $9, $10, 'posted', $11, $12)
+                         $5, $6, $7, $8, $9, $10, $11, $12, 'posted', $13, $14)
                  RETURNING *`,
                 [
                     studentId,
@@ -725,7 +741,9 @@ export async function recordPayment(actor: FinanceActor, body: any) {
                     tenders.method,
                     tenders.paymentAccountId,
                     receiptNumber,
-                    writtenReceiptNumber,
+                    feeReceipt.writtenReceiptNumber,
+                    feeReceipt.feeReceiptNumber,
+                    feeReceipt.feeReceiptBookNumber,
                     paymentDate,
                     notes,
                     key,
@@ -765,7 +783,9 @@ export async function recordPayment(actor: FinanceActor, body: any) {
                     method: tenders.method,
                     payment_account_id: tenders.paymentAccountId,
                     receipt_number: finalReceipt,
-                    written_receipt_number: writtenReceiptNumber,
+                    written_receipt_number: feeReceipt.writtenReceiptNumber,
+                    fee_receipt_number: feeReceipt.feeReceiptNumber,
+                    fee_receipt_book_number: feeReceipt.feeReceiptBookNumber,
                     splits: tenders.splits.map(s => ({
                         method: s.method,
                         payment_account_id: s.payment_account_id,
@@ -781,7 +801,7 @@ export async function recordPayment(actor: FinanceActor, body: any) {
             void notifyParentsFinanceUpdate({
                 studentId,
                 title: 'Payment Received',
-                body: `₹${parsedAmount.value} recorded via ${tenders.method.toUpperCase()}${finalReceipt ? ` (Receipt ${finalReceipt})` : ''}${writtenReceiptNumber ? ` · Book ${writtenReceiptNumber}` : ''}.`,
+                body: `₹${parsedAmount.value} recorded via ${tenders.method.toUpperCase()}${finalReceipt ? ` (Receipt ${finalReceipt})` : ''}${feeReceipt.feeReceiptNumber ? ` · Fee Receipt #${feeReceipt.feeReceiptNumber} · Book #${feeReceipt.feeReceiptBookNumber}` : ''}.`,
             }).catch(() => {});
             paymentOutcome = { payment: { ...payment, splits: splitRows }, duplicate: false };
         }
@@ -1124,10 +1144,7 @@ export async function replacePayment(actor: FinanceActor, paymentIdInput: unknow
     const amount = money(body?.amount, 'Payment amount');
     const tenders = resolvePaymentTenders(body, amount.paise);
     const receipt = optionalText(body?.receipt_number, 'Receipt number', 120);
-    const hasWrittenReceiptField = body != null && ('written_receipt_number' in body || 'fee_receipt_number' in body);
-    const requestedWrittenReceipt = hasWrittenReceiptField
-        ? optionalText(body?.written_receipt_number ?? body?.fee_receipt_number, 'Written receipt number', 240)
-        : undefined;
+    const feeReceipt = resolveWrittenFeeReceipt(body);
     const paymentDate = date(body?.date, 'Payment date');
     const notes = optionalText(body?.notes, 'Notes', 1000);
     const key = idempotencyKey(body?.idempotency_key);
@@ -1141,11 +1158,21 @@ export async function replacePayment(actor: FinanceActor, paymentIdInput: unknow
                     AND method = $3
                     AND payment_account_id IS NOT DISTINCT FROM $4::uuid
                     AND date = $5::date
-                    AND ($6::boolean = false OR written_receipt_number IS NOT DISTINCT FROM $7::text) AS same_request
+                    AND ($6::boolean = false OR written_receipt_number IS NOT DISTINCT FROM $7::text)
+                    AND ($6::boolean = false OR fee_receipt_number IS NOT DISTINCT FROM $8::bigint) AS same_request
              FROM finance_payments
              WHERE idempotency_key = $1
              LIMIT 1`,
-            [key, amount.value, tenders.method, tenders.paymentAccountId, paymentDate, hasWrittenReceiptField, requestedWrittenReceipt ?? null],
+            [
+                key,
+                amount.value,
+                tenders.method,
+                tenders.paymentAccountId,
+                paymentDate,
+                feeReceipt.provided,
+                feeReceipt.writtenReceiptNumber,
+                feeReceipt.feeReceiptNumber,
+            ],
         );
         if (duplicate.rows[0]) {
             const dupRow = duplicate.rows[0];
@@ -1199,14 +1226,38 @@ export async function replacePayment(actor: FinanceActor, paymentIdInput: unknow
         )).rows;
         const allocation = manualAllocation(body?.allocations, obligations, amount.paise, allowUnapplied);
         const effectiveReceipt = receipt ?? original.receipt_number ?? null;
-        const effectiveWrittenReceipt = hasWrittenReceiptField ? (requestedWrittenReceipt ?? null) : (original.written_receipt_number ?? null);
+        const effectiveWrittenReceipt = feeReceipt.provided
+            ? feeReceipt.writtenReceiptNumber
+            : (original.written_receipt_number ?? null);
+        const effectiveFeeReceiptNo = feeReceipt.provided
+            ? feeReceipt.feeReceiptNumber
+            : (original.fee_receipt_number ?? null);
+        const effectiveFeeReceiptBookNo = feeReceipt.provided
+            ? feeReceipt.feeReceiptBookNumber
+            : (original.fee_receipt_book_number ?? null);
         const replacement = (await client.query(
             `INSERT INTO finance_payments
                 (student_id, amount, allocated_amount, unapplied_amount, allocation_status,
-                 method, payment_account_id, receipt_number, written_receipt_number, date, notes, status, idempotency_key, recorded_by)
-             VALUES ($1, $2, $3, $4, 'strict', $5, $6, $7, $8, $9, $10, 'posted', $11, $12) RETURNING *`,
-            [original.student_id, amount.value, allocation.allocated, allocation.unapplied,
-                tenders.method, tenders.paymentAccountId, effectiveReceipt, effectiveWrittenReceipt, paymentDate, notes, key, actor.staffId],
+                 method, payment_account_id, receipt_number, written_receipt_number,
+                 fee_receipt_number, fee_receipt_book_number,
+                 date, notes, status, idempotency_key, recorded_by)
+             VALUES ($1, $2, $3, $4, 'strict', $5, $6, $7, $8, $9, $10, $11, $12, 'posted', $13, $14) RETURNING *`,
+            [
+                original.student_id,
+                amount.value,
+                allocation.allocated,
+                allocation.unapplied,
+                tenders.method,
+                tenders.paymentAccountId,
+                effectiveReceipt,
+                effectiveWrittenReceipt,
+                effectiveFeeReceiptNo,
+                effectiveFeeReceiptBookNo,
+                paymentDate,
+                notes,
+                key,
+                actor.staffId,
+            ],
         )).rows[0];
         const splitRows = await insertPaymentSplits(client, replacement.id, tenders.splits);
         for (const item of allocation.allocations) {
@@ -1225,6 +1276,8 @@ export async function replacePayment(actor: FinanceActor, paymentIdInput: unknow
                 allocated_amount: allocation.allocated, unapplied_amount: allocation.unapplied,
                 method: tenders.method, payment_account_id: tenders.paymentAccountId,
                 written_receipt_number: effectiveWrittenReceipt,
+                fee_receipt_number: effectiveFeeReceiptNo,
+                fee_receipt_book_number: effectiveFeeReceiptBookNo,
                 splits: tenders.splits.map(s => ({
                     method: s.method,
                     payment_account_id: s.payment_account_id,
@@ -2220,12 +2273,20 @@ export async function workspace(actor: FinanceActor, query: any) {
         `WITH recent AS (
             SELECT p.id, 'payment'::text AS type, p.student_id, s.name AS student_name,
                    CASE
-                     WHEN p.receipt_number IS NOT NULL THEN 'Payment received · ' || p.receipt_number || COALESCE(' · Book ' || p.written_receipt_number, '')
+                     WHEN p.receipt_number IS NOT NULL THEN
+                       'Payment received · ' || p.receipt_number ||
+                       CASE WHEN p.fee_receipt_number IS NOT NULL
+                            THEN ' · Fee Receipt #' || p.fee_receipt_number || ' · Book #' || p.fee_receipt_book_number
+                            ELSE COALESCE(' · Book ' || p.written_receipt_number, '')
+                       END
+                     WHEN p.fee_receipt_number IS NOT NULL THEN 'Payment received · Fee Receipt #' || p.fee_receipt_number || ' · Book #' || p.fee_receipt_book_number
                      WHEN p.written_receipt_number IS NOT NULL THEN 'Payment received · Book ' || p.written_receipt_number
                      ELSE 'Payment received'
                    END AS description,
                    upper(p.method)::text AS category_name,
                    p.written_receipt_number,
+                   p.fee_receipt_number,
+                   p.fee_receipt_book_number,
                    p.amount, p.date, p.created_at, st.name AS recorded_by_name
             FROM finance_payments p
             JOIN students s ON s.adm_no = p.student_id
@@ -2242,7 +2303,8 @@ export async function workspace(actor: FinanceActor, query: any) {
             UNION ALL
 
             SELECT o.id, o.obligation_type::text AS type, o.student_id, s.name AS student_name,
-                   o.description, c.name AS category_name, NULL::text AS written_receipt_number, o.amount, o.due_date AS date,
+                   o.description, c.name AS category_name, NULL::text AS written_receipt_number,
+                   NULL::bigint AS fee_receipt_number, NULL::bigint AS fee_receipt_book_number, o.amount, o.due_date AS date,
                    o.created_at, st.name AS recorded_by_name
             FROM finance_obligations o
             JOIN students s ON s.adm_no = o.student_id
@@ -3198,6 +3260,8 @@ export async function getFinanceReport(actor: FinanceActor, query: any) {
                        COALESCE(p.standard, s.standard) AS standard,
                        COALESCE(target.receipt_number, 'Payment') AS reference,
                        target.written_receipt_number,
+                       target.fee_receipt_number,
+                       target.fee_receipt_book_number,
                        CASE
                          WHEN target.notes IS NOT NULL AND btrim(target.notes) <> '' THEN target.notes
                          WHEN target.method = 'split' THEN COALESCE((
@@ -3230,6 +3294,8 @@ export async function getFinanceReport(actor: FinanceActor, query: any) {
                        COALESCE(p.standard, s.standard) AS standard,
                        COALESCE(target.reference_number, 'Credit Refund') AS reference,
                        NULL::text AS written_receipt_number,
+                       NULL::bigint AS fee_receipt_number,
+                       NULL::bigint AS fee_receipt_book_number,
                        target.reason AS description,
                        upper(target.method) || ' REFUND' AS method_or_category,
                        target.amount, 0::numeric AS allocated_amount, 0::numeric AS unapplied_amount,
@@ -3246,6 +3312,8 @@ export async function getFinanceReport(actor: FinanceActor, query: any) {
                        COALESCE(p.standard, s.standard) AS standard,
                        target.service_month::text AS reference,
                        NULL::text AS written_receipt_number,
+                       NULL::bigint AS fee_receipt_number,
+                       NULL::bigint AS fee_receipt_book_number,
                        target.description,
                        COALESCE(c.name, initcap(replace(target.obligation_type, '_', ' '))) AS method_or_category,
                        target.amount, target.paid_amount AS allocated_amount, target.balance AS unapplied_amount,
