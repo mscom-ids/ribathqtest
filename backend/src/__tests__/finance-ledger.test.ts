@@ -17,6 +17,7 @@ import {
     workspace,
 } from '../modules/finance/finance.service';
 import { resolvePaymentTenders } from '../modules/finance/finance.validation';
+import { publishMonthlyFees } from '../modules/finance/finance.billing';
 import type { FinanceActor, FinancePermission } from '../modules/finance/finance.types';
 
 function permission(
@@ -554,11 +555,66 @@ async function runSplitTendersAndBookReceiptTests() {
     }
 }
 
+async function runMonthlyPublishSqlTest() {
+    const originalQuery = db.query;
+    const originalGetClient = db.getClient;
+    const managerActor: FinanceActor = {
+        userId: '11111111-1111-4111-8111-111111111111',
+        staffId: '11111111-1111-4111-8111-111111111111',
+        role: 'admin',
+        name: 'Admin Test',
+        email: 'admin@test.local',
+        ipAddress: '127.0.0.1',
+    };
+
+    let insertObligationsSql = '';
+    const mockRouter = async (sql: string) => {
+        if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 } as any;
+        if (sql.includes('pg_advisory_xact_lock')) return { rows: [], rowCount: 0 } as any;
+        if (sql.includes('FROM finance_billing_runs WHERE idempotency_key')) return { rows: [], rowCount: 0 } as any;
+        if (sql.includes('WHERE fee_schedule_id IS NULL')) return { rows: [{ count: 0, student_ids: [] }], rowCount: 1 } as any;
+        if (sql.includes('WHERE fee_schedule_id IS NOT NULL') && sql.includes('SELECT COUNT')) return { rows: [{ count: 132 }], rowCount: 1 } as any;
+        if (sql.includes('INSERT INTO finance_billing_runs')) {
+            return { rows: [{ id: '99999999-9999-4999-8999-999999999991', service_month: '2026-06-01', status: 'publishing' }], rowCount: 1 } as any;
+        }
+        if (sql.includes('INSERT INTO finance_obligations')) {
+            insertObligationsSql = sql;
+            return { rows: [{ id: 'obl-1', student_id: 'R101', amount: '8000.00' }], rowCount: 1 } as any;
+        }
+        if (sql.includes('FROM finance_obligations') && sql.includes('billing_run_id')) {
+            return { rows: [{ student_count: 132, total_amount: '1037000.00' }], rowCount: 1 } as any;
+        }
+        if (sql.includes('UPDATE finance_billing_runs')) {
+            return { rows: [{ id: '99999999-9999-4999-8999-999999999991', status: 'published', student_count: 132, total_amount: '1037000.00' }], rowCount: 1 } as any;
+        }
+        return { rows: [], rowCount: 0 } as any;
+    };
+
+    try {
+        db.query = mockRouter as any;
+        db.getClient = (async () => ({ query: mockRouter, release() {} })) as any;
+
+        const out = await publishMonthlyFees(managerActor, {
+            month: '2026-06',
+            due_date: '2026-06-10',
+            idempotency_key: 'publish-jun-2026-test',
+        });
+        assert.equal(out.run.status, 'published');
+        assert.match(insertObligationsSql, /\$3::uuid/);
+        assert.match(insertObligationsSql, /\(\$3::uuid\)::text/);
+        assert.doesNotMatch(insertObligationsSql, /\|\|\s*\$3::text/);
+    } finally {
+        db.query = originalQuery;
+        db.getClient = originalGetClient;
+    }
+}
+
 async function runAll() {
     await runQueryRegressions();
     await runMonthlyFeeAndOpeningBalanceTests();
     await runFinance20Tests();
     await runSplitTendersAndBookReceiptTests();
+    await runMonthlyPublishSqlTest();
 }
 
 runAll()

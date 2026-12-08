@@ -343,12 +343,12 @@ export async function publishMonthlyFees(actor: FinanceActor, body: any) {
                     10,
                     c.fee_schedule_id,
                     c.fee_agreement_id,
-                    $3,
-                    'monthly-fee:' || to_char($1::date, 'YYYY-MM') || ':' || c.student_id || ':' || $3::text,
-                    $4,
+                    $3::uuid,
+                    'monthly-fee:' || to_char($1::date, 'YYYY-MM') || ':' || c.student_id || ':' || ($3::uuid)::text,
+                    $4::uuid,
                     false,
                     'approved',
-                    $4,
+                    $4::uuid,
                     NOW()
              FROM candidates c
              WHERE c.fee_schedule_id IS NOT NULL
