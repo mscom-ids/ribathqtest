@@ -331,6 +331,13 @@ void main() {
     expect(find.textContaining('Fee Receipt #6801 • Book #137'), findsOneWidget);
     expect(find.textContaining('Trust Bank'), findsOneWidget);
 
+    await tester.tap(find.textContaining('Fee Receipt #6801'));
+    await tester.pumpAndSettle();
+    expect(find.text('Official Payment Receipt'), findsOneWidget);
+    expect(find.text('#6801 (Book #137)'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.close_rounded));
+    await tester.pumpAndSettle();
+
     // 4. DisciplineScreen renders shared incident + Acknowledge button
     await tester.pumpWidget(
       MaterialApp(

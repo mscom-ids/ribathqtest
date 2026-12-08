@@ -978,9 +978,12 @@ export function CollectPaymentSheet({
         operationKey.current = createIdempotencyKey("payment")
     }
 
+    const wasOpenRef = useRef(false)
     useEffect(() => {
-        if (!open) return
-        resetForNewPayment(initialStudentId || "", initialAccount || null)
+        if (open && !wasOpenRef.current) {
+            resetForNewPayment(initialStudentId || "", initialAccount || null)
+        }
+        wasOpenRef.current = open
     }, [open, initialStudentId, initialAccount])
 
     useEffect(() => {
@@ -1287,10 +1290,28 @@ export function CollectPaymentSheet({
                                 </a>
                             </div>
                         </div>
-                        <SheetFooter className="border-t border-slate-200 p-4 dark:border-slate-800">
-                            <Button type="button" variant="outline" onClick={() => resetForNewPayment("", null)}>
-                                Collect another
-                            </Button>
+                        <SheetFooter className="flex-col gap-2 border-t border-slate-200 p-4 sm:flex-row sm:flex-wrap sm:justify-between dark:border-slate-800">
+                            <div className="flex flex-1 flex-wrap gap-2">
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    className="flex-1 sm:flex-initial"
+                                    onClick={() => resetForNewPayment("", null)}
+                                >
+                                    Another student
+                                </Button>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    className="flex-1 border-emerald-200 bg-emerald-50 font-semibold text-emerald-800 hover:bg-emerald-100 sm:flex-initial dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200 dark:hover:bg-emerald-950/60"
+                                    onClick={() => {
+                                        const sameStudentId = studentFinanceId(recordedReceipt.account.student) || studentId
+                                        resetForNewPayment(sameStudentId, recordedReceipt.account)
+                                    }}
+                                >
+                                    Collect for same
+                                </Button>
+                            </div>
                             <Button type="button" className="bg-slate-900 text-white hover:bg-slate-800 dark:bg-white dark:text-slate-950" onClick={() => onOpenChange(false)}>
                                 Done
                             </Button>
