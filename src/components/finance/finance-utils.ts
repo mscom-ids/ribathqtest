@@ -55,6 +55,22 @@ export function shortDateTime(value?: string | null) {
     })
 }
 
+export function dateInputValue(value?: string | null) {
+    if (!value) return ""
+    const trimmed = String(value).trim()
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed
+    const date = parseDateValue(trimmed)
+    if (!date) return trimmed.slice(0, 10)
+    const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: IST_TZ,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+    }).formatToParts(date)
+    const get = (type: string) => parts.find(p => p.type === type)?.value || ""
+    return `${get("year")}-${get("month")}-${get("day")}`
+}
+
 export function monthLabel(value?: string | null) {
     if (!value) return "—"
     const normalized = String(value).trim().slice(0, 7)

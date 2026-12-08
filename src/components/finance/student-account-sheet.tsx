@@ -32,6 +32,7 @@ import {
     allocateOldestFirst,
     buildWhatsAppFinanceUrl,
     currentMonthValue,
+    dateInputValue,
     extractFeeReceiptDigits,
     formatFeeReceiptLabel,
     formatPaymentTenders,
@@ -274,13 +275,13 @@ export function StudentAccountSheet({
         setEditReason("")
         if (target.kind === "obligation") {
             setEditAmount(String(target.item.amount))
-            setEditDate(String(target.item.due_date || target.item.month || "").slice(0, 10))
+            setEditDate(dateInputValue(target.item.due_date || target.item.month))
             setEditDescription(target.item.description)
             setEditCategoryId(target.item.category_id || "")
         } else {
             const payment = target.payment
             setEditAmount(String(payment.amount))
-            setEditDate(String(payment.date || "").slice(0, 10))
+            setEditDate(dateInputValue(payment.date))
             setEditTenderState(tenderStateFromPayment(payment))
             setEditReceipt(payment.receipt_number || payment.reference_number || "")
             setEditWrittenReceipt(extractFeeReceiptDigits(payment))
@@ -579,7 +580,14 @@ export function StudentAccountSheet({
                                                                     )}
                                                                 </div>
                                                                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                                                                    {shortDateTime(payment.created_at || payment.date)} · {formatPaymentTenders(payment)}
+                                                                    <span className="font-semibold text-slate-700 dark:text-slate-200">
+                                                                        Paid {shortDate(payment.date || payment.created_at)}
+                                                                    </span>
+                                                                    {" · "}
+                                                                    {formatPaymentTenders(payment)}
+                                                                    {payment.created_at && payment.date && shortDate(payment.date) !== shortDate(payment.created_at)
+                                                                        ? ` · Logged ${shortDateTime(payment.created_at)}`
+                                                                        : ""}
                                                                 </p>
                                                                 {(payment.receipt_number || payment.reference_number || formatFeeReceiptLabel(payment)) && (
                                                                     <p className="mt-1 text-xs font-medium text-slate-600 dark:text-slate-300">

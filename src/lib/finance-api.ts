@@ -383,6 +383,7 @@ type MutationResponse = {
     success: boolean
     message?: string
     error?: string
+    payment?: FinancePayment
     account?: StudentFinanceAccount
     workspace?: Partial<FinanceWorkspaceResponse>
     [key: string]: unknown

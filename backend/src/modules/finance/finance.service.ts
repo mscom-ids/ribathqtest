@@ -232,8 +232,8 @@ export async function getStudentAccount(actor: FinanceActor, studentIdInput: unk
                 o.amount,
                 o.paid_amount,
                 o.balance,
-                o.due_date,
-                o.service_month AS month,
+                o.due_date::text AS due_date,
+                o.service_month::text AS month,
                 o.status,
                 o.allocation_priority AS priority
          FROM finance_obligations o
@@ -251,8 +251,8 @@ export async function getStudentAccount(actor: FinanceActor, studentIdInput: unk
     const chargeHistoryPromise = visibility.fullLedger
         ? db.query(
             `SELECT o.id, o.obligation_type AS type, o.category_id, c.name AS category_name,
-                    o.description, o.amount, o.paid_amount, o.balance, o.due_date,
-                    o.service_month AS month, o.status, o.void_reason, o.created_at
+                    o.description, o.amount, o.paid_amount, o.balance, o.due_date::text AS due_date,
+                    o.service_month::text AS month, o.status, o.void_reason, o.created_at
              FROM finance_obligations o
              LEFT JOIN charge_categories c ON c.id = o.category_id
              WHERE o.student_id = $1
@@ -268,7 +268,7 @@ export async function getStudentAccount(actor: FinanceActor, studentIdInput: unk
                     p.method, p.method AS payment_method,
                     p.payment_account_id, pa.account_holder AS account_name,
                     p.receipt_number, p.written_receipt_number, p.fee_receipt_number, p.fee_receipt_book_number,
-                    p.notes, p.date, p.status, p.allocation_status, p.created_at,
+                    p.notes, p.date::text AS date, p.status, p.allocation_status, p.created_at,
                     COALESCE(
                         (
                             SELECT json_agg(
@@ -316,7 +316,7 @@ export async function getStudentAccount(actor: FinanceActor, studentIdInput: unk
     const refundsPromise = visibility.fullLedger
         ? db.query(
             `SELECT r.id, r.payment_id, r.amount, r.method, r.payment_account_id,
-                    pa.account_holder AS account_name, r.reference_number, r.refund_date,
+                    pa.account_holder AS account_name, r.reference_number, r.refund_date::text AS refund_date,
                     r.reason, r.created_at, st.name AS refunded_by_name
              FROM finance_credit_refunds r
              LEFT JOIN payment_accounts pa ON pa.id = r.payment_account_id
@@ -732,7 +732,7 @@ export async function recordPayment(actor: FinanceActor, body: any) {
                  VALUES ($1, $2, $3, $4,
                          'strict',
                          $5, $6, $7, $8, $9, $10, $11, $12, 'posted', $13, $14)
-                 RETURNING *`,
+                 RETURNING *, date::text AS date`,
                 [
                     studentId,
                     parsedAmount.value,
@@ -1241,7 +1241,7 @@ export async function replacePayment(actor: FinanceActor, paymentIdInput: unknow
                  method, payment_account_id, receipt_number, written_receipt_number,
                  fee_receipt_number, fee_receipt_book_number,
                  date, notes, status, idempotency_key, recorded_by)
-             VALUES ($1, $2, $3, $4, 'strict', $5, $6, $7, $8, $9, $10, $11, $12, 'posted', $13, $14) RETURNING *`,
+             VALUES ($1, $2, $3, $4, 'strict', $5, $6, $7, $8, $9, $10, $11, $12, 'posted', $13, $14) RETURNING *, date::text AS date`,
             [
                 original.student_id,
                 amount.value,
@@ -2287,7 +2287,7 @@ export async function workspace(actor: FinanceActor, query: any) {
                    p.written_receipt_number,
                    p.fee_receipt_number,
                    p.fee_receipt_book_number,
-                   p.amount, p.date, p.created_at, st.name AS recorded_by_name
+                   p.amount, p.date::text AS date, p.created_at, st.name AS recorded_by_name
             FROM finance_payments p
             JOIN students s ON s.adm_no = p.student_id
             LEFT JOIN academic_years ay ON ay.is_current = true
@@ -2304,7 +2304,7 @@ export async function workspace(actor: FinanceActor, query: any) {
 
             SELECT o.id, o.obligation_type::text AS type, o.student_id, s.name AS student_name,
                    o.description, c.name AS category_name, NULL::text AS written_receipt_number,
-                   NULL::bigint AS fee_receipt_number, NULL::bigint AS fee_receipt_book_number, o.amount, o.due_date AS date,
+                   NULL::bigint AS fee_receipt_number, NULL::bigint AS fee_receipt_book_number, o.amount, o.due_date::text AS date,
                    o.created_at, st.name AS recorded_by_name
             FROM finance_obligations o
             JOIN students s ON s.adm_no = o.student_id
@@ -3279,7 +3279,7 @@ export async function getFinanceReport(actor: FinanceActor, query: any) {
                        END AS description,
                        upper(target.method) AS method_or_category,
                        target.amount, target.allocated_amount, target.unapplied_amount,
-                       target.date AS entry_date, target.created_at, st.name AS actor_name
+                       target.date::text AS entry_date, target.created_at, st.name AS actor_name
                 FROM finance_payments target
                 ${baseJoin}
                 LEFT JOIN payment_accounts pa ON pa.id = target.payment_account_id
@@ -3299,7 +3299,7 @@ export async function getFinanceReport(actor: FinanceActor, query: any) {
                        target.reason AS description,
                        upper(target.method) || ' REFUND' AS method_or_category,
                        target.amount, 0::numeric AS allocated_amount, 0::numeric AS unapplied_amount,
-                       target.refund_date AS entry_date, target.created_at, st.name AS actor_name
+                       target.refund_date::text AS entry_date, target.created_at, st.name AS actor_name
                 FROM finance_credit_refunds target
                 ${baseJoin}
                 LEFT JOIN staff st ON st.id = target.refunded_by
@@ -3317,7 +3317,7 @@ export async function getFinanceReport(actor: FinanceActor, query: any) {
                        target.description,
                        COALESCE(c.name, initcap(replace(target.obligation_type, '_', ' '))) AS method_or_category,
                        target.amount, target.paid_amount AS allocated_amount, target.balance AS unapplied_amount,
-                       target.due_date AS entry_date, target.created_at, st.name AS actor_name
+                       target.due_date::text AS entry_date, target.created_at, st.name AS actor_name
                 FROM finance_obligations target
                 ${baseJoin}
                 LEFT JOIN charge_categories c ON c.id = target.category_id

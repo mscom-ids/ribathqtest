@@ -1180,7 +1180,12 @@ export function CollectPaymentSheet({
             operationKey.current = ""
             const nextAccount = result.account
             await onSuccess(nextAccount)
-            const createdPayment = nextAccount?.payments?.find(p => p.status !== "reversed") || null
+            const recordedId = result.payment?.id
+            const createdPayment =
+                (recordedId ? nextAccount?.payments?.find(p => p.id === recordedId) : undefined) ||
+                result.payment ||
+                nextAccount?.payments?.find(p => p.status !== "reversed") ||
+                null
             if (nextAccount && createdPayment) {
                 setStudentAccount(nextAccount)
                 setRecordedReceipt({ account: nextAccount, payment: createdPayment })

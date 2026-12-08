@@ -54,7 +54,7 @@ import { AddChargeSheet, CollectPaymentSheet, type ChargeSheetMode } from "./fin
 import { BillingGridPanel } from "./finance-billing-grid"
 import { FinanceReportsPanel } from "./finance-reports"
 import { FinanceSetupPanel } from "./finance-setup"
-import { currentMonthValue, downloadFinanceCsv, money, shortDateTime, summaryValue, todayValue } from "./finance-utils"
+import { currentMonthValue, downloadFinanceCsv, money, shortDate, shortDateTime, summaryValue, todayValue } from "./finance-utils"
 import { StudentAccountSheet } from "./student-account-sheet"
 
 type WorkspaceAction = ChargeSheetMode | "payment" | null
@@ -761,7 +761,12 @@ function ActivityPanel({ activity, title, onOpenStudent }: { activity: FinanceAc
                                 <div className="min-w-0">
                                     <p className="truncate font-bold text-slate-900 dark:text-white">{item.student_name || item.description || "Finance activity"}</p>
                                     <p className="mt-0.5 truncate text-sm text-slate-500">{item.description || item.category_name || item.type?.replaceAll("_", " ")}</p>
-                                    <p className="mt-1 text-xs text-slate-400">{shortDateTime(item.created_at || item.date)}{item.recorded_by_name ? ` · ${item.recorded_by_name}` : ""}</p>
+                                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                                        {item.type?.includes("payment") && item.date
+                                            ? `Paid ${shortDate(item.date)}${item.created_at && shortDate(item.created_at) !== shortDate(item.date) ? ` · Logged ${shortDateTime(item.created_at)}` : ""}`
+                                            : shortDateTime(item.created_at || item.date)}
+                                        {item.recorded_by_name ? ` · ${item.recorded_by_name}` : ""}
+                                    </p>
                                 </div>
                             </div>
                             <p className={`shrink-0 font-black ${item.type?.includes("payment") ? "text-emerald-600 dark:text-emerald-300" : "text-slate-950 dark:text-white"}`}>{money(item.amount)}</p>
