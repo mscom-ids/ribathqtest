@@ -162,6 +162,7 @@ export function StudentDetailView({ canEdit = true, backTo }: { canEdit?: boolea
     const [transferCourse, setTransferCourse] = useState('')
     const [transferring, setTransferring] = useState(false)
     const [transferError, setTransferError] = useState<string | null>(null)
+    const [transferFinanceCheck, setTransferFinanceCheck] = useState<{ loading: boolean; outstanding: number; credit: number } | null>(null)
     const [alumniCleanupWarningOpen, setAlumniCleanupWarningOpen] = useState(false)
     const [activeOperationalRecords, setActiveOperationalRecords] = useState<Record<string, number> | null>(null)
 
@@ -689,19 +690,35 @@ export function StudentDetailView({ canEdit = true, backTo }: { canEdit?: boolea
                         {/* ── Actions ────────────────────────────── */}
                         {canEdit && (
                         <div className="px-5 pb-5 pt-2 space-y-2">
-                            <button className="w-full py-2.5 px-4 rounded-xl bg-[#3d5ee1] hover:bg-[#3d5ee1]/90 text-white text-sm font-semibold transition-colors">
+                            <button
+                                type="button"
+                                onClick={() => router.push(`/admin/finance/dashboard?student=${encodeURIComponent(studentData?.adm_no || id)}`)}
+                                className="w-full py-2.5 px-4 rounded-xl bg-[#3d5ee1] hover:bg-[#3d5ee1]/90 text-white text-sm font-semibold transition-colors"
+                            >
                                 Add Fees
                             </button>
                             {studentData?.status === 'active' && (
                                 <button
                                     onClick={() => {
+                                        const admNo = studentData?.adm_no || id
                                         setTransferStatus('completed')
                                         setTransferDropoutReason('')
                                         setTransferCampus('')
                                         setTransferCourse('')
                                         setTransferError(null)
                                         setTransferLeaveDate(new Date().toISOString().split('T')[0])
+                                        setTransferFinanceCheck({ loading: true, outstanding: 0, credit: 0 })
                                         setTransferModalOpen(true)
+                                        api.get(`/finance/students/${encodeURIComponent(admNo)}/account`)
+                                            .then(res => {
+                                                const s = res.data?.account?.summary
+                                                setTransferFinanceCheck({
+                                                    loading: false,
+                                                    outstanding: Number(s?.total_due ?? s?.outstanding ?? 0),
+                                                    credit: Number(s?.credit_balance ?? s?.credits ?? 0),
+                                                })
+                                            })
+                                            .catch(() => setTransferFinanceCheck(null))
                                     }}
                                     className="w-full py-2.5 px-4 rounded-xl bg-red-50 hover:bg-red-100 dark:bg-red-950/30 dark:hover:bg-red-950/50 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-800 text-sm font-semibold transition-colors flex items-center justify-center gap-2"
                                 >
@@ -1270,6 +1287,26 @@ export function StudentDetailView({ canEdit = true, backTo }: { canEdit?: boolea
                 </DialogHeader>
 
                 <div className="space-y-4 py-2">
+                    {transferFinanceCheck && !transferFinanceCheck.loading && (transferFinanceCheck.outstanding > 0 || transferFinanceCheck.credit > 0) && (
+                        <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+                            <p className="font-semibold">Finance Clearance Alert</p>
+                            <p className="mt-1 text-xs">
+                                {transferFinanceCheck.outstanding > 0 ? `Outstanding balance: ₹${transferFinanceCheck.outstanding.toLocaleString("en-IN")}. ` : ""}
+                                {transferFinanceCheck.credit > 0 ? `Unrefunded advance credit: ₹${transferFinanceCheck.credit.toLocaleString("en-IN")}.` : ""}
+                            </p>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setTransferModalOpen(false)
+                                    router.push(`/admin/finance/dashboard?student=${encodeURIComponent(studentData?.adm_no || id)}`)
+                                }}
+                                className="mt-2 text-xs font-bold underline underline-offset-2"
+                            >
+                                Open Finance Ledger to Settle →
+                            </button>
+                        </div>
+                    )}
+
                     {/* Status selector */}
                     <div className="space-y-1.5">
                         <Label htmlFor="transfer-status">Reason / Status</Label>

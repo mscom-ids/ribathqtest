@@ -22,7 +22,7 @@ class _FinanceScreenState extends State<FinanceScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      widget.repository.fetchFinance();
+      widget.repository.fetchFinance(force: true);
     });
   }
 
@@ -42,6 +42,14 @@ class _FinanceScreenState extends State<FinanceScreen> {
     return DateFormat('dd MMM yyyy').format(dt.toLocal());
   }
 
+  static String _fmtMonth(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return '—';
+    final normalized = raw.trim().length >= 7 ? '${raw.trim().substring(0, 7)}-01' : raw.trim();
+    final dt = DateTime.tryParse(normalized);
+    if (dt == null) return raw;
+    return DateFormat('MMM yyyy').format(dt);
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
@@ -55,6 +63,7 @@ class _FinanceScreenState extends State<FinanceScreen> {
         final summary = finance.summary;
         final child = repo.activeChild;
         final hasDue = summary.totalDue > 0;
+        final hasOverdue = summary.overdue > 0;
 
         return Scaffold(
           backgroundColor: AppColors.surface,
@@ -120,7 +129,7 @@ class _FinanceScreenState extends State<FinanceScreen> {
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
                     children: [
-                      // Hero Balance Summary Card (Gradient reserved for key summary card)
+                      // Hero Balance Summary Card
                       Container(
                         padding: const EdgeInsets.all(18),
                         decoration: BoxDecoration(
@@ -128,7 +137,7 @@ class _FinanceScreenState extends State<FinanceScreen> {
                           borderRadius: BorderRadius.circular(20),
                           boxShadow: const [
                             BoxShadow(
-                              color: Color(0x283A071B),
+                              color: Color(0x281E3A8A),
                               blurRadius: 16,
                               offset: Offset(0, 7),
                             ),
@@ -143,7 +152,7 @@ class _FinanceScreenState extends State<FinanceScreen> {
                                   child: Text(
                                     'Fee Account Summary',
                                     style: TextStyle(
-                                      color: Color(0xFFF3DCDF),
+                                      color: Color(0xFFDBEAFE),
                                       fontSize: 12.5,
                                       fontWeight: FontWeight.w700,
                                     ),
@@ -161,9 +170,11 @@ class _FinanceScreenState extends State<FinanceScreen> {
                                     borderRadius: BorderRadius.circular(999),
                                   ),
                                   child: Text(
-                                    hasDue
-                                        ? '${summary.openCount} PENDING'
-                                        : 'ALL CLEAR',
+                                    hasOverdue
+                                        ? '${summary.overdueCount > 0 ? summary.overdueCount : summary.openCount} OVERDUE'
+                                        : hasDue
+                                            ? '${summary.openCount} PENDING'
+                                            : 'ALL CLEAR',
                                     style: TextStyle(
                                       fontSize: 10.5,
                                       fontWeight: FontWeight.w800,
@@ -185,11 +196,13 @@ class _FinanceScreenState extends State<FinanceScreen> {
                               ),
                             ),
                             Text(
-                              hasDue
-                                  ? 'Current outstanding balance'
-                                  : 'No pending fee balance',
+                              hasOverdue
+                                  ? 'Outstanding balance • ${_fmtInr(summary.overdue)} overdue'
+                                  : hasDue
+                                      ? 'Current outstanding balance'
+                                      : 'No pending fee balance',
                               style: const TextStyle(
-                                color: Color(0xFFF3DCDF),
+                                color: Color(0xFFDBEAFE),
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w600,
                               ),
@@ -237,6 +250,159 @@ class _FinanceScreenState extends State<FinanceScreen> {
                           ],
                         ),
                       ),
+                      if (summary.lastPayment != null) ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 11,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: AppColors.border),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: AppColors.emeraldSoft,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: const Icon(
+                                  Icons.check_circle_outline_rounded,
+                                  size: 18,
+                                  color: AppColors.emerald,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Last Payment: ${_fmtInr(summary.lastPayment!.amount)}',
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w800,
+                                        color: AppColors.textPrimary,
+                                      ),
+                                    ),
+                                    Text(
+                                      [
+                                        _fmtDate(summary.lastPayment!.date),
+                                        if (summary.lastPayment!.method != null)
+                                          summary.lastPayment!.method == 'cash'
+                                              ? 'BY HAND (CASH)'
+                                              : summary.lastPayment!.method!.toUpperCase(),
+                                        if (summary.lastPayment!.receiptNumber != null)
+                                          '#${summary.lastPayment!.receiptNumber}',
+                                        if (summary.lastPayment!.writtenReceiptNumber != null)
+                                          'Book #${summary.lastPayment!.writtenReceiptNumber}',
+                                      ].join(' • '),
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        color: AppColors.textMuted,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      if (hasDue && finance.paymentAccounts.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: const Color(0xFFA7F3D0)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Row(
+                                children: [
+                                  Icon(
+                                    Icons.account_balance_rounded,
+                                    size: 17,
+                                    color: AppColors.emerald,
+                                  ),
+                                  SizedBox(width: 7),
+                                  Text(
+                                    'School Payment Accounts',
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppColors.textPrimary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              ...finance.paymentAccounts.map(
+                                (acc) => Padding(
+                                  padding: const EdgeInsets.only(bottom: 6),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              '${acc.accountHolder} (${acc.accountType.toUpperCase()})',
+                                              style: const TextStyle(
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: AppColors.textPrimary,
+                                              ),
+                                            ),
+                                            if (acc.details != null)
+                                              Text(
+                                                acc.details!,
+                                                style: const TextStyle(
+                                                  fontSize: 12,
+                                                  color: AppColors.textMuted,
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                      if (acc.details != null)
+                                        IconButton(
+                                          tooltip: 'Copy payment details',
+                                          iconSize: 18,
+                                          onPressed: () async {
+                                            await Clipboard.setData(
+                                              ClipboardData(text: acc.details!),
+                                            );
+                                            if (!context.mounted) return;
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                              SnackBar(
+                                                content: Text(
+                                                  'Copied ${acc.accountType.toUpperCase()} details',
+                                                ),
+                                              ),
+                                            );
+                                          },
+                                          icon: const Icon(
+                                            Icons.copy_rounded,
+                                            color: AppColors.wineDeep,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 14),
                       SegmentedButton<int>(
                         segments: [
@@ -305,23 +471,37 @@ class _FinanceScreenState extends State<FinanceScreen> {
   }
 
   Widget _buildObligationCard(FinanceObligationItem item) {
-    final isSettled = item.balance <= 0 || item.status == 'settled';
+    final isSettled = item.balance <= 0 || item.status == 'settled' || item.status == 'paid';
+    final isWaived = item.isWaived || (isSettled && item.amount == 0);
+    final isOverdue = !isSettled && item.isOverdue;
     final isPartial = !isSettled && item.paidAmount > 0;
-    final badgeBg = isSettled
-        ? AppColors.emeraldSoft
-        : isPartial
-            ? const Color(0xFFFEF3C7)
-            : AppColors.dangerSoft;
-    final badgeFg = isSettled
-        ? AppColors.emerald
-        : isPartial
-            ? const Color(0xFFB45309)
-            : AppColors.danger;
-    final badgeText = isSettled
-        ? 'PAID'
-        : isPartial
-            ? 'PARTIAL'
-            : 'DUE';
+    final badgeBg = isWaived
+        ? const Color(0xFFF1F5F9)
+        : isSettled
+            ? AppColors.emeraldSoft
+            : isOverdue
+                ? AppColors.dangerSoft
+                : isPartial
+                    ? const Color(0xFFFEF3C7)
+                    : AppColors.wineSoft;
+    final badgeFg = isWaived
+        ? const Color(0xFF475569)
+        : isSettled
+            ? AppColors.emerald
+            : isOverdue
+                ? AppColors.danger
+                : isPartial
+                    ? const Color(0xFFB45309)
+                    : AppColors.wineDeep;
+    final badgeText = isWaived
+        ? 'WAIVED'
+        : isSettled
+            ? 'PAID'
+            : isOverdue
+                ? 'OVERDUE'
+                : isPartial
+                    ? 'PARTIAL'
+                    : 'DUE';
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -330,7 +510,11 @@ class _FinanceScreenState extends State<FinanceScreen> {
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: isSettled ? AppColors.border : const Color(0xFFE7C5CE),
+          color: isOverdue
+              ? const Color(0xFFFCA5A5)
+              : isSettled
+                  ? AppColors.border
+                  : const Color(0xFFE7C5CE),
         ),
       ),
       child: Column(
@@ -339,13 +523,36 @@ class _FinanceScreenState extends State<FinanceScreen> {
           Row(
             children: [
               Expanded(
-                child: Text(
-                  item.description,
-                  style: const TextStyle(
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.textPrimary,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (item.type == 'opening_balance') ...[
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 4),
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF3C7),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: const Text(
+                          'OPENING BALANCE',
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF92400E),
+                          ),
+                        ),
+                      ),
+                    ],
+                    Text(
+                      item.description,
+                      style: const TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(width: 8),
@@ -366,12 +573,12 @@ class _FinanceScreenState extends State<FinanceScreen> {
               ),
             ],
           ),
-          if (item.categoryName != null || item.month != null) ...[
+          if (item.categoryName != null || item.month != null || item.dueDate != null) ...[
             const SizedBox(height: 5),
             Text(
               [
                 if (item.categoryName != null) item.categoryName!,
-                if (item.month != null) 'Month: ${item.month}',
+                if (item.month != null) 'Month: ${_fmtMonth(item.month)}',
                 if (item.dueDate != null) 'Due: ${_fmtDate(item.dueDate)}',
               ].join(' • '),
               style: const TextStyle(
@@ -459,20 +666,45 @@ class _FinanceScreenState extends State<FinanceScreen> {
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      '${_fmtDate(payment.date)} • ${payment.method.toUpperCase()}',
+                      payment.splits.isNotEmpty
+                          ? '${_fmtDate(payment.date)} • ${payment.splits.map((s) => '${s.method == 'cash' ? 'By hand' : (s.accountName ?? s.method.toUpperCase())}: ${_fmtInr(s.amount)}').join(' + ')}'
+                          : '${_fmtDate(payment.date)} • ${payment.method == 'cash' ? 'BY HAND (CASH)' : payment.method.toUpperCase()}${payment.accountName != null ? ' • ${payment.accountName}' : ''}',
                       style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
                         color: AppColors.textMuted,
                       ),
                     ),
-                    if (payment.receiptNumber != null)
+                    if (payment.receiptNumber != null ||
+                        payment.writtenReceiptNumber != null)
                       Text(
-                        'Receipt #${payment.receiptNumber}',
+                        [
+                          if (payment.receiptNumber != null)
+                            'Receipt #${payment.receiptNumber}',
+                          if (payment.writtenReceiptNumber != null)
+                            'Book #${payment.writtenReceiptNumber}',
+                        ].join(' • '),
                         style: const TextStyle(
                           fontSize: 11.5,
                           color: AppColors.wine,
                           fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    if (payment.unappliedAmount > 0 || payment.refundedAmount > 0)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text(
+                          [
+                            if (payment.unappliedAmount > 0)
+                              'Credit ${_fmtInr(payment.unappliedAmount)}',
+                            if (payment.refundedAmount > 0)
+                              'Refunded ${_fmtInr(payment.refundedAmount)}',
+                          ].join(' • '),
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: AppColors.emerald,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
                   ],
@@ -506,19 +738,37 @@ class _FinanceScreenState extends State<FinanceScreen> {
     String studentName,
     String admNo,
   ) {
+    final methodLabel = payment.method == 'cash'
+        ? 'BY HAND (CASH)'
+        : payment.method == 'split'
+            ? 'SPLIT PAYMENT'
+            : payment.method.toUpperCase();
     final receiptText = [
       'RIBATHUL QURAN — FEE RECEIPT',
       if (payment.receiptNumber != null) 'Receipt No: ${payment.receiptNumber}',
+      if (payment.writtenReceiptNumber != null)
+        'Fee Book No: ${payment.writtenReceiptNumber}',
       'Student: $studentName ($admNo)',
       'Date: ${_fmtDate(payment.date)}',
       'Amount Paid: ${_fmtInr(payment.amount)}',
-      'Method: ${payment.method.toUpperCase()}',
+      'Method: $methodLabel',
       if (payment.accountName != null) 'Account: ${payment.accountName}',
+      if (payment.splits.isNotEmpty) ...[
+        'Payment Accounts Breakdown:',
+        ...payment.splits.map(
+          (s) =>
+              ' - ${s.method == 'cash' ? 'By Hand (Cash)' : '${s.method.toUpperCase()}${s.accountName != null ? ' (${s.accountName})' : ''}'}: ${_fmtInr(s.amount)}',
+        ),
+      ],
       if (payment.allocations.isNotEmpty) ...[
         'Applied To:',
         ...payment.allocations
             .map((a) => ' - ${a.description}: ${_fmtInr(a.amount)}'),
       ],
+      if (payment.unappliedAmount > 0)
+        'Advance Credit Held: ${_fmtInr(payment.unappliedAmount)}',
+      if (payment.refundedAmount > 0)
+        'Credit Refunded: ${_fmtInr(payment.refundedAmount)}',
       if (payment.notes != null) 'Notes: ${payment.notes}',
     ].join('\n');
 
@@ -584,10 +834,55 @@ class _FinanceScreenState extends State<FinanceScreen> {
                         'Receipt No',
                         payment.receiptNumber ?? payment.id,
                       ),
+                      if (payment.writtenReceiptNumber != null)
+                        _ReceiptLine(
+                          'Fee Book #',
+                          payment.writtenReceiptNumber!,
+                        ),
                       _ReceiptLine('Date', _fmtDate(payment.date)),
-                      _ReceiptLine('Method', payment.method.toUpperCase()),
+                      _ReceiptLine('Method', methodLabel),
                       if (payment.accountName != null)
                         _ReceiptLine('Account', payment.accountName!),
+                      if (payment.splits.isNotEmpty) ...[
+                        const Divider(height: 18, color: AppColors.border),
+                        const Text(
+                          'Split Accounts',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        ...payment.splits.map(
+                          (sp) => Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    sp.method == 'cash'
+                                        ? 'By hand (Cash)'
+                                        : '${sp.method.toUpperCase()}${sp.accountName != null ? ' • ${sp.accountName}' : ''}',
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      color: AppColors.textPrimary,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  _fmtInr(sp.amount),
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.textPrimary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                       const Divider(height: 18, color: AppColors.border),
                       Row(
                         children: [
@@ -645,6 +940,20 @@ class _FinanceScreenState extends State<FinanceScreen> {
                               ],
                             ),
                           ),
+                        ),
+                      ],
+                      if (payment.unappliedAmount > 0) ...[
+                        const SizedBox(height: 6),
+                        _ReceiptLine(
+                          'Advance Credit Held',
+                          _fmtInr(payment.unappliedAmount),
+                        ),
+                      ],
+                      if (payment.refundedAmount > 0) ...[
+                        const SizedBox(height: 4),
+                        _ReceiptLine(
+                          'Credit Refunded',
+                          _fmtInr(payment.refundedAmount),
                         ),
                       ],
                       if (payment.notes != null) ...[
@@ -715,7 +1024,7 @@ class _BalanceBox extends StatelessWidget {
           Text(
             label,
             style: const TextStyle(
-              color: Color(0xFFF3DCDF),
+              color: Color(0xFFDBEAFE),
               fontSize: 11,
               fontWeight: FontWeight.w600,
             ),
@@ -787,7 +1096,7 @@ class _ReceiptLine extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
-            width: 90,
+            width: 110,
             child: Text(
               label,
               style: const TextStyle(

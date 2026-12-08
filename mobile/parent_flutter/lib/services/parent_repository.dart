@@ -385,6 +385,22 @@ class ParentRepository extends ChangeNotifier {
       profileData = StudentProfileData.fromJson(
         (payload['student'] as Map<String, dynamic>?) ?? const {},
       );
+      _financeFetchedStudentId = null;
+      _disciplineFetchedStudentId = null;
+      if (financeData != null) {
+        financeData = FinanceSectionData(
+          summary: homeData!.financeSummary,
+          obligations: financeData!.obligations,
+          payments: financeData!.payments,
+          paymentAccounts: financeData!.paymentAccounts,
+        );
+      }
+      if (disciplineData != null) {
+        disciplineData = DisciplineSectionData(
+          summary: homeData!.disciplineSummary,
+          incidents: disciplineData!.incidents,
+        );
+      }
     }
 
     await Future.wait([

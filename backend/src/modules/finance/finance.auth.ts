@@ -16,6 +16,9 @@ import {
 export async function resolveFinanceActor(req: Request): Promise<FinanceActor> {
     const user = (req as any).user || {};
     if (!user.id) throw new FinanceError(401, 'Authentication is required.', 'UNAUTHENTICATED');
+    if (String(user.role || '').trim().toLowerCase() === 'parent') {
+        throw new FinanceError(403, 'Parent accounts cannot access staff finance endpoints.', 'FINANCE_FORBIDDEN');
+    }
 
     // Resolve from the CURRENT staff row instead of trusting the seven-day JWT
     // role, so role changes and revocations take effect immediately. We fetch
@@ -42,7 +45,7 @@ export async function resolveFinanceActor(req: Request): Promise<FinanceActor> {
                  FROM staff
                  WHERE ($1::uuid IS NOT NULL AND id = $1::uuid)
                     OR ($2::uuid IS NOT NULL AND profile_id = $2::uuid)
-                    OR ($3::text IS NOT NULL AND lower(email) = lower($3::text))
+                    OR ($1::uuid IS NULL AND $2::uuid IS NULL AND $3::text IS NOT NULL AND lower(email) = lower($3::text))
                  ORDER BY CASE WHEN ($1::uuid IS NOT NULL AND id = $1::uuid) THEN 0 ELSE 1 END
                  LIMIT 1`,
                 [staffUuid, profileUuid, email],
@@ -88,17 +91,30 @@ export function rejectFinanceDelegation(req: Request, _res: Response, next: Next
     next();
 }
 
+function institutionDate(): string {
+    const timeZone = process.env.INSTITUTION_TIMEZONE || 'Asia/Kolkata';
+    const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+    }).formatToParts(new Date());
+    const value = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    return `${value.year}-${value.month}-${value.day}`;
+}
+
 export async function listCurrentPermissions(actor: FinanceActor): Promise<FinancePermission[]> {
+    const today = institutionDate();
     const result = await db.query(
         `SELECT id, staff_id, capability, category_id, student_scope, amount_limit,
                 valid_from, valid_until, granted_by, revoked_at
          FROM finance_staff_permissions
          WHERE staff_id = $1
            AND revoked_at IS NULL
-           AND (valid_from IS NULL OR valid_from <= CURRENT_DATE)
-           AND (valid_until IS NULL OR valid_until >= CURRENT_DATE)
+           AND (valid_from IS NULL OR valid_from <= $2::date)
+           AND (valid_until IS NULL OR valid_until >= $2::date)
          ORDER BY capability, category_id NULLS LAST, created_at DESC`,
-        [actor.staffId],
+        [actor.staffId, today],
     );
     return result.rows as FinancePermission[];
 }
@@ -138,18 +154,21 @@ export async function findPermission(
         };
     }
 
-    const params: unknown[] = [actor.staffId, capability, categoryId || null];
+    const today = institutionDate();
+    const params: unknown[] = [actor.staffId, capability, categoryId || null, today];
     const result = await db.query(
         `SELECT id, staff_id, capability, category_id, student_scope, amount_limit,
                 valid_from, valid_until, granted_by, revoked_at
          FROM finance_staff_permissions
          WHERE staff_id = $1
            AND capability = $2
-           AND ($2::text <> 'charge:create' OR category_id = $3::uuid)
+           AND ($2::text <> 'charge:create' OR category_id IS NULL OR category_id = $3::uuid)
            AND revoked_at IS NULL
-           AND (valid_from IS NULL OR valid_from <= CURRENT_DATE)
-           AND (valid_until IS NULL OR valid_until >= CURRENT_DATE)
-         ORDER BY CASE WHEN student_scope = 'all' THEN 0 ELSE 1 END, created_at DESC
+           AND (valid_from IS NULL OR valid_from <= $4::date)
+           AND (valid_until IS NULL OR valid_until >= $4::date)
+         ORDER BY CASE WHEN student_scope = 'all' THEN 0 ELSE 1 END,
+                  CASE WHEN category_id IS NOT NULL THEN 0 ELSE 1 END,
+                  created_at DESC
          LIMIT 1`,
         params as any[],
     );

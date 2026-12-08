@@ -1,7 +1,7 @@
 import api from "@/lib/api"
 
-export type FinanceMode = "admin" | "staff"
-export type FinanceView = "overview" | "dues" | "transactions" | "setup"
+export type FinanceMode = "admin" | "leadership" | "staff"
+export type FinanceView = "overview" | "dues" | "billing" | "reports" | "transactions" | "setup"
 
 export type FinanceCapabilities = Record<string, boolean | string[] | number | null | undefined> & {
     can_view_overview?: boolean
@@ -25,12 +25,20 @@ export type FinanceSummary = {
     monthly_fees?: number
     other_charges?: number
     collected?: number
+    cash_collected?: number
+    upi_collected?: number
+    bank_collected?: number
     outstanding?: number
+    active_outstanding?: number
+    inactive_outstanding?: number
     pending?: number
     overdue?: number
+    total_due?: number
     credits?: number
+    credit_balance?: number
     collection_rate?: number
     students_due?: number
+    inactive_students_due?: number
 }
 
 export type FinanceStudentBalance = {
@@ -38,16 +46,30 @@ export type FinanceStudentBalance = {
     student_id?: string
     adm_no?: string
     name: string
-    standard?: string
-    division?: string
+    standard?: string | null
+    division?: string | null
     photo_url?: string | null
+    status?: string
+    enrollment_status?: string
     total_due?: number
     outstanding?: number
     overdue?: number
     current_month_due?: number
     credit_balance?: number
-    status?: string
     last_payment_at?: string | null
+}
+
+export type StudentDirectoryEntry = {
+    adm_no: string
+    id: string
+    student_id: string
+    name: string
+    standard?: string | null
+    division?: string | null
+    photo_url?: string | null
+    enrollment_status?: string
+    outstanding?: number
+    credit_balance?: number
 }
 
 export type FinanceActivity = {
@@ -72,6 +94,9 @@ export type FeeSchedule = {
     effective_until?: string | null
     scope_type?: string
     scope_value?: string | null
+    standard?: string | null
+    division?: string | null
+    status?: string
     is_active?: boolean
 }
 
@@ -197,9 +222,21 @@ export type PaymentAllocation = {
     amount: number
 }
 
+export type PaymentSplit = {
+    id?: string
+    method: "cash" | "upi" | "bank" | string
+    payment_account_id?: string | null
+    account_name?: string | null
+    amount: number | string
+    reference_number?: string | null
+}
+
 export type FinancePayment = {
     id: string
     amount: number
+    allocated_amount?: number
+    unapplied_amount?: number
+    refunded_amount?: number
     status?: "posted" | "reversed" | string
     allocation_status?: "strict" | "legacy_snapshot" | string
     payment_method?: string
@@ -207,6 +244,7 @@ export type FinancePayment = {
     payment_account_id?: string | null
     account_name?: string | null
     receipt_number?: string | null
+    written_receipt_number?: string | null
     reference_number?: string | null
     notes?: string | null
     date?: string
@@ -214,6 +252,108 @@ export type FinancePayment = {
     reversed_at?: string | null
     reversal_reason?: string | null
     allocations?: PaymentAllocation[]
+    splits?: PaymentSplit[]
+}
+
+export type FinanceCreditRefund = {
+    id: string
+    payment_id?: string
+    amount: number
+    method: string
+    payment_account_id?: string | null
+    account_name?: string | null
+    reference_number?: string | null
+    refund_date: string
+    reason: string
+    created_at?: string
+    refunded_by_name?: string | null
+}
+
+export type BillingGridCell = {
+    obligation_id: string
+    status: "open" | "partial" | "paid" | "overdue" | "waived" | string
+    amount: number
+    paid_amount: number
+    balance: number
+    due_date?: string | null
+}
+
+export type BillingGridRow = {
+    student_id: string
+    adm_no: string
+    name: string
+    standard?: string | null
+    division?: string | null
+    enrollment_status?: string | null
+    cells: Record<string, BillingGridCell | undefined>
+}
+
+export type BillingGridResponse = {
+    success: boolean
+    months: string[]
+    rows: BillingGridRow[]
+    error?: string
+}
+
+export type FinanceReportResponse = {
+    success: boolean
+    report: {
+        period: {
+            from_date: string
+            to_date: string
+            standard?: string | null
+        }
+        totals: {
+            collected_amount: number
+            billed_amount: number
+            refunded_amount: number
+            net_collected: number
+            payment_count: number
+        }
+        by_method: Array<{
+            method: string
+            payment_count: number
+            total_amount: number | string
+            allocated_amount: number | string
+            unapplied_amount: number | string
+            refunded_amount: number | string
+        }>
+        by_account: Array<{
+            account_id: string
+            account_name: string
+            account_type: string
+            details?: string | null
+            payment_count: number
+            total_amount: number | string
+        }>
+        by_category: Array<{
+            category_key: string
+            label: string
+            obligation_type: string
+            item_count: number
+            billed_amount: number | string
+            paid_amount: number | string
+            outstanding_amount: number | string
+        }>
+        transactions: Array<{
+            id: string
+            entry_type: string
+            student_id: string
+            student_name: string
+            standard?: string | null
+            reference?: string | null
+            written_receipt_number?: string | null
+            description?: string | null
+            method_or_category?: string | null
+            amount: number | string
+            allocated_amount: number | string
+            unapplied_amount: number | string
+            entry_date: string
+            created_at?: string
+            actor_name?: string | null
+        }>
+    }
+    error?: string
 }
 
 export type ActiveFeeRule = {
@@ -231,6 +371,7 @@ export type StudentFinanceAccount = {
     open_items: FinanceOpenItem[]
     obligation_history?: FinanceOpenItem[]
     payments: FinancePayment[]
+    refunds?: FinanceCreditRefund[]
     active_fee_rule?: ActiveFeeRule | null
 }
 
@@ -253,6 +394,26 @@ export type AddChargeInput = {
     idempotency_key?: string
 }
 
+export type BatchChargeInput = {
+    category_id: string
+    amount: string
+    date: string
+    due_date?: string
+    description?: string
+    scope_type: "students" | "all" | "standard" | "division"
+    standard?: string
+    division?: string
+    student_ids?: string[]
+    idempotency_key?: string
+}
+
+export type RecordPaymentSplitInput = {
+    method: "cash" | "upi" | "bank"
+    payment_account_id?: string
+    amount: string
+    reference_number?: string
+}
+
 export type RecordPaymentInput = {
     student_id: string
     amount: string
@@ -260,9 +421,29 @@ export type RecordPaymentInput = {
     payment_account_id?: string
     reference_number?: string
     receipt_number?: string
+    written_receipt_number?: string
+    splits?: RecordPaymentSplitInput[]
     date?: string
     notes?: string
+    allow_unapplied?: boolean
     allocations?: Array<{ obligation_id: string; amount: string }>
+    idempotency_key?: string
+}
+
+export type ApplyCreditInput = {
+    student_id: string
+    allocations?: Array<{ obligation_id: string; amount: string }>
+    idempotency_key?: string
+}
+
+export type RefundCreditInput = {
+    student_id: string
+    amount: string
+    method: "cash" | "upi" | "bank"
+    payment_account_id?: string
+    reference_number?: string
+    date?: string
+    reason: string
     idempotency_key?: string
 }
 
@@ -276,6 +457,36 @@ export type OpeningBalanceInput = {
         description?: string
     }>
     idempotency_key?: string
+}
+
+export type StudentMonthlyFeeInput = {
+    student_id: string
+    month: string
+    amount?: string
+    due_date?: string
+    description?: string
+    idempotency_key?: string
+}
+
+export type StudentMonthlyFeeQuote = {
+    student_id: string
+    month: string
+    service_month: string
+    due_date: string
+    base_amount: string
+    suggested_amount: string
+    source_label: string
+    fee_schedule_id: string | null
+    fee_agreement_id: string | null
+    existing_obligation: {
+        id: string
+        amount: string | number
+        paid_amount: string | number
+        balance: string | number
+        status: string
+        description?: string | null
+        due_date?: string | null
+    } | null
 }
 
 export type FeeScheduleInput = {
@@ -301,7 +512,8 @@ export type StudentFeeAgreementInput = {
 export type FinancePermissionInput = {
     staff_id: string
     capability: string
-    category_id?: string
+    category_id?: string | null
+    category_ids?: string[]
     student_scope: string
     amount_limit?: string
     valid_from?: string
@@ -344,9 +556,36 @@ export const financeApi = {
         month: string
         search?: string
         status?: string
+        standard?: string
         limit?: number
     }) {
         return responseData(await api.get<FinanceWorkspaceResponse>("/finance/workspace", { params }))
+    },
+
+    async getStudentDirectory(includeInactiveBalances = true) {
+        return responseData(await api.get<{ success: boolean; data: StudentDirectoryEntry[]; error?: string }>(
+            "/finance/student-directory",
+            { params: { include_inactive_balances: includeInactiveBalances } },
+        ))
+    },
+
+    async getMonthlyBillingGrid(params: {
+        start_month?: string
+        months?: number
+        standard?: string
+        search?: string
+        include_inactive?: boolean
+    }) {
+        return responseData(await api.get<BillingGridResponse>("/finance/monthly-fees/grid", { params }))
+    },
+
+    async getFinanceReport(params: {
+        from_date?: string
+        to_date?: string
+        standard?: string
+        limit?: number
+    }) {
+        return responseData(await api.get<FinanceReportResponse>("/finance/reports", { params }))
     },
 
     async getStudentAccount(studentId: string) {
@@ -362,10 +601,45 @@ export const financeApi = {
         })))
     },
 
+    async addBatchCharge(input: BatchChargeInput) {
+        return responseData(await api.post<{
+            success: boolean
+            message?: string
+            error?: string
+            targeted_count?: number
+            created_count?: number
+            skipped_count?: number
+        }>("/finance/charges/batch", {
+            ...input,
+            idempotency_key: input.idempotency_key || createIdempotencyKey("batch-charge"),
+        }))
+    },
+
     async recordPayment(input: RecordPaymentInput) {
         return normalizeMutation(responseData(await api.post<MutationResponse>("/finance/payments", {
             ...input,
             idempotency_key: input.idempotency_key || createIdempotencyKey("payment"),
+        })))
+    },
+
+    async applyCredit(input: ApplyCreditInput) {
+        return normalizeMutation(responseData(await api.post<MutationResponse & {
+            applied_amount?: string
+            allocation_count?: number
+        }>("/finance/credits/apply", {
+            ...input,
+            idempotency_key: input.idempotency_key || createIdempotencyKey("apply-credit"),
+        })))
+    },
+
+    async refundCredit(input: RefundCreditInput) {
+        return normalizeMutation(responseData(await api.post<MutationResponse & {
+            refunded_amount?: string
+            refund_count?: number
+            duplicate?: boolean
+        }>("/finance/credits/refund", {
+            ...input,
+            idempotency_key: input.idempotency_key || createIdempotencyKey("refund-credit"),
         })))
     },
 
@@ -402,10 +676,24 @@ export const financeApi = {
     },
 
     async addOpeningBalances(input: OpeningBalanceInput) {
-        return responseData(await api.post<MutationResponse>("/finance/opening-balances", {
+        return normalizeMutation(responseData(await api.post<MutationResponse>("/finance/opening-balances", {
             ...input,
             idempotency_key: input.idempotency_key || createIdempotencyKey("opening-balance"),
-        }))
+        })))
+    },
+
+    async getStudentMonthlyFeeQuote(studentId: string, month: string) {
+        return responseData(await api.get<{ success: boolean; quote: StudentMonthlyFeeQuote; error?: string }>(
+            "/finance/monthly-fees/student-quote",
+            { params: { student_id: studentId, month } },
+        ))
+    },
+
+    async addStudentMonthlyFee(input: StudentMonthlyFeeInput) {
+        return normalizeMutation(responseData(await api.post<MutationResponse>("/finance/monthly-fees/student", {
+            ...input,
+            idempotency_key: input.idempotency_key || createIdempotencyKey("student-monthly-fee"),
+        })))
     },
 
     async addCategory(input: ChargeCategoryInput) {
@@ -428,8 +716,24 @@ export const financeApi = {
         return responseData(await api.post<MutationResponse>("/finance/fee-schedules", input))
     },
 
+    async updateFeeScheduleEndDate(scheduleId: string, effectiveUntil: string | null) {
+        return responseData(await api.patch<MutationResponse>(`/finance/fee-schedules/${encodeURIComponent(scheduleId)}`, { effective_until: effectiveUntil }))
+    },
+
+    async archiveFeeSchedule(scheduleId: string) {
+        return responseData(await api.post<MutationResponse>(`/finance/fee-schedules/${encodeURIComponent(scheduleId)}/archive`))
+    },
+
     async addStudentFeeAgreement(input: StudentFeeAgreementInput) {
         return responseData(await api.post<MutationResponse>("/finance/student-fee-agreements", input))
+    },
+
+    async updateStudentFeeAgreementEndDate(agreementId: string, effectiveUntil: string | null) {
+        return responseData(await api.patch<MutationResponse>(`/finance/student-fee-agreements/${encodeURIComponent(agreementId)}`, { effective_until: effectiveUntil }))
+    },
+
+    async archiveStudentFeeAgreement(agreementId: string) {
+        return responseData(await api.post<MutationResponse>(`/finance/student-fee-agreements/${encodeURIComponent(agreementId)}/archive`))
     },
 
     async grantPermission(input: FinancePermissionInput) {

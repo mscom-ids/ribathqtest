@@ -11,6 +11,7 @@ import 'package:ribath_parent/services/parent_repository.dart';
 import 'package:ribath_parent/services/push_notification_service.dart';
 import 'package:ribath_parent/services/realtime_service.dart';
 import 'package:ribath_parent/storage/local_cache_db.dart';
+import 'package:ribath_parent/widgets/status_widgets.dart';
 
 ParentRepository _createRepo() {
   final apiClient = ApiClient();
@@ -149,7 +150,7 @@ void main() {
     expect(returnedText.style?.color, const Color(0xFF218A50));
 
     final lateText = tester.widget<Text>(find.text('RETURNED (LATE)'));
-    expect(lateText.style?.color, const Color(0xFFB3263E));
+    expect(lateText.style?.color, const Color(0xFFDC2626));
 
     await tester.scrollUntilVisible(
       find.text('Mentor note: Update expected return to 5 PM'),
@@ -214,6 +215,23 @@ void main() {
             {'id': 'a1', 'description': 'November Tuition', 'amount': 5000},
           ],
         },
+        {
+          'id': 'p2',
+          'amount': 80400,
+          'allocated_amount': 80400,
+          'unapplied_amount': 0,
+          'method': 'split',
+          'receipt_number': 'RQ-2612-0009',
+          'written_receipt_number': 'Jun 26 - Oct 26 - 1234/152',
+          'date': '2026-12-02',
+          'splits': [
+            {'id': 's1', 'method': 'bank', 'account_name': 'Trust Bank', 'amount': 50000},
+            {'id': 's2', 'method': 'cash', 'amount': 30400},
+          ],
+          'allocations': [
+            {'id': 'a2', 'description': 'Monthly Fee Jun-Oct 2026', 'amount': 80400},
+          ],
+        },
       ],
     });
     repo.disciplineData = DisciplineSectionData.fromJson({
@@ -242,7 +260,9 @@ void main() {
       ],
     });
 
-    // 1. ParentShell AppBar contains 3-dot More button + Fees & Discipline cards on Home
+    repo.lastSyncedAt = DateTime.now();
+
+    // 1. ParentShell AppBar contains 3-dot More button + hides cache/sync text + shows Pending Fee banner on Home
     await tester.pumpWidget(
       MaterialApp(
         home: ParentShell(
@@ -256,6 +276,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byIcon(Icons.more_vert_rounded), findsOneWidget);
+    expect(find.textContaining('Instant offline cache ready'), findsNothing);
+    expect(find.textContaining('Fee Payment Pending • ₹3,000'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Fees Balance'),
       250,
@@ -265,13 +287,11 @@ void main() {
     expect(find.text('Fees Balance'), findsOneWidget);
     expect(find.text('Discipline'), findsOneWidget);
 
-    // 2. MoreHubScreen shows live summary badges
+    // 2. MoreHubScreen shows only Finance & Discipline (no Leaves or Profile rows)
     await tester.pumpWidget(
       MaterialApp(
         home: MoreHubScreen(
           repository: repo,
-          onOpenLeaves: () {},
-          onOpenProfile: () {},
         ),
       ),
     );
@@ -280,7 +300,20 @@ void main() {
     expect(find.text('DUE'), findsOneWidget);
     expect(find.text('Disciplinary Notices'), findsOneWidget);
     expect(find.text('ACTION REQUIRED'), findsOneWidget);
-    expect(find.text('PENDING'), findsOneWidget);
+    expect(find.text('Leaves & Approvals'), findsNothing);
+    expect(find.text('Student Profile & Settings'), findsNothing);
+
+    // 2b. GradeVisualStyle assigns distinct colors per grade and red for FAIL
+    final fStyle = GradeVisualStyle.resolve('F');
+    final aPlusPlus = GradeVisualStyle.resolve('A++');
+    final aStyle = GradeVisualStyle.resolve('A');
+    final bStyle = GradeVisualStyle.resolve('B');
+    final cStyle = GradeVisualStyle.resolve('C');
+    expect(fStyle.isFail, isTrue);
+    expect(fStyle.fg, const Color(0xFFDC2626));
+    expect(aPlusPlus.fg, isNot(equals(bStyle.fg)));
+    expect(aStyle.fg, isNot(equals(bStyle.fg)));
+    expect(bStyle.fg, isNot(equals(cStyle.fg)));
 
     // 3. FinanceScreen shows read-only fees and receipts
     await tester.pumpWidget(
@@ -290,9 +323,11 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('December Tuition'), findsOneWidget);
-    await tester.tap(find.text('Receipts (1)'));
+    await tester.tap(find.text('Receipts (2)'));
     await tester.pumpAndSettle();
     expect(find.text('Receipt #RCPT-2026-11'), findsOneWidget);
+    expect(find.textContaining('Book #Jun 26 - Oct 26 - 1234/152'), findsOneWidget);
+    expect(find.textContaining('Trust Bank'), findsOneWidget);
 
     // 4. DisciplineScreen renders shared incident + Acknowledge button
     await tester.pumpWidget(

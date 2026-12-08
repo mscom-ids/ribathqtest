@@ -1,6 +1,11 @@
-import { Pool } from 'pg';
+import { Pool, types } from 'pg';
 import dotenv from 'dotenv';
 import path from 'path';
+
+// Keep PostgreSQL DATE columns (OID 1082) as raw YYYY-MM-DD strings instead of
+// local-timezone JS Date instances so UTC/IST conversions never shift billing
+// months, due dates, or payment dates by a day.
+types.setTypeParser(1082, (value: string) => value);
 
 // Load the root .env.local file used by the web and API development processes.
 // Hosted environments continue to use their injected process variables.

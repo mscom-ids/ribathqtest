@@ -21,6 +21,7 @@ import {
     RefreshCw,
     TrendingUp,
     UserRound,
+    WalletCards,
 } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
@@ -211,9 +212,64 @@ type ParentDashboardData = {
     exams: ExamReport[]
 }
 
-const SECTION_ORDER = ["home", "attendance", "hifz", "exams", "profile"] as const
+type ParentFinanceSummary = {
+    total_fees: number
+    total_paid: number
+    total_due: number
+    overdue: number
+    credit_balance: number
+    open_count: number
+    overdue_count: number
+    last_payment?: {
+        amount: number
+        date: string
+        method: string
+        receipt_number?: string | null
+        written_receipt_number?: string | null
+    } | null
+}
+
+type ParentFinanceObligation = {
+    id: string
+    type: string
+    category_name?: string | null
+    description: string
+    amount: number
+    paid_amount: number
+    balance: number
+    due_date?: string | null
+    month?: string | null
+    status: string
+    is_overdue?: boolean
+    is_waived?: boolean
+}
+
+type ParentFinancePayment = {
+    id: string
+    amount: number
+    allocated_amount?: number
+    unapplied_amount?: number
+    refunded_amount?: number
+    method: string
+    receipt_number?: string | null
+    written_receipt_number?: string | null
+    date?: string | null
+    notes?: string | null
+    account_name?: string | null
+    splits?: { id?: string; method: string; account_name?: string | null; amount: number; reference_number?: string | null }[]
+    allocations?: { id?: string; description?: string | null; amount: number }[]
+}
+
+type ParentFinanceDetail = {
+    summary: ParentFinanceSummary
+    obligations: ParentFinanceObligation[]
+    payments: ParentFinancePayment[]
+    payment_accounts?: { id: string; account_holder: string; account_type: string; details?: string | null }[]
+}
+
+const SECTION_ORDER = ["home", "attendance", "hifz", "exams", "finance", "profile"] as const
 type PortalSection = typeof SECTION_ORDER[number]
-type SectionData = Partial<ParentDashboardData> & { success: boolean; period: ParentDashboardData["period"]; student_id: string; leave_days?: { institutional: number; outside: number; on_campus: number } }
+type SectionData = Partial<ParentDashboardData> & { success: boolean; period: ParentDashboardData["period"]; student_id: string; leave_days?: { institutional: number; outside: number; on_campus: number }; finance_summary?: ParentFinanceSummary | null; finance?: ParentFinanceDetail | null }
 
 function formatDate(value?: string | null) {
     if (!value) return "-"
@@ -359,6 +415,8 @@ export default function ParentDashboard({ initialPortrait }: { initialPortrait?:
     const home = sections.home
     const attendance = sections.attendance?.attendance
     const exams = sections.exams?.exams
+    const finance = sections.finance?.finance
+    const homeFinance = home?.finance_summary ?? finance?.summary
     const reportDate = todayStr()
     const marks = assessment?.month === month && assessment.student_id === student?.adm_no ? assessment : null
     const rank = marks?.as_of === reportDate ? marks.class_rank : null
@@ -560,6 +618,7 @@ export default function ParentDashboard({ initialPortrait }: { initialPortrait?:
         { key: "attendance", label: "Attendance", icon: CalendarCheck },
         { key: "hifz", label: "Hifz", icon: BookOpen },
         { key: "exams", label: "Exams", icon: FileText },
+        { key: "finance", label: "Fees", icon: WalletCards },
         { key: "profile", label: "Profile", icon: UserRound },
     ]
 
@@ -703,6 +762,27 @@ export default function ParentDashboard({ initialPortrait }: { initialPortrait?:
                                 <MetricCard icon={TrendingUp} label="Monthly Grade" value={homeGrade} detail={homeGradeDetail} tone="emerald" />
                                 <MetricCard icon={FileText} label="Latest Exam" value={latestExam ? `${latestExam.percentage}%` : home || sections.exams ? "—" : refreshing ? "Loading…" : "—"} detail={latestExam?.title || (home || sections.exams ? "No exam marks found" : "")} tone="amber" />
                             </div> : <ReportLoading loading={refreshing} compact />}
+                            {student && homeFinance && Number(homeFinance.total_due || 0) > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={() => selectTab("finance")}
+                                    className={`flex w-full items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left transition ${Number(homeFinance.overdue || 0) > 0
+                                        ? "border-rose-200 bg-rose-50 text-rose-900 hover:bg-rose-100"
+                                        : "border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                                        }`}
+                                >
+                                    <div className="min-w-0">
+                                        <p className="text-xs font-black uppercase tracking-wide">
+                                            {Number(homeFinance.overdue || 0) > 0 ? "Overdue Fee Notice" : "Fee Balance Due"}
+                                        </p>
+                                        <p className="mt-0.5 text-sm font-bold">
+                                            Pending ₹{Number(homeFinance.total_due).toLocaleString("en-IN")}
+                                            {Number(homeFinance.overdue || 0) > 0 ? ` · Overdue ₹${Number(homeFinance.overdue).toLocaleString("en-IN")}` : ""}
+                                        </p>
+                                    </div>
+                                    <span className="shrink-0 text-xs font-black underline underline-offset-2">View Fees →</span>
+                                </button>
+                            )}
                             {home && (
                                 <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
                                     <h3 className="text-sm font-bold">Leave days</h3>
@@ -725,6 +805,10 @@ export default function ParentDashboard({ initialPortrait }: { initialPortrait?:
 
                         <TabsContent value="exams" className="mt-0 space-y-4">
                             {exams ? <ExamsPanel exams={exams} /> : <ReportLoading loading={refreshing} />}
+                        </TabsContent>
+
+                        <TabsContent value="finance" className="mt-0 space-y-4">
+                            {finance ? <FinancePanel finance={finance} /> : <ReportLoading loading={refreshing} />}
                         </TabsContent>
 
                         <TabsContent value="profile" className="mt-0 space-y-4">
@@ -1421,6 +1505,142 @@ function HifzStat({ label, value, tone, detail }: {
             <p className="text-xs font-semibold">{label}</p>
             <p className="mt-0.5 text-lg leading-tight font-bold tabular-nums sm:text-xl">{value}</p>
             {detail && <p className="text-[11px] leading-tight">{detail}</p>}
+        </div>
+    )
+}
+
+function FinancePanel({ finance }: { finance: ParentFinanceDetail }) {
+    const s = finance.summary
+    const fmtInr = (val: number) => `₹${Number(val || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`
+
+    return (
+        <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="rounded-2xl border border-rose-100 bg-rose-50/80 p-4">
+                    <p className="text-xs font-bold uppercase text-rose-600">Total Due</p>
+                    <p className="mt-1 text-2xl font-black text-rose-900">{fmtInr(s.total_due)}</p>
+                </div>
+                <div className="rounded-2xl border border-amber-100 bg-amber-50/80 p-4">
+                    <p className="text-xs font-bold uppercase text-amber-700">Overdue</p>
+                    <p className="mt-1 text-2xl font-black text-amber-900">{fmtInr(s.overdue)}</p>
+                </div>
+                <div className="rounded-2xl border border-emerald-100 bg-emerald-50/80 p-4">
+                    <p className="text-xs font-bold uppercase text-emerald-700">Total Paid</p>
+                    <p className="mt-1 text-2xl font-black text-emerald-900">{fmtInr(s.total_paid)}</p>
+                </div>
+                <div className="rounded-2xl border border-blue-100 bg-blue-50/80 p-4">
+                    <p className="text-xs font-bold uppercase text-blue-700">Advance Credit</p>
+                    <p className="mt-1 text-2xl font-black text-blue-900">{fmtInr(s.credit_balance)}</p>
+                </div>
+            </div>
+
+            {s.total_due > 0 && Boolean(finance.payment_accounts?.length) && (
+                <Card className="rounded-2xl border-emerald-200 bg-emerald-50/60">
+                    <CardHeader className="px-4 pb-2 pt-4">
+                        <CardTitle className="text-sm font-black text-emerald-950">Fee Payment Accounts</CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-2 px-4 pb-4 text-xs sm:text-sm">
+                        {finance.payment_accounts!.map(acc => (
+                            <div key={acc.id} className="rounded-xl border border-emerald-200 bg-white px-3 py-2">
+                                <p className="font-bold text-slate-900">{acc.account_holder} ({acc.account_type.toUpperCase()})</p>
+                                {acc.details && <p className="mt-0.5 text-slate-600">{acc.details}</p>}
+                            </div>
+                        ))}
+                    </CardContent>
+                </Card>
+            )}
+
+            <Card className="rounded-2xl border-slate-200">
+                <CardHeader className="px-4 pb-2 pt-4 sm:px-6">
+                    <CardTitle className="text-base">Fee Items ({finance.obligations.length})</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-2 px-4 pb-4 sm:px-6">
+                    {!finance.obligations.length ? (
+                        <p className="py-6 text-center text-sm text-slate-500">No fee items recorded yet.</p>
+                    ) : finance.obligations.map(item => (
+                        <div key={item.id} className="flex items-start justify-between gap-3 rounded-xl border border-slate-100 bg-slate-50/70 p-3 text-sm">
+                            <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                    <p className="font-bold text-slate-900">{item.description}</p>
+                                    {item.type === "opening_balance" && <Badge variant="outline" className="border-amber-200 bg-amber-50 text-[10px] text-amber-800">OPENING BALANCE</Badge>}
+                                    {item.is_waived ? <Badge variant="outline" className="border-slate-200 text-[10px] text-slate-600">WAIVED</Badge>
+                                        : item.is_overdue ? <Badge variant="destructive" className="text-[10px]">OVERDUE</Badge>
+                                            : item.balance <= 0 ? <Badge className="bg-emerald-100 text-[10px] text-emerald-700 hover:bg-emerald-100">PAID</Badge>
+                                                : item.paid_amount > 0 ? <Badge className="bg-amber-100 text-[10px] text-amber-800 hover:bg-amber-100">PARTIAL</Badge>
+                                                    : <Badge variant="outline" className="text-[10px]">DUE</Badge>}
+                                </div>
+                                <p className="mt-0.5 text-xs text-slate-500">
+                                    {item.month ? `Month: ${formatMonth(item.month)} · ` : ""}
+                                    {item.due_date ? `Due: ${formatDate(item.due_date)}` : ""}
+                                </p>
+                            </div>
+                            <div className="shrink-0 text-right">
+                                <p className={`font-black ${item.balance > 0 ? "text-rose-700" : "text-emerald-700"}`}>
+                                    {item.balance > 0 ? fmtInr(item.balance) : fmtInr(item.amount)}
+                                </p>
+                                {item.paid_amount > 0 && item.balance > 0 && (
+                                    <p className="text-[11px] text-emerald-700">Paid {fmtInr(item.paid_amount)} of {fmtInr(item.amount)}</p>
+                                )}
+                            </div>
+                        </div>
+                    ))}
+                </CardContent>
+            </Card>
+
+            <Card className="rounded-2xl border-slate-200">
+                <CardHeader className="px-4 pb-2 pt-4 sm:px-6">
+                    <CardTitle className="text-base">Payment Receipts ({finance.payments.length})</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-2 px-4 pb-4 sm:px-6">
+                    {!finance.payments.length ? (
+                        <p className="py-6 text-center text-sm text-slate-500">No payments recorded yet.</p>
+                    ) : finance.payments.map(payment => (
+                        <div key={payment.id} className="rounded-xl border border-slate-100 bg-white p-3 text-sm">
+                            <div className="flex items-start justify-between gap-3">
+                                <div>
+                                    <p className="font-bold uppercase text-slate-900">
+                                        {payment.method === "cash" ? "BY HAND (CASH)" : payment.method}
+                                        {payment.receipt_number ? ` · #${payment.receipt_number}` : ""}
+                                    </p>
+                                    <p className="text-xs text-slate-500">
+                                        {formatDate(payment.date)}{payment.account_name ? ` · ${payment.account_name}` : ""}
+                                    </p>
+                                    {payment.written_receipt_number && (
+                                        <p className="mt-0.5 text-xs font-semibold text-amber-800">Fee Receipt Book: {payment.written_receipt_number}</p>
+                                    )}
+                                    {Boolean(payment.splits?.length) && (
+                                        <div className="mt-1 flex flex-wrap gap-1.5">
+                                            {payment.splits!.map((sp, sIdx) => (
+                                                <span key={sp.id || sIdx} className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                                                    {sp.method === "cash" ? "By hand" : `${sp.method.toUpperCase()}${sp.account_name ? ` (${sp.account_name})` : ""}`}: {fmtInr(sp.amount)}
+                                                </span>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                                <p className="font-black text-emerald-700">{fmtInr(payment.amount)}</p>
+                            </div>
+                            {Boolean(payment.allocations?.length) && (
+                                <div className="mt-2 space-y-0.5 border-t border-slate-100 pt-2 text-xs text-slate-600">
+                                    {payment.allocations!.map((a, idx) => (
+                                        <div key={a.id || idx} className="flex justify-between gap-2">
+                                            <span className="truncate">{a.description || "Fee item"}</span>
+                                            <span className="font-semibold text-slate-800">{fmtInr(a.amount)}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                            {Number(payment.unapplied_amount || 0) > 0 && (
+                                <p className="mt-1.5 text-xs font-semibold text-blue-700">Advance credit stored: {fmtInr(Number(payment.unapplied_amount))}</p>
+                            )}
+                            {Number(payment.refunded_amount || 0) > 0 && (
+                                <p className="mt-1 text-xs font-semibold text-amber-700">Refunded: {fmtInr(Number(payment.refunded_amount))}</p>
+                            )}
+                            {payment.notes && <p className="mt-1 text-xs text-slate-500">{payment.notes}</p>}
+                        </div>
+                    ))}
+                </CardContent>
+            </Card>
         </div>
     )
 }

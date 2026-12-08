@@ -159,6 +159,7 @@ class _ParentShellState extends State<ParentShell> with WidgetsBindingObserver {
                         openFinance: true,
                       ),
                     );
+                    unawaited(widget.repository.fetchFinance(force: true));
                     _openFinanceScreen();
                     return;
                   }
@@ -246,8 +247,6 @@ class _ParentShellState extends State<ParentShell> with WidgetsBindingObserver {
       MaterialPageRoute<void>(
         builder: (_) => MoreHubScreen(
           repository: widget.repository,
-          onOpenLeaves: () => setState(() => _tabIndex = 4),
-          onOpenProfile: _openProfileScreen,
         ),
       ),
     );
@@ -415,11 +414,10 @@ class _ParentShellState extends State<ParentShell> with WidgetsBindingObserver {
                       size: 21,
                       color: AppColors.wineDeep,
                     ),
-                    tooltip: 'More (Finance, Discipline, Profile)',
+                    tooltip: 'More (Finance & Discipline)',
                   ),
                   if ((repo.homeData?.financeSummary.totalDue ?? 0) > 0 ||
-                      (repo.homeData?.disciplineSummary.unreadCount ?? 0) > 0 ||
-                      (repo.homeData?.pendingLeavesCount ?? 0) > 0)
+                      (repo.homeData?.disciplineSummary.unreadCount ?? 0) > 0)
                     Positioned(
                       right: 6,
                       top: 7,
@@ -600,7 +598,7 @@ class ParentBottomNavigation extends StatelessWidget {
                 borderRadius: BorderRadius.circular(999),
                 boxShadow: const [
                   BoxShadow(
-                    color: Color(0x403A071B),
+                    color: Color(0x401E3A8A),
                     blurRadius: 16,
                     offset: Offset(0, 7),
                   ),

@@ -289,7 +289,7 @@ class _AttendanceSummaryCard extends StatelessWidget {
         border: isFilled ? null : Border.all(color: AppColors.border),
         boxShadow: [
           BoxShadow(
-            color: isFilled ? const Color(0x28350A1A) : const Color(0x10350A1A),
+            color: isFilled ? const Color(0x281E3A8A) : const Color(0x100F172A),
             blurRadius: 10,
             offset: const Offset(0, 5),
           ),
@@ -326,7 +326,7 @@ class _DailySessionCard extends StatelessWidget {
         border: Border.all(color: AppColors.border),
         boxShadow: const [
           BoxShadow(
-            color: Color(0x10350A1A),
+            color: Color(0x100F172A),
             blurRadius: 9,
             offset: Offset(0, 5),
           ),

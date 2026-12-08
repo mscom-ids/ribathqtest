@@ -289,7 +289,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                         ? 'Parent Portal'
                                         : 'Parent Portal • Instant & Offline',
                                     style: TextStyle(
-                                      color: Color(0xFFF3DCDF),
+                                      color: Color(0xFFDBEAFE),
                                       fontSize: 12.5,
                                     ),
                                   ),
@@ -410,13 +410,13 @@ class _LoginScreenState extends State<LoginScreen> {
                           Container(
                             padding: const EdgeInsets.all(12),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFFFEBEE),
+                              color: AppColors.dangerSoft,
                               borderRadius: BorderRadius.circular(12),
                             ),
                             child: Text(
                               _error!,
                               style: const TextStyle(
-                                color: Color(0xFF9E1F28),
+                                color: AppColors.danger,
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w600,
                               ),

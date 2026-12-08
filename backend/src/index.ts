@@ -6,7 +6,7 @@ import cookieParser from 'cookie-parser';
 import path from 'path';
 import compression from 'compression';
 import { isAllowedApiOrigin } from './utils/api-origin';
-import { db, startDatabaseKeepAlive, warmDatabasePool } from './config/db';
+import { closeDatabasePool, db, startDatabaseKeepAlive, warmDatabasePool } from './config/db';
 import { getMovementNotificationConfig, startMovementNotificationWorker } from './services/student-movement-notifications.service';
 import { getFcmStatus } from './services/parent-push.service';
 import { warmMonthlyBadgeHonours } from './services/parent-badges.service';
@@ -171,37 +171,51 @@ app.get('/api/health', async (req, res) => {
 });
 
 async function startServer() {
-  const notificationConfig = getMovementNotificationConfig();
-  if (notificationConfig) {
-    const queue = await db.query("SELECT to_regclass('public.student_movement_notifications') AS queue");
-    if (!queue.rows[0]?.queue) {
-      console.error('FATAL: Apply migration 20261012000000_student_movement_notifications.sql before enabling notifications');
-      process.exit(1);
-    }
-    if (notificationConfig.adminControls) {
-      const controls = await db.query("SELECT to_regclass('public.whatsapp_notification_settings') AS settings, to_regclass('public.whatsapp_notification_attempts') AS attempts");
-      if (!controls.rows[0]?.settings || !controls.rows[0]?.attempts) throw new Error('Apply WhatsApp admin controls migration before enabling admin control mode');
-    }
-  }
-  try {
-    await warmDatabasePool();
-  } catch (error: any) {
-    // Keep the API available during a temporary database outage. The normal
-    // read retry path will reconnect when the database becomes reachable.
-    console.warn('[STARTUP] Database pool warm-up failed:', error?.message || error);
-  }
+  const server = app.listen(PORT, () => {
+    void (async () => {
+      try {
+        const notificationConfig = getMovementNotificationConfig();
+        if (notificationConfig) {
+          const queue = await db.query("SELECT to_regclass('public.student_movement_notifications') AS queue");
+          if (!queue.rows[0]?.queue) {
+            console.error('FATAL: Apply migration 20261012000000_student_movement_notifications.sql before enabling notifications');
+            await closeDatabasePool().catch(() => undefined);
+            process.exit(1);
+          }
+          if (notificationConfig.adminControls) {
+            const controls = await db.query("SELECT to_regclass('public.whatsapp_notification_settings') AS settings, to_regclass('public.whatsapp_notification_attempts') AS attempts");
+            if (!controls.rows[0]?.settings || !controls.rows[0]?.attempts) {
+              throw new Error('Apply WhatsApp admin controls migration before enabling admin control mode');
+            }
+          }
+        }
+        try {
+          await warmDatabasePool();
+        } catch (error: any) {
+          // Keep the API available during a temporary database outage. The normal
+          // read retry path will reconnect when the database becomes reachable.
+          console.warn('[STARTUP] Database pool warm-up failed:', error?.message || error);
+        }
 
-  app.listen(PORT, () => {
-    startDatabaseKeepAlive();
-    startMovementNotificationWorker(db);
-    setTimeout(() => {
-      void warmMonthlyBadgeHonours(getCalculatedMonthlyReports);
-    }, 2000);
-    console.log(`[STARTUP] Server is running on port ${PORT}`);
+        startDatabaseKeepAlive();
+        startMovementNotificationWorker(db);
+        setTimeout(() => {
+          void warmMonthlyBadgeHonours(getCalculatedMonthlyReports);
+        }, 2000);
+        console.log(`[STARTUP] Server is running on port ${PORT}`);
+      } catch (err) {
+        console.error('[STARTUP] Failed; check database connectivity and notification environment settings', err);
+        await closeDatabasePool().catch(() => undefined);
+        process.exit(1);
+      }
+    })();
+  });
+
+  server.on('error', async (err: any) => {
+    console.error(`[STARTUP] Cannot bind port ${PORT}:`, err?.message || err);
+    await closeDatabasePool().catch(() => undefined);
+    process.exit(1);
   });
 }
 
-void startServer().catch(() => {
-  console.error('[STARTUP] Failed; check database connectivity and notification environment settings');
-  process.exit(1);
-});
+void startServer();

@@ -1,4 +1,24 @@
-import type { FinanceOpenItem, FinanceSummary } from "@/lib/finance-api"
+import type {
+    FinanceOpenItem,
+    FinancePayment,
+    FinanceStudentBalance,
+    FinanceSummary,
+    PaymentAccount,
+    StudentFinanceAccount,
+} from "@/lib/finance-api"
+
+const IST_TZ = "Asia/Kolkata"
+
+function parseDateValue(value?: string | null) {
+    if (!value) return null
+    const trimmed = String(value).trim()
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+        const parsed = new Date(`${trimmed}T00:00:00+05:30`)
+        return Number.isNaN(parsed.getTime()) ? null : parsed
+    }
+    const parsed = new Date(trimmed)
+    return Number.isNaN(parsed.getTime()) ? null : parsed
+}
 
 export function money(value?: number | string | null) {
     const amount = typeof value === "string" ? Number(value) : Number(value || 0)
@@ -12,20 +32,39 @@ export function money(value?: number | string | null) {
 
 export function shortDate(value?: string | null) {
     if (!value) return "—"
-    const date = new Date(value)
-    if (Number.isNaN(date.getTime())) return value
-    return date.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
+    const date = parseDateValue(value)
+    if (!date) return value
+    return date.toLocaleDateString("en-IN", {
+        timeZone: IST_TZ,
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+    })
 }
 
 export function shortDateTime(value?: string | null) {
     if (!value) return "—"
-    const date = new Date(value)
-    if (Number.isNaN(date.getTime())) return value
+    const date = parseDateValue(value)
+    if (!date) return value
     return date.toLocaleString("en-IN", {
+        timeZone: IST_TZ,
         day: "numeric",
         month: "short",
         hour: "numeric",
         minute: "2-digit",
+    })
+}
+
+export function monthLabel(value?: string | null) {
+    if (!value) return "—"
+    const normalized = String(value).trim().slice(0, 7)
+    if (!/^\d{4}-\d{2}$/.test(normalized)) return shortDate(value)
+    const date = new Date(`${normalized}-01T00:00:00+05:30`)
+    if (Number.isNaN(date.getTime())) return value
+    return date.toLocaleDateString("en-IN", {
+        timeZone: IST_TZ,
+        month: "short",
+        year: "numeric",
     })
 }
 
@@ -50,8 +89,8 @@ export function allocateOldestFirst(openItems: FinanceOpenItem[], paymentAmount:
         .sort((a, b) => {
             const leftValue = a.due_date || a.service_month || a.month
             const rightValue = b.due_date || b.service_month || b.month
-            const left = leftValue ? new Date(leftValue).getTime() : Number.MAX_SAFE_INTEGER
-            const right = rightValue ? new Date(rightValue).getTime() : Number.MAX_SAFE_INTEGER
+            const left = leftValue ? (parseDateValue(leftValue)?.getTime() ?? Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER
+            const right = rightValue ? (parseDateValue(rightValue)?.getTime() ?? Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER
             if (left !== right) return left - right
             return Number(a.allocation_priority ?? a.priority ?? 100) - Number(b.allocation_priority ?? b.priority ?? 100)
         })
@@ -73,17 +112,356 @@ export function allocateOldestFirst(openItems: FinanceOpenItem[], paymentAmount:
     }
 }
 
+function istDateParts(date = new Date()) {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: IST_TZ,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+    }).formatToParts(date)
+    const get = (type: string) => parts.find(p => p.type === type)?.value || ""
+    return {
+        year: Number(get("year")),
+        month: Number(get("month")),
+        day: Number(get("day")),
+    }
+}
+
 export function currentMonthValue() {
-    const now = new Date()
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`
+    const { year, month } = istDateParts()
+    return `${year}-${String(month).padStart(2, "0")}`
 }
 
 export function nextMonthValue() {
-    const now = new Date()
-    const next = new Date(now.getFullYear(), now.getMonth() + 1, 1)
-    return next.getFullYear() + "-" + String(next.getMonth() + 1).padStart(2, "0")
+    const { year, month } = istDateParts()
+    const next = new Date(Date.UTC(year, month, 1))
+    return `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, "0")}`
 }
+
 export function todayValue() {
-    const now = new Date()
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`
+    const { year, month, day } = istDateParts()
+    return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`
+}
+
+export function escapeHtml(value: unknown) {
+    return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;")
+}
+
+function csvCell(value: unknown) {
+    if (value === null || value === undefined) return ""
+    if (typeof value === "number" && Number.isFinite(value)) return String(value)
+    let text = String(value).replace(/\r?\n/g, " ")
+    if (/^[=+\-@\t\r]/.test(text) && !/^-\d+(\.\d+)?$/.test(text.trim())) {
+        text = `'${text}`
+    }
+    return `"${text.replace(/"/g, '""')}"`
+}
+
+export function downloadFinanceCsv(filename: string, headers: string[], rows: Array<Array<unknown>>) {
+    const lines = [
+        headers.map(csvCell).join(","),
+        ...rows.map(row => row.map(csvCell).join(",")),
+    ]
+    const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement("a")
+    link.href = url
+    link.download = filename.endsWith(".csv") ? filename : `${filename}.csv`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function openPrintDocument(title: string, bodyHtml: string) {
+    if (typeof window === "undefined") return false
+    const popup = window.open("", "_blank", "width=840,height=920")
+    if (!popup) return false
+    popup.document.open()
+    popup.document.write(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>${escapeHtml(title)}</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; margin: 28px; line-height: 1.45; }
+  .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 14px; margin-bottom: 18px; }
+  .brand { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+  .sub { font-size: 12px; color: #475569; margin-top: 2px; }
+  .badge { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #ecfdf5; color: #047857; }
+  .badge-rev { background: #fff1f2; color: #be123c; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 24px; margin-bottom: 18px; font-size: 13px; }
+  .kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 18px; }
+  .kpi { border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px 12px; }
+  .kpi-label { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #64748b; }
+  .kpi-val { font-size: 18px; font-weight: 700; margin-top: 3px; font-variant-numeric: tabular-nums; }
+  h3 { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #334155; margin: 18px 0 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { border-bottom: 1px solid #e2e8f0; padding: 7px 6px; text-align: left; }
+  th { font-size: 11px; text-transform: uppercase; color: #64748b; background: #f8fafc; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .footer { margin-top: 26px; padding-top: 10px; border-top: 1px dashed #cbd5e1; font-size: 11px; color: #64748b; display: flex; justify-content: space-between; }
+  .actions { margin-top: 18px; display: flex; gap: 10px; }
+  .btn { padding: 8px 16px; border-radius: 8px; border: 1px solid #cbd5e1; background: #0f172a; color: #fff; font-size: 13px; font-weight: 600; cursor: pointer; }
+  @media print { .actions { display: none; } body { margin: 14mm; } }
+</style>
+</head>
+<body>
+${bodyHtml}
+<div class="actions"><button class="btn" onclick="window.print()">Print / Save PDF</button></div>
+</body>
+</html>`)
+    popup.document.close()
+    popup.focus()
+    return true
+}
+
+export function formatPaymentTenders(
+    payment: Pick<FinancePayment, "method" | "payment_method" | "account_name" | "splits">,
+) {
+    if (payment.splits && payment.splits.length > 0) {
+        return payment.splits
+            .map(split => {
+                const methodLabel = split.method === "cash"
+                    ? "By Hand (Cash)"
+                    : `${String(split.method || "").toUpperCase()}${split.account_name ? ` · ${split.account_name}` : ""}`
+                return `${methodLabel}: ${money(split.amount)}`
+            })
+            .join(" + ")
+    }
+    const raw = (payment.method || payment.payment_method || "cash").toUpperCase()
+    const base = raw === "CASH" ? "BY HAND (CASH)" : raw
+    return payment.account_name ? `${base} · ${payment.account_name}` : base
+}
+
+export function summarizeMonthlyReceiptPeriod(
+    items: Array<{
+        obligation_type?: string
+        type?: string
+        category_name?: string | null
+        description?: string | null
+        month?: string | null
+        service_month?: string | null
+        due_date?: string | null
+    }>,
+) {
+    const isAdFee = (item: (typeof items)[number]) =>
+        /\bad(\.|m|mission)?\s*fee\b|\badmission\b/i.test(`${item.category_name || ""} ${item.description || ""}`)
+    const qualifies = items.some(item => {
+        const kind = item.obligation_type || item.type
+        return kind === "monthly_fee" || kind === "opening_balance" || isAdFee(item)
+    })
+    const monthKeys = Array.from(
+        new Set(
+            items
+                .filter(item => (item.obligation_type || item.type) === "monthly_fee")
+                .map(item => String(item.service_month || item.month || item.due_date || "").slice(0, 7))
+                .filter(m => /^\d{4}-\d{2}$/.test(m)),
+        ),
+    ).sort()
+
+    const fmtMonth = (ym: string) => {
+        const [y, m] = ym.split("-").map(Number)
+        return new Intl.DateTimeFormat("en-IN", { month: "short", year: "numeric", timeZone: IST_TZ }).format(
+            new Date(Date.UTC(y, (m || 1) - 1, 1)),
+        )
+    }
+
+    const includesAdFee = items.some(isAdFee)
+    let periodLabel = ""
+    let suggestedPrefix = ""
+    if (monthKeys.length === 1) {
+        periodLabel = fmtMonth(monthKeys[0])
+        suggestedPrefix = `${periodLabel} - `
+    } else if (monthKeys.length > 1) {
+        periodLabel = `${fmtMonth(monthKeys[0])} - ${fmtMonth(monthKeys[monthKeys.length - 1])}`
+        suggestedPrefix = `${periodLabel} - `
+    } else if (includesAdFee) {
+        periodLabel = "Ad.Fee"
+        suggestedPrefix = "Ad.Fee - "
+    }
+
+    return { qualifies, periodLabel, suggestedPrefix, includesAdFee, monthCount: monthKeys.length }
+}
+
+export function printFinanceReceipt({
+    student,
+    payment,
+}: {
+    student: FinanceStudentBalance
+    payment: FinancePayment
+}) {
+    const methodSummary = formatPaymentTenders(payment)
+    const allocations = payment.allocations || []
+    const splits = payment.splits || []
+    const unapplied = Number(payment.unapplied_amount || 0)
+    const refunded = Number(payment.refunded_amount || 0)
+    const receiptNo = payment.receipt_number || payment.id.slice(0, 8)
+    const statusBadge = payment.status === "reversed"
+        ? `<span class="badge badge-rev">REVERSED</span>`
+        : `<span class="badge">PAID RECEIPT</span>`
+
+    const allocationRows = allocations.map(a => `
+        <tr>
+            <td>${escapeHtml(a.description || "Fee item")}</td>
+            <td class="num">${escapeHtml(money(a.amount))}</td>
+        </tr>
+    `).join("")
+
+    const splitRows = splits.map(sp => `
+        <tr>
+            <td>${escapeHtml(sp.method === "cash" ? "By Hand (Cash)" : `${String(sp.method).toUpperCase()}${sp.account_name ? ` · ${sp.account_name}` : ""}`)}${sp.reference_number ? ` · Ref: ${escapeHtml(sp.reference_number)}` : ""}</td>
+            <td class="num">${escapeHtml(money(sp.amount))}</td>
+        </tr>
+    `).join("")
+
+    const bodyHtml = `
+        <div class="header">
+            <div>
+                <div class="brand">Ribathul Quran</div>
+                <div class="sub">Official Fee Payment Receipt</div>
+            </div>
+            <div style="text-align:right">
+                ${statusBadge}
+                <div class="sub" style="margin-top:4px">Receipt: <strong>${escapeHtml(receiptNo)}</strong></div>
+                ${payment.written_receipt_number ? `<div class="sub">Fee Book #: <strong>${escapeHtml(payment.written_receipt_number)}</strong></div>` : ""}
+            </div>
+        </div>
+        <div class="grid">
+            <div><strong>Student:</strong> ${escapeHtml(student.name)}</div>
+            <div><strong>Admission No:</strong> ${escapeHtml(student.adm_no || student.student_id || "—")}</div>
+            <div><strong>Class:</strong> ${escapeHtml([student.standard, student.division].filter(Boolean).join(" ") || "—")}</div>
+            <div><strong>Payment Date:</strong> ${escapeHtml(shortDate(payment.date || payment.created_at))}</div>
+            <div><strong>Received In:</strong> ${escapeHtml(methodSummary)}</div>
+            <div><strong>Amount Paid:</strong> <strong>${escapeHtml(money(payment.amount))}</strong></div>
+        </div>
+        ${splits.length > 0 ? `
+        <h3>Payment Split Breakdown</h3>
+        <table>
+            <thead><tr><th>Destination / Account</th><th class="num">Amount</th></tr></thead>
+            <tbody>${splitRows}</tbody>
+        </table>` : ""}
+        <h3>Allocation Breakdown</h3>
+        <table>
+            <thead><tr><th>Description</th><th class="num">Amount</th></tr></thead>
+            <tbody>
+                ${allocationRows || `<tr><td>Payment received (${escapeHtml(payment.allocation_status === "legacy_snapshot" ? "historical snapshot" : "unallocated")})</td><td class="num">${escapeHtml(money(payment.amount))}</td></tr>`}
+                ${unapplied > 0 ? `<tr><td>Advance credit balance held</td><td class="num">${escapeHtml(money(unapplied))}</td></tr>` : ""}
+                ${refunded > 0 ? `<tr><td>Refunded from credit</td><td class="num">${escapeHtml(money(refunded))}</td></tr>` : ""}
+            </tbody>
+        </table>
+        ${payment.notes ? `<p style="font-size:12px;color:#475569;margin-top:12px"><strong>Notes:</strong> ${escapeHtml(payment.notes)}</p>` : ""}
+        <div class="footer">
+            <span>Printed on ${escapeHtml(shortDateTime(new Date().toISOString()))} IST</span>
+            <span>Ribathul Quran Finance Desk</span>
+        </div>
+    `
+    return openPrintDocument(`Receipt-${receiptNo}`, bodyHtml)
+}
+
+export function printStudentStatement({ account }: { account: StudentFinanceAccount }) {
+    const { student, summary, open_items, payments, active_fee_rule } = account
+    const totalDue = summaryValue(summary, "total_due", "outstanding", "pending")
+    const overdue = summaryValue(summary, "overdue")
+    const credit = summaryValue(summary, "credit_balance", "credits")
+
+    const dueRows = open_items.map(item => `
+        <tr>
+            <td>${escapeHtml(item.description)}</td>
+            <td>${escapeHtml(item.due_date ? shortDate(item.due_date) : "—")}</td>
+            <td class="num">${escapeHtml(money(item.amount))}</td>
+            <td class="num">${escapeHtml(money(item.paid_amount ?? (Number(item.amount) - Number(item.balance))))}</td>
+            <td class="num"><strong>${escapeHtml(money(item.balance))}</strong></td>
+        </tr>
+    `).join("")
+
+    const paymentRows = payments.slice(0, 20).map(p => `
+        <tr>
+            <td>${escapeHtml(shortDate(p.date || p.created_at))}</td>
+            <td>${escapeHtml(p.written_receipt_number ? `${p.receipt_number || "Payment"} · Book ${p.written_receipt_number}` : (p.receipt_number || "Payment"))}</td>
+            <td>${escapeHtml(formatPaymentTenders(p))}</td>
+            <td>${escapeHtml(p.status === "reversed" ? "Reversed" : "Posted")}</td>
+            <td class="num"><strong>${escapeHtml(money(p.amount))}</strong></td>
+        </tr>
+    `).join("")
+
+    const bodyHtml = `
+        <div class="header">
+            <div>
+                <div class="brand">Ribathul Quran</div>
+                <div class="sub">Student Finance Statement</div>
+            </div>
+            <div style="text-align:right">
+                <div style="font-weight:700;font-size:14px">${escapeHtml(student.name)}</div>
+                <div class="sub">${escapeHtml([student.adm_no || student.student_id, student.standard, student.division].filter(Boolean).join(" · "))}</div>
+            </div>
+        </div>
+        <div class="kpis">
+            <div class="kpi"><div class="kpi-label">Total Due</div><div class="kpi-val">${escapeHtml(money(totalDue))}</div></div>
+            <div class="kpi"><div class="kpi-label">Overdue</div><div class="kpi-val" style="color:${overdue > 0 ? "#be123c" : "#0f172a"}">${escapeHtml(money(overdue))}</div></div>
+            <div class="kpi"><div class="kpi-label">Advance Credit</div><div class="kpi-val" style="color:${credit > 0 ? "#047857" : "#0f172a"}">${escapeHtml(money(credit))}</div></div>
+        </div>
+        ${active_fee_rule ? `<p style="font-size:12.5px;color:#334155"><strong>Active Monthly Fee Rule:</strong> ${escapeHtml(money(active_fee_rule.amount))}/month (${escapeHtml(active_fee_rule.label || active_fee_rule.source || "Schedule")})</p>` : ""}
+        <h3>Open Dues (${open_items.length})</h3>
+        <table>
+            <thead><tr><th>Item</th><th>Due Date</th><th class="num">Amount</th><th class="num">Paid</th><th class="num">Balance</th></tr></thead>
+            <tbody>${dueRows || `<tr><td colspan="5" style="color:#64748b">No open dues.</td></tr>`}</tbody>
+        </table>
+        <h3>Recent Payments (${Math.min(payments.length, 20)})</h3>
+        <table>
+            <thead><tr><th>Date</th><th>Receipt</th><th>Method</th><th>Status</th><th class="num">Amount</th></tr></thead>
+            <tbody>${paymentRows || `<tr><td colspan="5" style="color:#64748b">No payments recorded.</td></tr>`}</tbody>
+        </table>
+        <div class="footer">
+            <span>Generated on ${escapeHtml(shortDateTime(new Date().toISOString()))} IST</span>
+            <span>Ribathul Quran Finance Desk</span>
+        </div>
+    `
+    return openPrintDocument(`Statement-${student.adm_no || student.name}`, bodyHtml)
+}
+
+export function buildWhatsAppFinanceUrl({
+    studentName,
+    admNo,
+    totalDue,
+    overdue,
+    lastReceiptNumber,
+    writtenReceiptNumber,
+    lastPaidAmount,
+    accounts,
+}: {
+    studentName: string
+    admNo?: string
+    totalDue: number
+    overdue?: number
+    lastReceiptNumber?: string | null
+    writtenReceiptNumber?: string | null
+    lastPaidAmount?: number
+    accounts?: PaymentAccount[]
+}) {
+    const idLabel = admNo ? ` (${admNo})` : ""
+    const lines: string[] = [
+        `*Ribathul Quran — Fee Update*`,
+        `Student: ${studentName}${idLabel}`,
+    ]
+    if (lastPaidAmount && lastPaidAmount > 0) {
+        const refParts = [
+            lastReceiptNumber ? `Receipt: ${lastReceiptNumber}` : "",
+            writtenReceiptNumber ? `Fee Book: ${writtenReceiptNumber}` : "",
+        ].filter(Boolean)
+        lines.push(`Payment Received: ${money(lastPaidAmount)}${refParts.length ? ` (${refParts.join(", ")})` : ""}`)
+    }
+    if (totalDue > 0) {
+        lines.push(`Pending Balance: ${money(totalDue)}${overdue && overdue > 0 ? ` (Overdue: ${money(overdue)})` : ""}`)
+        const upi = (accounts || []).find(a => a.is_active !== false && a.account_type?.toLowerCase() === "upi")
+        if (upi?.details) lines.push(`UPI Payment ID: ${upi.details}`)
+    } else {
+        lines.push(`Status: All dues cleared.`)
+    }
+    return `https://api.whatsapp.com/send?text=${encodeURIComponent(lines.join("\n"))}`
 }

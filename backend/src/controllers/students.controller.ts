@@ -6,6 +6,8 @@ import { getStaffId } from '../utils/staff.utils';
 import { cachedResult, invalidateCacheByPrefix, makeCacheKey } from '../utils/server-cache';
 import { applyAcademicSnapshot, getAcademicYearContext, getStudentYearSnapshotMap } from '../utils/academic-year';
 import { addReadmittedStudentToCurrentBilling } from '../modules/finance/finance.billing';
+import { FinanceError } from '../modules/finance/finance.types';
+import { notifyParentsFinanceBatch } from '../services/parent-push.service';
 import { disconnectAlumniAssignments } from '../services/student-exit.service';
 import { emitParentStudentUpdate } from '../services/parent-realtime.service';
 
@@ -915,6 +917,14 @@ export const updateStudent = async (req: Request, res: Response) => {
 
       await client.query('COMMIT');
 
+      if (readmissionBilling?.created && readmissionBilling.created_months?.length) {
+        void notifyParentsFinanceBatch([{
+          studentId,
+          title: 'Monthly Fee Posted',
+          body: `Monthly fee posted for ${readmissionBilling.created_months.join(', ')} following readmission.`,
+        }]).catch(() => {});
+      }
+
       emitParentStudentUpdate({
         studentId,
         type: 'profile',
@@ -942,6 +952,14 @@ export const updateStudent = async (req: Request, res: Response) => {
     }
   } catch (err: any) {
     console.error('Error updating student:', err);
+    if (err instanceof FinanceError) {
+      return res.status(err.status).json({
+        success: false,
+        error: err.message,
+        code: err.code,
+        details: err.details,
+      });
+    }
     // Surface the PostgreSQL error detail so it's easier to diagnose (e.g. missing column)
     const detail = err.detail || err.hint || '';
     res.status(500).json({ success: false, error: `${err.message || 'Failed to update student'}${detail ? ` — ${detail}` : ''}` });

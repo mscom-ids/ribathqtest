@@ -125,7 +125,7 @@ class _ProfileTabState extends State<ProfileTab> {
               borderRadius: BorderRadius.circular(32),
               boxShadow: const [
                 BoxShadow(
-                  color: Color(0x332F0918),
+                  color: Color(0x331E3A8A),
                   blurRadius: 16,
                   offset: Offset(0, 8),
                 ),
@@ -152,7 +152,7 @@ class _ProfileTabState extends State<ProfileTab> {
                 const SizedBox(height: 8),
                 Text(
                   'Admission Number: $displayAdmNo',
-                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: Color(0xFFF3DCDF)),
+                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: Color(0xFFDBEAFE)),
                 ),
                 const SizedBox(height: 16),
                 _ProfilePill(
@@ -315,8 +315,8 @@ class _ProfileTabState extends State<ProfileTab> {
               widget.onSignedOut();
             },
             style: OutlinedButton.styleFrom(
-              foregroundColor: const Color(0xFFB3261E),
-              side: const BorderSide(color: Color(0xFFE5B5B2)),
+              foregroundColor: AppColors.danger,
+              side: const BorderSide(color: Color(0xFFFCA5A5)),
               padding: const EdgeInsets.symmetric(vertical: 14),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
@@ -324,7 +324,7 @@ class _ProfileTabState extends State<ProfileTab> {
             ),
             icon: const Icon(Icons.logout_rounded),
             label: const Text(
-              'Sign Out & Clear Offline Cache',
+              'Sign Out',
               style: TextStyle(fontWeight: FontWeight.w700),
             ),
           ),

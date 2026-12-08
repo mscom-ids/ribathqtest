@@ -1122,12 +1122,14 @@ class FinanceLastPayment {
   final String? date;
   final String? method;
   final String? receiptNumber;
+  final String? writtenReceiptNumber;
 
   const FinanceLastPayment({
     required this.amount,
     this.date,
     this.method,
     this.receiptNumber,
+    this.writtenReceiptNumber,
   });
 
   factory FinanceLastPayment.fromJson(Map<String, dynamic> json) {
@@ -1136,6 +1138,7 @@ class FinanceLastPayment {
       date: _cleanString(json['date']),
       method: _cleanString(json['method']),
       receiptNumber: _cleanString(json['receipt_number']),
+      writtenReceiptNumber: _cleanString(json['written_receipt_number']),
     );
   }
 }
@@ -1144,16 +1147,20 @@ class FinanceSummary {
   final double totalFees;
   final double totalPaid;
   final double totalDue;
+  final double overdue;
   final double creditBalance;
   final int openCount;
+  final int overdueCount;
   final FinanceLastPayment? lastPayment;
 
   const FinanceSummary({
     this.totalFees = 0,
     this.totalPaid = 0,
     this.totalDue = 0,
+    this.overdue = 0,
     this.creditBalance = 0,
     this.openCount = 0,
+    this.overdueCount = 0,
     this.lastPayment,
   });
 
@@ -1164,8 +1171,10 @@ class FinanceSummary {
       totalFees: _asDouble(json['total_fees']) ?? 0,
       totalPaid: _asDouble(json['total_paid']) ?? 0,
       totalDue: _asDouble(json['total_due']) ?? 0,
+      overdue: _asDouble(json['overdue']) ?? 0,
       creditBalance: _asDouble(json['credit_balance']) ?? 0,
       openCount: _asInt(json['open_count']) ?? 0,
+      overdueCount: _asInt(json['overdue_count']) ?? 0,
       lastPayment: last != null ? FinanceLastPayment.fromJson(last) : null,
     );
   }
@@ -1182,6 +1191,8 @@ class FinanceObligationItem {
   final String? dueDate;
   final String? month;
   final String status;
+  final bool isOverdue;
+  final bool isWaived;
 
   const FinanceObligationItem({
     required this.id,
@@ -1194,6 +1205,8 @@ class FinanceObligationItem {
     this.dueDate,
     this.month,
     required this.status,
+    this.isOverdue = false,
+    this.isWaived = false,
   });
 
   factory FinanceObligationItem.fromJson(Map<String, dynamic> json) {
@@ -1208,6 +1221,8 @@ class FinanceObligationItem {
       dueDate: _cleanString(json['due_date']),
       month: _cleanString(json['month']),
       status: (_cleanString(json['status']) ?? 'open').toLowerCase(),
+      isOverdue: json['is_overdue'] == true,
+      isWaived: json['is_waived'] == true,
     );
   }
 }
@@ -1232,16 +1247,45 @@ class FinancePaymentAllocation {
   }
 }
 
+class FinancePaymentSplit {
+  final String id;
+  final String method;
+  final String? accountName;
+  final double amount;
+  final String? referenceNumber;
+
+  const FinancePaymentSplit({
+    required this.id,
+    required this.method,
+    this.accountName,
+    required this.amount,
+    this.referenceNumber,
+  });
+
+  factory FinancePaymentSplit.fromJson(Map<String, dynamic> json) {
+    return FinancePaymentSplit(
+      id: (json['id'] ?? '').toString(),
+      method: (_cleanString(json['method']) ?? 'cash').toLowerCase(),
+      accountName: _cleanString(json['account_name']),
+      amount: _asDouble(json['amount']) ?? 0,
+      referenceNumber: _cleanString(json['reference_number']),
+    );
+  }
+}
+
 class FinancePaymentItem {
   final String id;
   final double amount;
   final double allocatedAmount;
   final double unappliedAmount;
+  final double refundedAmount;
   final String method;
   final String? receiptNumber;
+  final String? writtenReceiptNumber;
   final String? date;
   final String? notes;
   final String? accountName;
+  final List<FinancePaymentSplit> splits;
   final List<FinancePaymentAllocation> allocations;
 
   const FinancePaymentItem({
@@ -1249,26 +1293,36 @@ class FinancePaymentItem {
     required this.amount,
     required this.allocatedAmount,
     required this.unappliedAmount,
+    this.refundedAmount = 0,
     required this.method,
     this.receiptNumber,
+    this.writtenReceiptNumber,
     this.date,
     this.notes,
     this.accountName,
+    this.splits = const [],
     this.allocations = const [],
   });
 
   factory FinancePaymentItem.fromJson(Map<String, dynamic> json) {
     final allocRaw = (json['allocations'] as List<dynamic>?) ?? const [];
+    final splitRaw = (json['splits'] as List<dynamic>?) ?? const [];
     return FinancePaymentItem(
       id: (json['id'] ?? '').toString(),
       amount: _asDouble(json['amount']) ?? 0,
       allocatedAmount: _asDouble(json['allocated_amount']) ?? 0,
       unappliedAmount: _asDouble(json['unapplied_amount']) ?? 0,
+      refundedAmount: _asDouble(json['refunded_amount']) ?? 0,
       method: (_cleanString(json['method']) ?? 'cash').toLowerCase(),
       receiptNumber: _cleanString(json['receipt_number']),
+      writtenReceiptNumber: _cleanString(json['written_receipt_number']),
       date: _cleanString(json['date']),
       notes: _cleanString(json['notes']),
       accountName: _cleanString(json['account_name']),
+      splits: splitRaw
+          .whereType<Map<String, dynamic>>()
+          .map(FinancePaymentSplit.fromJson)
+          .toList(),
       allocations: allocRaw
           .whereType<Map<String, dynamic>>()
           .map(FinancePaymentAllocation.fromJson)
@@ -1277,15 +1331,40 @@ class FinancePaymentItem {
   }
 }
 
+class FinancePaymentAccount {
+  final String id;
+  final String accountHolder;
+  final String accountType;
+  final String? details;
+
+  const FinancePaymentAccount({
+    required this.id,
+    required this.accountHolder,
+    required this.accountType,
+    this.details,
+  });
+
+  factory FinancePaymentAccount.fromJson(Map<String, dynamic> json) {
+    return FinancePaymentAccount(
+      id: (json['id'] ?? '').toString(),
+      accountHolder: _cleanString(json['account_holder']) ?? 'School Account',
+      accountType: (_cleanString(json['account_type']) ?? 'upi').toLowerCase(),
+      details: _cleanString(json['details']),
+    );
+  }
+}
+
 class FinanceSectionData {
   final FinanceSummary summary;
   final List<FinanceObligationItem> obligations;
   final List<FinancePaymentItem> payments;
+  final List<FinancePaymentAccount> paymentAccounts;
 
   const FinanceSectionData({
     this.summary = const FinanceSummary(),
     this.obligations = const [],
     this.payments = const [],
+    this.paymentAccounts = const [],
   });
 
   factory FinanceSectionData.fromJson(Map<String, dynamic> json) {
@@ -1294,6 +1373,7 @@ class FinanceSectionData {
         : json;
     final oblRaw = (root['obligations'] as List<dynamic>?) ?? const [];
     final payRaw = (root['payments'] as List<dynamic>?) ?? const [];
+    final accRaw = (root['payment_accounts'] as List<dynamic>?) ?? const [];
     return FinanceSectionData(
       summary: FinanceSummary.fromJson(
         root['summary'] as Map<String, dynamic>?,
@@ -1305,6 +1385,10 @@ class FinanceSectionData {
       payments: payRaw
           .whereType<Map<String, dynamic>>()
           .map(FinancePaymentItem.fromJson)
+          .toList(),
+      paymentAccounts: accRaw
+          .whereType<Map<String, dynamic>>()
+          .map(FinancePaymentAccount.fromJson)
           .toList(),
     );
   }

@@ -9,14 +9,10 @@ import 'finance_screen.dart';
 
 class MoreHubScreen extends StatelessWidget {
   final ParentRepository repository;
-  final VoidCallback onOpenLeaves;
-  final VoidCallback onOpenProfile;
 
   const MoreHubScreen({
     super.key,
     required this.repository,
-    required this.onOpenLeaves,
-    required this.onOpenProfile,
   });
 
   static String _fmtInr(double amount) {
@@ -37,21 +33,23 @@ class MoreHubScreen extends StatelessWidget {
         final profile = repository.profileData;
         final home = repository.homeData;
         final financeSummary =
-            repository.financeData?.summary ??
-                home?.financeSummary ??
+            home?.financeSummary ??
+                repository.financeData?.summary ??
                 const FinanceSummary();
         final disciplineSummary =
-            repository.disciplineData?.summary ??
-                home?.disciplineSummary ??
+            home?.disciplineSummary ??
+                repository.disciplineData?.summary ??
                 const DisciplineSummary();
-        final pendingLeaves = home?.pendingLeavesCount ?? 0;
 
         final hasDue = financeSummary.totalDue > 0;
-        final financeSubtitle = hasDue
-            ? '${_fmtInr(financeSummary.totalDue)} due balance'
-            : financeSummary.totalPaid > 0
-                ? 'No pending payment • ${_fmtInr(financeSummary.totalPaid)} paid'
-                : 'No pending payment';
+        final hasOverdue = financeSummary.overdue > 0;
+        final financeSubtitle = hasOverdue
+            ? '${_fmtInr(financeSummary.totalDue)} due (${_fmtInr(financeSummary.overdue)} overdue)'
+            : hasDue
+                ? '${_fmtInr(financeSummary.totalDue)} due balance'
+                : financeSummary.totalPaid > 0
+                    ? 'No pending payment • ${_fmtInr(financeSummary.totalPaid)} paid'
+                    : 'No pending payment';
 
         final unreadDisc = disciplineSummary.unreadCount;
         final activeDisc = disciplineSummary.activeCount;
@@ -62,10 +60,6 @@ class MoreHubScreen extends StatelessWidget {
                 : disciplineSummary.totalCount > 0
                     ? '${disciplineSummary.totalCount} resolved record(s)'
                     : 'No records shared';
-
-        final leavesSubtitle = pendingLeaves > 0
-            ? '$pendingLeaves pending request${pendingLeaves == 1 ? '' : 's'} awaiting approval'
-            : 'Out-campus leave requests & history';
 
         return Scaffold(
           backgroundColor: AppColors.surface,
@@ -111,7 +105,7 @@ class MoreHubScreen extends StatelessWidget {
                             Text(
                               'Adm No: ${child.admNo}${child.standard != null ? ' • ${child.standard}' : ''}',
                               style: const TextStyle(
-                                color: Color(0xFFF3DCDF),
+                                color: Color(0xFFDBEAFE),
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
                               ),
@@ -129,7 +123,11 @@ class MoreHubScreen extends StatelessWidget {
                 iconColor: hasDue ? AppColors.danger : AppColors.emerald,
                 title: 'Finance & Fees',
                 subtitle: financeSubtitle,
-                badgeText: hasDue ? 'DUE' : 'CLEAR',
+                badgeText: hasOverdue
+                    ? 'OVERDUE'
+                    : hasDue
+                        ? 'DUE'
+                        : 'CLEAR',
                 badgeBg: hasDue ? AppColors.dangerSoft : AppColors.emeraldSoft,
                 badgeFg: hasDue ? AppColors.danger : AppColors.emerald,
                 onTap: () {
@@ -171,35 +169,6 @@ class MoreHubScreen extends StatelessWidget {
                       builder: (_) => DisciplineScreen(repository: repository),
                     ),
                   );
-                },
-              ),
-              _HubTile(
-                icon: Icons.event_note_rounded,
-                iconBg: pendingLeaves > 0
-                    ? const Color(0xFFFEF3C7)
-                    : AppColors.wineSoft,
-                iconColor: pendingLeaves > 0
-                    ? const Color(0xFFB45309)
-                    : AppColors.wineDeep,
-                title: 'Leaves & Approvals',
-                subtitle: leavesSubtitle,
-                badgeText: pendingLeaves > 0 ? 'PENDING' : null,
-                badgeBg: const Color(0xFFFEF3C7),
-                badgeFg: const Color(0xFFB45309),
-                onTap: () {
-                  Navigator.of(context).pop();
-                  onOpenLeaves();
-                },
-              ),
-              _HubTile(
-                icon: Icons.person_outline_rounded,
-                iconBg: AppColors.wineSoft,
-                iconColor: AppColors.wineDeep,
-                title: 'Student Profile & Settings',
-                subtitle: 'Student profile, achievements, sync & notifications',
-                onTap: () {
-                  Navigator.of(context).pop();
-                  onOpenProfile();
                 },
               ),
             ],

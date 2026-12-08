@@ -3,7 +3,15 @@ import { FinanceActor, FinanceError } from './finance.types';
 import { requireFinanceManager } from './finance.auth';
 import { date, idempotencyKey, month } from './finance.validation';
 import { allocateOldestFirst, moneyToPaise, paiseToMoney } from '../../utils/finance-money';
-import { emitParentStudentUpdate } from '../../services/parent-realtime.service';
+import { notifyParentsFinanceBatch } from '../../services/parent-push.service';
+
+const SAFE_READMISSION_DATE_SQL = `(
+    CASE
+      WHEN COALESCE(s.comprehensive_details->>'finance_readmission_date', '') ~ '^\\d{4}-\\d{2}-\\d{2}$'
+      THEN (s.comprehensive_details->>'finance_readmission_date')::date
+      ELSE NULL
+    END
+)`;
 
 type Queryable = {
     query: (text: string, params?: any[]) => Promise<{ rows: any[]; rowCount?: number | null }>;
@@ -66,11 +74,12 @@ const BILLING_CANDIDATES_SQL = `
       ON existing.student_id = s.adm_no
      AND existing.service_month = $1::date
      AND existing.obligation_type = 'monthly_fee'
+     AND existing.status <> 'void'
     WHERE s.status = 'active'
       AND (s.admission_date IS NULL OR s.admission_date < ($1::date + INTERVAL '1 month'))
       AND (
-          s.comprehensive_details->>'finance_readmission_date' IS NULL
-          OR (s.comprehensive_details->>'finance_readmission_date')::date < ($1::date + INTERVAL '1 month')
+          ${SAFE_READMISSION_DATE_SQL} IS NULL
+          OR ${SAFE_READMISSION_DATE_SQL} < ($1::date + INTERVAL '1 month')
       )
 `;
 
@@ -226,13 +235,13 @@ export async function previewMonthlyFees(actor: FinanceActor, monthInput: unknow
         `SELECT s.adm_no AS student_id, s.name AS student_name,
                 CASE
                     WHEN s.admission_date >= ($1::date + INTERVAL '1 month') THEN 'Admission starts after this month'
-                    WHEN (s.comprehensive_details->>'finance_readmission_date')::date >= ($1::date + INTERVAL '1 month') THEN 'Readmission starts after this month'
+                    WHEN ${SAFE_READMISSION_DATE_SQL} >= ($1::date + INTERVAL '1 month') THEN 'Readmission starts after this month'
                     ELSE 'Check enrollment dates'
                 END AS reason
          FROM students s
          WHERE s.status = 'active'
            AND (s.admission_date >= ($1::date + INTERVAL '1 month')
-                OR (s.comprehensive_details->>'finance_readmission_date')::date >= ($1::date + INTERVAL '1 month'))
+                OR ${SAFE_READMISSION_DATE_SQL} >= ($1::date + INTERVAL '1 month'))
          ORDER BY s.name, s.adm_no`,
         [serviceMonth],
     )]);
@@ -335,7 +344,7 @@ export async function publishMonthlyFees(actor: FinanceActor, body: any) {
                     c.fee_schedule_id,
                     c.fee_agreement_id,
                     $3,
-                    'monthly-fee:' || to_char($1::date, 'YYYY-MM') || ':' || c.student_id,
+                    'monthly-fee:' || to_char($1::date, 'YYYY-MM') || ':' || c.student_id || ':' || $3::text,
                     $4,
                     false,
                     'approved',
@@ -345,7 +354,7 @@ export async function publishMonthlyFees(actor: FinanceActor, body: any) {
              WHERE c.fee_schedule_id IS NOT NULL
                AND c.existing_obligation_id IS NULL
              ON CONFLICT (student_id, service_month)
-                 WHERE obligation_type = 'monthly_fee'
+                 WHERE obligation_type = 'monthly_fee' AND status <> 'void'
              DO NOTHING
              RETURNING id, student_id, amount`,
             [serviceMonth, dueDate, run.id, actor.staffId],
@@ -379,15 +388,13 @@ export async function publishMonthlyFees(actor: FinanceActor, body: any) {
         });
         publishStage = 'committing the monthly fees';
         await client.query('COMMIT');
-        for (const row of billed.rows) {
-            emitParentStudentUpdate({
+        void notifyParentsFinanceBatch(
+            billed.rows.map(row => ({
                 studentId: String(row.student_id),
-                type: 'finance',
-                screen: 'finance',
                 title: 'Monthly Fee Published',
-                body: `Monthly fee for ${serviceMonth.slice(0, 7)} posted.`,
-            });
-        }
+                body: `Monthly fee for ${serviceMonth.slice(0, 7)} (₹${row.amount}) posted.`,
+            })),
+        ).catch(() => {});
         return { run: published.rows[0], duplicate: false };
     } catch (error) {
         await client.query('ROLLBACK').catch(() => undefined);
@@ -485,11 +492,11 @@ async function addReadmittedStudentToPublishedMonth(
                  CASE WHEN $3::numeric = 0 THEN 'paid' ELSE 'open' END,
                  10, $5, $6, $7, $8, $9, false, 'approved', $9, NOW())
          ON CONFLICT (student_id, service_month)
-             WHERE obligation_type = 'monthly_fee'
+             WHERE obligation_type = 'monthly_fee' AND status <> 'void'
          DO NOTHING
          RETURNING id`,
         [studentId, serviceMonth, row.final_amount, dueDate, row.fee_schedule_id,
-            row.fee_agreement_id, runId, `monthly-fee:${serviceMonth.slice(0, 7)}:${studentId}`, staffId],
+            row.fee_agreement_id, runId, `monthly-fee:${serviceMonth.slice(0, 7)}:${studentId}:${runId}`, staffId],
     );
     const count = inserted.rows.length;
     if (count) await applyUnappliedCredits(client, runId);

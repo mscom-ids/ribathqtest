@@ -100,7 +100,7 @@ class _RibathParentAppState extends State<RibathParentApp> {
             selectedBackgroundColor: AppColors.wineSoft,
             selectedForegroundColor: AppColors.wineDeep,
             foregroundColor: AppColors.textMuted,
-            side: const BorderSide(color: Color(0xFFE5CDD3)),
+            side: const BorderSide(color: AppColors.border),
           ),
         ),
       ),

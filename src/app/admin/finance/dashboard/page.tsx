@@ -1,7 +1,7 @@
 import { FinanceWorkspace } from "@/components/finance/finance-workspace"
 import type { FinanceView } from "@/lib/finance-api"
 
-const VALID_VIEWS = new Set<FinanceView>(["overview", "dues", "transactions", "setup"])
+const VALID_VIEWS = new Set<FinanceView>(["overview", "dues", "billing", "reports", "transactions", "setup"])
 
 export default async function FinanceDashboardPage({
     searchParams,

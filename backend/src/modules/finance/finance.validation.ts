@@ -64,12 +64,101 @@ export function idempotencyKey(input: unknown) {
     }
 }
 
+export type SingleTenderMethod = 'cash' | 'upi' | 'bank';
+
+export type ResolvedPaymentSplit = {
+    method: SingleTenderMethod;
+    payment_account_id: string | null;
+    amount: string;
+    amountPaise: number;
+    reference_number: string | null;
+};
+
+export type ResolvedPaymentTenders = {
+    method: SingleTenderMethod | 'split';
+    paymentAccountId: string | null;
+    isSplit: boolean;
+    splits: ResolvedPaymentSplit[];
+};
+
 export function paymentMethod(input: unknown) {
     const value = requiredText(input, 'Payment method', 30).toLowerCase();
     if (!['cash', 'upi', 'bank'].includes(value)) {
         throw new FinanceError(400, 'Payment method must be cash, UPI, or bank.', 'VALIDATION_ERROR');
     }
     return value;
+}
+
+export function resolvePaymentTenders(body: any, totalPaise: number): ResolvedPaymentTenders {
+    const rawSplits = body?.splits;
+    if (rawSplits !== undefined && rawSplits !== null) {
+        if (!Array.isArray(rawSplits)) {
+            throw new FinanceError(400, 'Payment splits must be a list.', 'VALIDATION_ERROR');
+        }
+        if (rawSplits.length > 0) {
+            if (rawSplits.length > 20) {
+                throw new FinanceError(400, 'A single collection can include at most 20 split destinations.', 'VALIDATION_ERROR');
+            }
+            let sumPaise = 0;
+            const parsedSplits: ResolvedPaymentSplit[] = rawSplits.map((entry: any, index: number) => {
+                const label = `Destination ${index + 1}`;
+                const splitMethod = paymentMethod(entry?.method) as SingleTenderMethod;
+                const accountId = optionalUuid(entry?.payment_account_id || entry?.account_id, `${label} account`);
+                if (splitMethod === 'cash' && accountId) {
+                    throw new FinanceError(400, `${label}: By hand (cash) cannot select a bank or UPI account.`, 'PAYMENT_ACCOUNT_NOT_ALLOWED');
+                }
+                if (splitMethod !== 'cash' && !accountId) {
+                    throw new FinanceError(400, `${label}: Choose whose bank or UPI account received this amount.`, 'PAYMENT_ACCOUNT_REQUIRED');
+                }
+                const parsed = money(entry?.amount, `${label} amount`);
+                sumPaise += parsed.paise;
+                return {
+                    method: splitMethod,
+                    payment_account_id: accountId,
+                    amount: parsed.value,
+                    amountPaise: parsed.paise,
+                    reference_number: optionalText(entry?.reference_number, `${label} reference`, 120),
+                };
+            });
+            if (sumPaise !== totalPaise) {
+                throw new FinanceError(
+                    400,
+                    `Split account amounts (₹${paiseToMoney(sumPaise)}) must equal the total amount received (₹${paiseToMoney(totalPaise)}).`,
+                    'SPLIT_TOTAL_MISMATCH',
+                );
+            }
+            if (parsedSplits.length === 1) {
+                const only = parsedSplits[0];
+                return {
+                    method: only.method,
+                    paymentAccountId: only.payment_account_id,
+                    isSplit: false,
+                    splits: [],
+                };
+            }
+            return {
+                method: 'split',
+                paymentAccountId: null,
+                isSplit: true,
+                splits: parsedSplits,
+            };
+        }
+    }
+
+    const method = paymentMethod(body?.payment_method || body?.method) as SingleTenderMethod;
+    const paymentAccountId = optionalUuid(body?.payment_account_id || body?.account_id, 'Payment account');
+    if (method !== 'cash' && !paymentAccountId) {
+        throw new FinanceError(400, 'A receiving account is required for non-cash payments.', 'PAYMENT_ACCOUNT_REQUIRED');
+    }
+    if (method === 'cash' && paymentAccountId) {
+        throw new FinanceError(400, 'Cash payments cannot be linked to a bank or UPI account.', 'PAYMENT_ACCOUNT_NOT_ALLOWED');
+    }
+    return {
+        method,
+        paymentAccountId,
+        isSplit: false,
+        splits: [],
+    };
 }
 
 export function capability(input: unknown): FinanceCapability {

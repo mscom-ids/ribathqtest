@@ -469,7 +469,7 @@ export async function notifyParentsFinanceUpdate(options: {
   body: string;
   notifyPush?: boolean;
 }) {
-  const studentId = String(options.studentId || '').trim().toUpperCase();
+  const studentId = String(options.studentId || '').trim();
   if (!studentId) return;
 
   emitParentStudentUpdate({
@@ -482,21 +482,85 @@ export async function notifyParentsFinanceUpdate(options: {
 
   if (options.notifyPush === false || !getFirebaseMessaging()) return;
 
-  const studentRes = await db.query(`SELECT name FROM students WHERE adm_no = $1 LIMIT 1`, [studentId]);
-  const studentName = String(studentRes.rows[0]?.name || studentId);
+  const studentRes = await db.query(
+    `SELECT adm_no, name FROM students WHERE lower(adm_no) = lower($1) LIMIT 1`,
+    [studentId],
+  );
+  const resolvedId = String(studentRes.rows[0]?.adm_no || studentId);
+  const studentName = String(studentRes.rows[0]?.name || resolvedId);
 
   await sendParentPushMessages([
     {
-      studentId,
+      studentId: resolvedId,
       title: options.title,
       body: `${studentName}: ${options.body}`,
       data: {
         type: 'finance',
         screen: 'finance',
-        student_id: studentId,
+        student_id: resolvedId,
       },
     },
   ]);
+}
+
+export async function notifyParentsFinanceBatch(
+  items: Array<{
+    studentId: string;
+    title: string;
+    body: string;
+  }>,
+  options: { notifyPush?: boolean } = {},
+) {
+  const cleaned = items
+    .map(item => ({
+      studentId: String(item.studentId || '').trim(),
+      title: item.title,
+      body: item.body,
+    }))
+    .filter(item => item.studentId.length > 0);
+  if (!cleaned.length) return;
+
+  for (const item of cleaned) {
+    emitParentStudentUpdate({
+      studentId: item.studentId,
+      type: 'finance',
+      screen: 'finance',
+      title: item.title,
+      body: item.body,
+    });
+  }
+
+  if (options.notifyPush === false || !getFirebaseMessaging()) return;
+
+  const uniqueLowerIds = Array.from(new Set(cleaned.map(item => item.studentId.toLowerCase())));
+  const studentsRes = await db.query(
+    `SELECT adm_no, name FROM students WHERE lower(adm_no) = ANY($1::text[])`,
+    [uniqueLowerIds],
+  );
+  const studentMap = new Map<string, { admNo: string; name: string }>(
+    studentsRes.rows.map((r: any) => [
+      String(r.adm_no).toLowerCase(),
+      { admNo: String(r.adm_no), name: String(r.name || r.adm_no) },
+    ]),
+  );
+
+  const pushMessages: PushStudentMessage[] = cleaned.map(item => {
+    const meta = studentMap.get(item.studentId.toLowerCase());
+    const resolvedId = meta?.admNo || item.studentId;
+    const studentName = meta?.name || resolvedId;
+    return {
+      studentId: resolvedId,
+      title: item.title,
+      body: `${studentName}: ${item.body}`,
+      data: {
+        type: 'finance',
+        screen: 'finance',
+        student_id: resolvedId,
+      },
+    };
+  });
+
+  await sendParentPushMessages(pushMessages);
 }
 
 export async function notifyParentsDisciplineNotice(options: {

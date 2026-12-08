@@ -1,14 +1,18 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { isAxiosError } from "axios"
 import {
     AlertCircle,
     ArrowRight,
+    BarChart3,
+    CalendarClock,
     CalendarDays,
     CreditCard,
+    Download,
+    Grid2X2,
     IndianRupee,
     Landmark,
-    Loader2,
     Plus,
     ReceiptText,
     RefreshCw,
@@ -17,6 +21,7 @@ import {
     ShieldAlert,
     Tag,
     TrendingDown,
+    Users,
     WalletCards,
 } from "lucide-react"
 
@@ -42,59 +47,97 @@ import {
     type FinanceStudentBalance,
     type FinanceView,
     type FinanceWorkspaceResponse,
+    type StudentDirectoryEntry,
     type StudentFinanceAccount,
 } from "@/lib/finance-api"
-import { AddChargeSheet, CollectPaymentSheet } from "./finance-action-sheets"
+import { AddChargeSheet, CollectPaymentSheet, type ChargeSheetMode } from "./finance-action-sheets"
+import { BillingGridPanel } from "./finance-billing-grid"
+import { FinanceReportsPanel } from "./finance-reports"
 import { FinanceSetupPanel } from "./finance-setup"
-import { currentMonthValue, money, shortDateTime, summaryValue } from "./finance-utils"
+import { currentMonthValue, downloadFinanceCsv, money, shortDateTime, summaryValue, todayValue } from "./finance-utils"
 import { StudentAccountSheet } from "./student-account-sheet"
 
-type WorkspaceAction = "charge" | "payment" | null
+type WorkspaceAction = ChargeSheetMode | "payment" | null
 
 const VIEW_META: Record<FinanceView, { label: string; icon: typeof Landmark }> = {
     overview: { label: "Overview", icon: Landmark },
     dues: { label: "Dues", icon: WalletCards },
+    billing: { label: "Billing matrix", icon: Grid2X2 },
+    reports: { label: "Reports", icon: BarChart3 },
     transactions: { label: "Recent activity", icon: ReceiptText },
     setup: { label: "Setup", icon: Settings2 },
 }
 
+const VALID_VIEWS = new Set<FinanceView>(["overview", "dues", "billing", "reports", "transactions", "setup"])
+
 export function FinanceWorkspace({ mode, initialView = "overview" }: { mode: FinanceMode; initialView?: FinanceView }) {
-    const [view, setView] = useState<FinanceView>(mode === "staff" && initialView === "setup" ? "overview" : initialView)
+    const [view, setView] = useState<FinanceView>(() => {
+        if (typeof window !== "undefined") {
+            const urlView = new URLSearchParams(window.location.search).get("view")
+            if (urlView && VALID_VIEWS.has(urlView as FinanceView)) {
+                if (mode === "staff" && (urlView === "setup" || urlView === "billing")) return "overview"
+                if (mode === "leadership" && (urlView === "setup" || urlView === "billing")) return "overview"
+                return urlView as FinanceView
+            }
+        }
+        return mode !== "admin" && (initialView === "setup" || initialView === "billing") ? "overview" : initialView
+    })
     const [month, setMonth] = useState(currentMonthValue())
     const [search, setSearch] = useState("")
     const [debouncedSearch, setDebouncedSearch] = useState("")
     const [status, setStatus] = useState("")
+    const [standardFilter, setStandardFilter] = useState("")
     const [workspace, setWorkspace] = useState<FinanceWorkspaceResponse | null>(null)
+    const [directoryStudents, setDirectoryStudents] = useState<StudentDirectoryEntry[]>([])
     const [loading, setLoading] = useState(true)
     const [refreshing, setRefreshing] = useState(false)
     const [error, setError] = useState("")
+    const [errorStatus, setErrorStatus] = useState<number | null>(null)
+    const [isDelegatedStaff, setIsDelegatedStaff] = useState(false)
     const [accountOpen, setAccountOpen] = useState(false)
     const [accountLoading, setAccountLoading] = useState(false)
     const [account, setAccount] = useState<StudentFinanceAccount | null>(null)
     const [action, setAction] = useState<WorkspaceAction>(null)
     const [actionStudentId, setActionStudentId] = useState("")
+    const [actionObligationId, setActionObligationId] = useState("")
+    const [actionMonth, setActionMonth] = useState<string | undefined>(undefined)
     const workspaceRequest = useRef(0)
+    const deepLinkedStudentHandled = useRef(false)
+
+    useEffect(() => {
+        if (typeof window !== "undefined") {
+            setIsDelegatedStaff(Boolean(sessionStorage.getItem("delegationToken")))
+        }
+    }, [])
 
     useEffect(() => {
         const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), 300)
         return () => window.clearTimeout(timer)
     }, [search])
 
+    const loadDirectory = useCallback(async () => {
+        try {
+            const res = await financeApi.getStudentDirectory(true)
+            if (res.success && Array.isArray(res.data)) {
+                setDirectoryStudents(res.data)
+            }
+        } catch {
+            // Fall back silently to workspace.students when directory is unavailable
+        }
+    }, [])
+
     const loadWorkspace = useCallback(async (silent = false) => {
         const requestId = ++workspaceRequest.current
         if (silent) setRefreshing(true)
         else setLoading(true)
         setError("")
+        setErrorStatus(null)
         try {
             const result = await financeApi.getWorkspace({
                 month,
                 search: debouncedSearch || undefined,
                 status: status || undefined,
-                // High enough to cover the whole active roster (not just the
-                // students with the largest outstanding balance) — the Setup
-                // tab's "Choose student" pickers rely on this same list and
-                // need every active student to be selectable, including
-                // students with zero dues.
+                standard: standardFilter || undefined,
                 limit: 1000,
             })
             if (requestId !== workspaceRequest.current) return
@@ -102,6 +145,8 @@ export function FinanceWorkspace({ mode, initialView = "overview" }: { mode: Fin
             setWorkspace(result)
         } catch (requestError) {
             if (requestId !== workspaceRequest.current) return
+            const httpStatus = isAxiosError(requestError) ? requestError.response?.status ?? null : null
+            setErrorStatus(httpStatus)
             setError(financeErrorMessage(requestError, "Finance workspace could not be loaded"))
         } finally {
             if (requestId === workspaceRequest.current) {
@@ -109,45 +154,59 @@ export function FinanceWorkspace({ mode, initialView = "overview" }: { mode: Fin
                 setRefreshing(false)
             }
         }
-    }, [month, debouncedSearch, status])
+    }, [month, debouncedSearch, status, standardFilter])
 
     useEffect(() => { void loadWorkspace() }, [loadWorkspace])
+    useEffect(() => { void loadDirectory() }, [loadDirectory])
 
+    const effectiveMode: FinanceMode = workspace?.mode || mode
     const capabilities = workspace?.capabilities
     const capability = useCallback((keys: string[], adminFallback = true) => {
-        if (!capabilities) return mode === "admin" && adminFallback
+        if (!capabilities) return effectiveMode === "admin" && adminFallback
         return keys.some(key => hasFinanceCapability(capabilities, key, false))
-    }, [capabilities, mode])
+    }, [capabilities, effectiveMode])
 
-    const canViewOverview = capability(["can_view_overview", "view_overview", "finance:view"])
-    const canViewDues = capability(["can_view_dues", "view_dues", "ledger:view", "can_collect_payment", "can_add_charge"])
-    const canViewTransactions = capability(["can_view_transactions", "view_transactions", "transactions:view", "can_collect_payment", "can_add_charge"])
-    const canAddCharge = capability(["can_add_charge", "add_charge", "charge:create"])
-    const canCollectPayment = capability(["can_collect_payment", "can_record_payment", "collect_payment", "payment:collect"])
-    const canManageFinance = capability(["can_manage_setup", "manage_setup", "finance:manage"])
-    const canManageSetup = mode === "admin" && canManageFinance
+    const canViewOverview = effectiveMode === "leadership" || capability(["can_view_overview", "view_overview", "finance:view"])
+    const canViewDues = effectiveMode === "leadership" || capability(["can_view_dues", "view_dues", "ledger:view", "can_collect_payment", "can_add_charge"])
+    const canViewTransactions = effectiveMode === "leadership" || capability(["can_view_transactions", "view_transactions", "transactions:view", "can_collect_payment", "can_add_charge"])
+    const canAddCharge = effectiveMode !== "leadership" && capability(["can_add_charge", "add_charge", "charge:create"], effectiveMode === "admin")
+    const canCollectPayment = effectiveMode !== "leadership" && capability(["can_collect_payment", "can_record_payment", "collect_payment", "payment:collect"], effectiveMode === "admin")
+    const canManageFinance = effectiveMode === "admin" && capability(["can_manage_setup", "manage_setup", "finance:manage"])
+    const canManageSetup = effectiveMode === "admin" && canManageFinance
+    const canViewReports = effectiveMode === "admin" || effectiveMode === "leadership" || canCollectPayment || capability(["ledger:view"])
 
     const availableViews = useMemo(() => {
         const values: FinanceView[] = []
         if (canViewOverview) values.push("overview")
         if (canViewDues) values.push("dues")
+        if (canManageSetup) values.push("billing")
+        if (canViewReports) values.push("reports")
         if (canViewTransactions) values.push("transactions")
         if (canManageSetup) values.push("setup")
         return values
-    }, [canViewOverview, canViewDues, canViewTransactions, canManageSetup])
+    }, [canViewOverview, canViewDues, canManageSetup, canViewReports, canViewTransactions])
 
     useEffect(() => {
         if (availableViews.length && !availableViews.includes(view)) setView(availableViews[0])
     }, [availableViews, view])
 
     const students = workspace?.students || []
+    const pickerStudents: FinanceStudentBalance[] = useMemo(
+        () => (directoryStudents.length ? directoryStudents : workspace?.students || []),
+        [directoryStudents, workspace?.students],
+    )
+    const standards = useMemo(
+        () => Array.from(new Set(pickerStudents.map(s => s.standard).filter((v): v is string => Boolean(v)))).sort(),
+        [pickerStudents],
+    )
+
     const setup = workspace?.setup || {}
     const categories = useMemo(() => {
         const source = setup.categories || workspace?.categories || []
-        if (mode === "admin") return source.filter(category => category.is_active !== false)
+        if (effectiveMode === "admin") return source.filter(category => category.is_active !== false)
         const allowed = allowedFinanceCategoryIds(capabilities)
         return source.filter(category => category.is_active !== false && (!allowed.length || allowed.includes(category.id)))
-    }, [setup.categories, workspace?.categories, mode, capabilities])
+    }, [setup.categories, workspace?.categories, effectiveMode, capabilities])
     const accounts = (setup.accounts || workspace?.accounts || []).filter(account => account.is_active !== false)
 
     function selectView(next: FinanceView) {
@@ -159,7 +218,7 @@ export function FinanceWorkspace({ mode, initialView = "overview" }: { mode: Fin
         }
     }
 
-    async function openStudentAccount(student: FinanceStudentBalance | string) {
+    const openStudentAccount = useCallback(async (student: FinanceStudentBalance | string) => {
         const studentId = typeof student === "string" ? student : studentFinanceId(student)
         if (!studentId) return
         setAccountOpen(true)
@@ -174,16 +233,31 @@ export function FinanceWorkspace({ mode, initialView = "overview" }: { mode: Fin
         } finally {
             setAccountLoading(false)
         }
-    }
+    }, [])
 
-    function openAction(nextAction: Exclude<WorkspaceAction, null>, studentId = "") {
+    useEffect(() => {
+        if (deepLinkedStudentHandled.current || typeof window === "undefined") return
+        const studentParam = new URLSearchParams(window.location.search).get("student")
+        if (!studentParam) {
+            deepLinkedStudentHandled.current = true
+            return
+        }
+        if (workspace || !loading) {
+            deepLinkedStudentHandled.current = true
+            void openStudentAccount(studentParam)
+        }
+    }, [workspace, loading, openStudentAccount])
+
+    function openAction(nextAction: Exclude<WorkspaceAction, null>, studentId = "", obligationId = "", targetMonth?: string) {
         setActionStudentId(studentId)
+        setActionObligationId(obligationId)
+        setActionMonth(targetMonth)
         setAction(nextAction)
     }
 
     async function afterMutation(nextAccount?: StudentFinanceAccount) {
         if (nextAccount) setAccount(nextAccount)
-        await loadWorkspace(true)
+        await Promise.all([loadWorkspace(true), loadDirectory()])
     }
 
     async function afterCorrection(studentId: string) {
@@ -192,6 +266,7 @@ export function FinanceWorkspace({ mode, initialView = "overview" }: { mode: Fin
             const [result] = await Promise.all([
                 financeApi.getStudentAccount(studentId),
                 loadWorkspace(true),
+                loadDirectory(),
             ])
             if (!result.success) throw new Error(result.error || "Student account could not be refreshed")
             setAccount(result.account)
@@ -202,22 +277,42 @@ export function FinanceWorkspace({ mode, initialView = "overview" }: { mode: Fin
         }
     }
 
+    if (isDelegatedStaff && mode === "staff") {
+        return <FinanceDelegationBlockedState />
+    }
+
     if (loading && !workspace) return <FinanceWorkspaceSkeleton />
 
-    if (!loading && mode === "staff" && !availableViews.length && !canAddCharge && !canCollectPayment) {
+    if (!workspace && error) {
+        if (errorStatus === 403) return <FinanceAccessState />
+        return <FinanceErrorState message={error} onRetry={() => loadWorkspace()} />
+    }
+
+    if (!loading && effectiveMode === "staff" && !availableViews.length && !canAddCharge && !canCollectPayment) {
         return <FinanceAccessState />
     }
 
+    const headerTitle = effectiveMode === "leadership"
+        ? "Finance Overview"
+        : effectiveMode === "admin"
+            ? "Finance"
+            : "Student finance"
+    const headerSubtitle = effectiveMode === "leadership"
+        ? "Read-only fee tracking, collections & reports"
+        : effectiveMode === "admin"
+            ? "Fees, collections and student accounts"
+            : "Authorized finance actions"
+
     return (
-        <main className="min-h-full bg-slate-50 px-3 py-4 dark:bg-slate-950 sm:px-5 sm:py-6 lg:px-8">
+        <div className="min-h-full bg-slate-50 px-3 py-4 dark:bg-slate-950 sm:px-5 sm:py-6 lg:px-8">
             <div className="mx-auto w-full max-w-[1500px] space-y-5">
-                <header className="sticky top-0 z-30 rounded-2xl border border-slate-200 bg-white/95 p-3 shadow-sm backdrop-blur dark:border-slate-800 dark:bg-slate-950/95 sm:p-4">
+                <header className="sticky top-0 z-30 rounded-2xl border border-slate-200 bg-white/95 p-3 shadow-sm backdrop-blur dark:border-slate-800 dark:bg-slate-950/95 sm:p-4 lg:top-[60px]">
                     <div className="flex flex-col gap-3 xl:flex-row xl:items-center">
                         <div className="flex min-w-0 items-center gap-3 xl:w-72">
                             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"><Landmark className="h-5 w-5" /></span>
                             <div className="min-w-0">
-                                <h1 className="truncate text-lg font-black text-slate-950 dark:text-white">{mode === "admin" ? "Finance" : "Student finance"}</h1>
-                                <p className="truncate text-xs text-slate-500">{mode === "admin" ? "Fees, collections and student accounts" : "Authorized finance actions"}</p>
+                                <h1 className="truncate text-lg font-black text-slate-950 dark:text-white">{headerTitle}</h1>
+                                <p className="truncate text-xs text-slate-500">{headerSubtitle}</p>
                             </div>
                         </div>
 
@@ -233,17 +328,25 @@ export function FinanceWorkspace({ mode, initialView = "overview" }: { mode: Fin
                             </label>
                             <label className="relative shrink-0">
                                 <CalendarDays className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                                <input type="month" value={month} onChange={event => setMonth(event.target.value)} className="h-10 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 text-sm font-semibold outline-none focus:border-blue-500 dark:border-slate-800 dark:bg-slate-900 sm:w-44" />
+                                <input
+                                    type="month"
+                                    value={month}
+                                    onChange={event => { if (event.target.value) setMonth(event.target.value) }}
+                                    className="h-10 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 text-sm font-semibold outline-none focus:border-blue-500 dark:border-slate-800 dark:bg-slate-900 sm:w-44"
+                                />
                             </label>
-                            {(canAddCharge || canCollectPayment) && (
+                            {(canAddCharge || canCollectPayment || canManageSetup) && (
                                 <DropdownMenu>
                                     <DropdownMenuTrigger asChild>
                                         <Button className="h-10 shrink-0 gap-2 bg-slate-950 text-white hover:bg-slate-800 dark:bg-white dark:text-slate-950 dark:hover:bg-slate-200"><Plus className="h-4 w-4" /> New</Button>
                                     </DropdownMenuTrigger>
-                                    <DropdownMenuContent align="end" className="w-52">
+                                    <DropdownMenuContent align="end" className="w-56">
                                         <DropdownMenuLabel>Finance action</DropdownMenuLabel>
                                         <DropdownMenuSeparator />
                                         {canAddCharge && <DropdownMenuItem onSelect={() => openAction("charge")}><Tag className="mr-2 h-4 w-4" /> Add student charge</DropdownMenuItem>}
+                                        {canManageSetup && <DropdownMenuItem onSelect={() => openAction("batch")}><Users className="mr-2 h-4 w-4" /> Batch group charge</DropdownMenuItem>}
+                                        {canManageSetup && <DropdownMenuItem onSelect={() => openAction("monthly_fee")}><CalendarClock className="mr-2 h-4 w-4" /> Add monthly fee</DropdownMenuItem>}
+                                        {canManageSetup && <DropdownMenuItem onSelect={() => openAction("opening_balance")}><WalletCards className="mr-2 h-4 w-4" /> Add opening balance</DropdownMenuItem>}
                                         {canCollectPayment && <DropdownMenuItem onSelect={() => openAction("payment")}><CreditCard className="mr-2 h-4 w-4" /> Collect payment</DropdownMenuItem>}
                                     </DropdownMenuContent>
                                 </DropdownMenu>
@@ -266,7 +369,7 @@ export function FinanceWorkspace({ mode, initialView = "overview" }: { mode: Fin
                                     className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-lg px-4 text-sm font-bold transition ${view === value
                                         ? "bg-blue-600 text-white shadow-sm"
                                         : "text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-900 dark:hover:text-white"
-                                    }`}
+                                        }`}
                                 >
                                     <Icon className="h-4 w-4" /> {meta.label}
                                 </button>
@@ -283,13 +386,50 @@ export function FinanceWorkspace({ mode, initialView = "overview" }: { mode: Fin
                 )}
 
                 {view === "overview" && (
-                    <OverviewPanel mode={mode} workspace={workspace} canViewSummary={mode === "admin" || capability(["can_view_summary", "view_summary"])} canAddCharge={canAddCharge} canCollectPayment={canCollectPayment} onAction={openAction} />
+                    <OverviewPanel
+                        mode={effectiveMode}
+                        workspace={workspace}
+                        canViewSummary={canViewOverview}
+                        canAddCharge={canAddCharge}
+                        canCollectPayment={canCollectPayment}
+                        onAction={(next, sid) => openAction(next, sid)}
+                        onOpenStudent={openStudentAccount}
+                    />
                 )}
                 {view === "dues" && (
-                    <DuesPanel students={students} status={status} onStatusChange={setStatus} onOpenStudent={openStudentAccount} />
+                    <DuesPanel
+                        students={students}
+                        standards={standards}
+                        standardFilter={standardFilter}
+                        onStandardFilterChange={setStandardFilter}
+                        status={status}
+                        onStatusChange={setStatus}
+                        canCollectPayment={canCollectPayment}
+                        onOpenStudent={openStudentAccount}
+                        onQuickCollect={sid => openAction("payment", sid)}
+                    />
                 )}
-                {view === "transactions" && <TransactionsPanel activity={workspace?.recent_activity || []} />}
-                {view === "setup" && canManageSetup && <FinanceSetupPanel month={month} setup={setup} students={students} onRefresh={() => loadWorkspace(true)} />}
+                {view === "billing" && canManageSetup && (
+                    <BillingGridPanel
+                        standards={standards}
+                        todayIso={todayValue()}
+                        onOpenStudent={sid => openStudentAccount(sid)}
+                        onCollectObligation={(sid, oblId) => openAction("payment", sid, oblId)}
+                        onBillStudentMonth={(sid, m) => openAction("monthly_fee", sid, "", m)}
+                    />
+                )}
+                {view === "reports" && canViewReports && (
+                    <FinanceReportsPanel
+                        standards={standards}
+                        onOpenStudent={sid => openStudentAccount(sid)}
+                    />
+                )}
+                {view === "transactions" && (
+                    <TransactionsPanel activity={workspace?.recent_activity || []} onOpenStudent={openStudentAccount} />
+                )}
+                {view === "setup" && canManageSetup && (
+                    <FinanceSetupPanel month={month} setup={setup} students={pickerStudents} onRefresh={() => afterMutation()} />
+                )}
             </div>
 
             <StudentAccountSheet
@@ -302,27 +442,31 @@ export function FinanceWorkspace({ mode, initialView = "overview" }: { mode: Fin
                 canManageCorrections={canManageFinance}
                 categories={categories}
                 paymentAccounts={accounts}
-                onAction={(nextAction, studentId) => { setAccountOpen(false); openAction(nextAction, studentId) }}
+                onAction={(nextAction, studentId, obligationId) => { setAccountOpen(false); openAction(nextAction, studentId, obligationId) }}
                 onCorrectionSuccess={afterCorrection}
             />
             <AddChargeSheet
-                open={action === "charge"}
-                onOpenChange={open => { if (!open) setAction(null) }}
-                students={students}
+                open={action === "charge" || action === "monthly_fee" || action === "opening_balance" || action === "batch"}
+                onOpenChange={open => { if (!open) { setAction(null); setActionObligationId(""); setActionMonth(undefined) } }}
+                students={pickerStudents}
                 categories={categories}
                 initialStudentId={actionStudentId}
+                canManageSetup={canManageSetup}
+                initialMode={action === "monthly_fee" || action === "opening_balance" || action === "batch" ? action : "charge"}
+                defaultMonth={actionMonth || month}
                 onSuccess={afterMutation}
             />
             <CollectPaymentSheet
                 open={action === "payment"}
-                onOpenChange={open => { if (!open) setAction(null) }}
-                students={students}
+                onOpenChange={open => { if (!open) { setAction(null); setActionObligationId("") } }}
+                students={pickerStudents}
                 accounts={accounts}
                 initialStudentId={actionStudentId}
+                initialObligationId={actionObligationId || undefined}
                 initialAccount={account}
                 onSuccess={afterMutation}
             />
-        </main>
+        </div>
     )
 }
 
@@ -333,6 +477,7 @@ function OverviewPanel({
     canAddCharge,
     canCollectPayment,
     onAction,
+    onOpenStudent,
 }: {
     mode: FinanceMode
     workspace: FinanceWorkspaceResponse | null
@@ -340,26 +485,57 @@ function OverviewPanel({
     canAddCharge: boolean
     canCollectPayment: boolean
     onAction: (action: "charge" | "payment", studentId?: string) => void
+    onOpenStudent: (studentId: string) => void
 }) {
     const summary = workspace?.summary
     const expected = summaryValue(summary, "expected")
     const monthlyFees = summaryValue(summary, "monthly_fees")
     const otherCharges = summaryValue(summary, "other_charges")
     const collected = summaryValue(summary, "collected")
+    const cashCollected = summaryValue(summary, "cash_collected")
+    const upiCollected = summaryValue(summary, "upi_collected")
+    const bankCollected = summaryValue(summary, "bank_collected")
     const outstanding = summaryValue(summary, "outstanding", "pending")
+    const activeOutstanding = summaryValue(summary, "active_outstanding")
+    const inactiveOutstanding = summaryValue(summary, "inactive_outstanding")
     const overdue = summaryValue(summary, "overdue")
+    const studentsDue = summaryValue(summary, "students_due")
+    const inactiveStudentsDue = summaryValue(summary, "inactive_students_due")
 
     return (
         <div className="space-y-5">
             {canViewSummary && (
                 <>
                     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                        <MetricCard label="Monthly fees this month" value={money(monthlyFees)} icon={IndianRupee} tone="blue" />
-                        <MetricCard label="Collected this month" value={money(collected)} icon={CreditCard} tone="emerald" />
-                        <MetricCard label="Outstanding all time" value={money(outstanding)} icon={WalletCards} tone="amber" />
-                        <MetricCard label="Overdue all time" value={money(overdue)} icon={TrendingDown} tone="rose" />
+                        <MetricCard
+                            label="Monthly fees this month"
+                            value={money(monthlyFees)}
+                            sub={`Other charges ${money(otherCharges)} · Expected ${money(expected)}`}
+                            icon={IndianRupee}
+                            tone="blue"
+                        />
+                        <MetricCard
+                            label="Collected this month"
+                            value={money(collected)}
+                            sub={`Cash ${money(cashCollected)} · UPI ${money(upiCollected)} · Bank ${money(bankCollected)}`}
+                            icon={CreditCard}
+                            tone="emerald"
+                        />
+                        <MetricCard
+                            label="Outstanding all time"
+                            value={money(outstanding)}
+                            sub={inactiveOutstanding > 0 ? `Active ${money(activeOutstanding)} · Inactive ${money(inactiveOutstanding)}` : "Across active student ledgers"}
+                            icon={WalletCards}
+                            tone="amber"
+                        />
+                        <MetricCard
+                            label="Overdue all time"
+                            value={money(overdue)}
+                            sub={`${studentsDue} student${studentsDue === 1 ? "" : "s"} due${inactiveStudentsDue > 0 ? ` (${inactiveStudentsDue} inactive)` : ""}`}
+                            icon={TrendingDown}
+                            tone="rose"
+                        />
                     </div>
-                    <p className="mt-2 text-right text-xs text-slate-500">Other charges this month: {money(otherCharges)} · Total expected: {money(expected)}</p>
                 </>
             )}
 
@@ -375,32 +551,150 @@ function OverviewPanel({
                 </section>
             )}
 
-            <ActivityPanel activity={workspace?.recent_activity || []} title={mode === "staff" ? "Your recent finance work" : "Recent finance activity"} />
+            <ActivityPanel
+                activity={workspace?.recent_activity || []}
+                title={mode === "staff" ? "Your recent finance work" : "Recent finance activity"}
+                onOpenStudent={onOpenStudent}
+            />
         </div>
     )
 }
 
-function DuesPanel({ students, status, onStatusChange, onOpenStudent }: { students: FinanceStudentBalance[]; status: string; onStatusChange: (value: string) => void; onOpenStudent: (student: FinanceStudentBalance) => void }) {
+function DuesPanel({
+    students,
+    standards,
+    standardFilter,
+    onStandardFilterChange,
+    status,
+    onStatusChange,
+    canCollectPayment,
+    onOpenStudent,
+    onQuickCollect,
+}: {
+    students: FinanceStudentBalance[]
+    standards: string[]
+    standardFilter: string
+    onStandardFilterChange: (value: string) => void
+    status: string
+    onStatusChange: (value: string) => void
+    canCollectPayment: boolean
+    onOpenStudent: (student: FinanceStudentBalance) => void
+    onQuickCollect: (studentId: string) => void
+}) {
+    function exportDuesCsv() {
+        if (!students.length) return
+        downloadFinanceCsv(
+            `student-dues-${todayValue()}`,
+            ["Adm No", "Student Name", "Standard", "Division", "Enrollment Status", "Current Month Due", "Overdue", "Total Due", "Advance Credit"],
+            students.map(s => [
+                studentFinanceId(s),
+                s.name,
+                s.standard || "",
+                s.division || "",
+                s.enrollment_status || "active",
+                Number(s.current_month_due || 0),
+                Number(s.overdue || 0),
+                Number(s.total_due ?? s.outstanding ?? 0),
+                Number(s.credit_balance || 0),
+            ]),
+        )
+    }
+
     return (
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-950">
-            <div className="flex flex-col gap-3 border-b border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800">
-                <div><h2 className="font-black text-slate-950 dark:text-white">Student dues</h2><p className="text-sm text-slate-500">Open a student for fee lines, charges, payments, and their active fee rule.</p></div>
-                <select value={status} onChange={event => onStatusChange(event.target.value)} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold dark:border-slate-700 dark:bg-slate-900">
-                    <option value="">All balances</option><option value="pending">Has pending balance</option><option value="overdue">Overdue</option>
-                </select>
+            <div className="flex flex-col gap-3 border-b border-slate-200 p-4 lg:flex-row lg:items-center lg:justify-between dark:border-slate-800">
+                <div>
+                    <h2 className="font-black text-slate-950 dark:text-white">Student dues ({students.length})</h2>
+                    <p className="text-sm text-slate-500">Filter by standard or balance state. Click a student ledger or collect payment directly.</p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                    <select
+                        value={standardFilter}
+                        onChange={e => onStandardFilterChange(e.target.value)}
+                        aria-label="Filter by standard"
+                        className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    >
+                        <option value="">All standards</option>
+                        {standards.map(s => <option key={s} value={s}>{s}</option>)}
+                    </select>
+                    <select
+                        value={status}
+                        onChange={event => onStatusChange(event.target.value)}
+                        aria-label="Filter by balance status"
+                        className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    >
+                        <option value="">All active balances</option>
+                        <option value="pending">Has pending due</option>
+                        <option value="overdue">Overdue</option>
+                        <option value="inactive_due">Inactive / Alumni due</option>
+                        <option value="credit">Has advance credit</option>
+                        <option value="clear">Cleared (₹0)</option>
+                        <option value="all">Include all inactive</option>
+                    </select>
+                    <Button type="button" variant="outline" size="sm" onClick={exportDuesCsv} disabled={!students.length} className="h-9 gap-1.5 text-xs">
+                        <Download className="h-3.5 w-3.5" /> CSV
+                    </Button>
+                </div>
             </div>
 
             {!students.length ? (
-                <div className="flex min-h-64 flex-col items-center justify-center p-8 text-center"><WalletCards className="h-9 w-9 text-slate-300" /><p className="mt-3 font-bold text-slate-900 dark:text-white">No matching students</p><p className="mt-1 text-sm text-slate-500">Adjust the search or balance filter.</p></div>
+                <div className="flex min-h-64 flex-col items-center justify-center p-8 text-center">
+                    <WalletCards className="h-9 w-9 text-slate-300" />
+                    <p className="mt-3 font-bold text-slate-900 dark:text-white">No matching students</p>
+                    <p className="mt-1 text-sm text-slate-500">Adjust the search, standard, or balance filter.</p>
+                </div>
             ) : (
                 <>
                     <div className="hidden overflow-x-auto md:block">
                         <table className="w-full text-left text-sm">
-                            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-900"><tr><th className="px-5 py-3">Student</th><th className="px-4 py-3">Current month</th><th className="px-4 py-3">Overdue</th><th className="px-4 py-3">Total due</th><th className="px-5 py-3 text-right">Account</th></tr></thead>
+                            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-900">
+                                <tr>
+                                    <th className="px-5 py-3">Student</th>
+                                    <th className="px-4 py-3">Current month</th>
+                                    <th className="px-4 py-3">Overdue</th>
+                                    <th className="px-4 py-3">Total due</th>
+                                    <th className="px-4 py-3">Credit</th>
+                                    <th className="px-5 py-3 text-right">Actions</th>
+                                </tr>
+                            </thead>
                             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                                 {students.map(student => {
                                     const id = studentFinanceId(student)
-                                    return <tr key={id} className="hover:bg-slate-50 dark:hover:bg-slate-900/70"><td className="px-5 py-4"><p className="font-bold text-slate-900 dark:text-white">{student.name}</p><p className="text-xs text-slate-500">{id}{student.standard ? ` · ${student.standard}` : ""}</p></td><td className="px-4 py-4 font-semibold">{money(student.current_month_due)}</td><td className="px-4 py-4 font-semibold text-rose-600">{money(student.overdue)}</td><td className="px-4 py-4 font-black text-slate-950 dark:text-white">{money(student.total_due ?? student.outstanding)}</td><td className="px-5 py-4 text-right"><Button size="sm" variant="ghost" onClick={() => onOpenStudent(student)} className="gap-1 text-blue-700 dark:text-blue-300">View <ArrowRight className="h-4 w-4" /></Button></td></tr>
+                                    const totalDue = Number(student.total_due ?? student.outstanding ?? 0)
+                                    const credit = Number(student.credit_balance || 0)
+                                    return (
+                                        <tr key={id} className="hover:bg-slate-50 dark:hover:bg-slate-900/70">
+                                            <td className="px-5 py-4">
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    <p className="font-bold text-slate-900 dark:text-white">{student.name}</p>
+                                                    {student.enrollment_status && student.enrollment_status !== "active" && (
+                                                        <Badge variant="outline" className="border-amber-200 bg-amber-50 text-[10px] text-amber-800 dark:border-amber-900 dark:text-amber-300">
+                                                            {student.enrollment_status}
+                                                        </Badge>
+                                                    )}
+                                                </div>
+                                                <p className="text-xs text-slate-500">{id}{student.standard ? ` · ${student.standard}` : ""}{student.division ? ` ${student.division}` : ""}</p>
+                                            </td>
+                                            <td className="px-4 py-4 font-semibold">{money(student.current_month_due)}</td>
+                                            <td className={`px-4 py-4 font-semibold ${Number(student.overdue) > 0 ? "text-rose-600 dark:text-rose-400" : "text-slate-500"}`}>{money(student.overdue)}</td>
+                                            <td className="px-4 py-4 font-black text-slate-950 dark:text-white">{money(totalDue)}</td>
+                                            <td className="px-4 py-4">
+                                                {credit > 0 ? <Badge variant="outline" className="border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:text-emerald-300">{money(credit)}</Badge> : <span className="text-xs text-slate-400">—</span>}
+                                            </td>
+                                            <td className="px-5 py-4 text-right">
+                                                <div className="flex justify-end gap-1">
+                                                    {canCollectPayment && totalDue > 0 && (
+                                                        <Button size="sm" variant="outline" onClick={() => onQuickCollect(id)} className="gap-1 border-emerald-200 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-900 dark:text-emerald-300">
+                                                            <CreditCard className="h-3.5 w-3.5" /> Collect
+                                                        </Button>
+                                                    )}
+                                                    <Button size="sm" variant="ghost" onClick={() => onOpenStudent(student)} className="gap-1 text-blue-700 dark:text-blue-300">
+                                                        View <ArrowRight className="h-4 w-4" />
+                                                    </Button>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    )
                                 })}
                             </tbody>
                         </table>
@@ -408,7 +702,24 @@ function DuesPanel({ students, status, onStatusChange, onOpenStudent }: { studen
                     <div className="divide-y divide-slate-100 md:hidden dark:divide-slate-800">
                         {students.map(student => {
                             const id = studentFinanceId(student)
-                            return <button key={id} type="button" onClick={() => onOpenStudent(student)} className="block w-full p-4 text-left hover:bg-slate-50 dark:hover:bg-slate-900"><div className="flex items-start justify-between gap-4"><div><p className="font-bold text-slate-950 dark:text-white">{student.name}</p><p className="mt-0.5 text-xs text-slate-500">{id}{student.standard ? ` · ${student.standard}` : ""}</p></div><p className="font-black text-rose-600">{money(student.total_due ?? student.outstanding)}</p></div><div className="mt-3 flex items-center justify-between text-xs text-slate-500"><span>Overdue {money(student.overdue)}</span><span className="inline-flex items-center gap-1 font-bold text-blue-700 dark:text-blue-300">Open account <ArrowRight className="h-3.5 w-3.5" /></span></div></button>
+                            const totalDue = Number(student.total_due ?? student.outstanding ?? 0)
+                            return (
+                                <div key={id} className="p-4 hover:bg-slate-50 dark:hover:bg-slate-900">
+                                    <button type="button" onClick={() => onOpenStudent(student)} className="block w-full text-left">
+                                        <div className="flex items-start justify-between gap-4">
+                                            <div>
+                                                <p className="font-bold text-slate-950 dark:text-white">{student.name}</p>
+                                                <p className="mt-0.5 text-xs text-slate-500">{id}{student.standard ? ` · ${student.standard}` : ""}</p>
+                                            </div>
+                                            <p className="font-black text-rose-600">{money(totalDue)}</p>
+                                        </div>
+                                        <div className="mt-2 flex items-center justify-between text-xs text-slate-500">
+                                            <span>Overdue {money(student.overdue)}{Number(student.credit_balance) > 0 ? ` · Credit ${money(student.credit_balance)}` : ""}</span>
+                                            <span className="inline-flex items-center gap-1 font-bold text-blue-700 dark:text-blue-300">Open account <ArrowRight className="h-3.5 w-3.5" /></span>
+                                        </div>
+                                    </button>
+                                </div>
+                            )
                         })}
                     </div>
                 </>
@@ -417,28 +728,126 @@ function DuesPanel({ students, status, onStatusChange, onOpenStudent }: { studen
     )
 }
 
-function TransactionsPanel({ activity }: { activity: FinanceActivity[] }) {
-    return <ActivityPanel activity={activity} title="Recent activity" />
+function TransactionsPanel({ activity, onOpenStudent }: { activity: FinanceActivity[]; onOpenStudent: (studentId: string) => void }) {
+    return <ActivityPanel activity={activity} title="Recent activity" onOpenStudent={onOpenStudent} />
 }
 
-function ActivityPanel({ activity, title }: { activity: FinanceActivity[]; title: string }) {
+function ActivityPanel({ activity, title, onOpenStudent }: { activity: FinanceActivity[]; title: string; onOpenStudent: (studentId: string) => void }) {
     return (
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-950">
-            <div className="border-b border-slate-200 p-4 sm:p-5 dark:border-slate-800"><h2 className="font-black text-slate-950 dark:text-white">{title}</h2><p className="mt-1 text-sm text-slate-500">Latest 20 permitted payments and charges. Open a student account for full history.</p></div>
-            {!activity.length ? <div className="flex min-h-56 flex-col items-center justify-center p-8 text-center"><ReceiptText className="h-9 w-9 text-slate-300" /><p className="mt-3 font-bold text-slate-900 dark:text-white">No recent activity</p></div> : <div className="divide-y divide-slate-100 dark:divide-slate-800">{activity.map(item => <div key={item.id} className="flex items-start justify-between gap-4 p-4 sm:px-5"><div className="flex min-w-0 items-start gap-3"><span className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${item.type?.includes("payment") ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40" : "bg-amber-50 text-amber-700 dark:bg-amber-950/40"}`}>{item.type?.includes("payment") ? <CreditCard className="h-4 w-4" /> : <Tag className="h-4 w-4" />}</span><div className="min-w-0"><p className="truncate font-bold text-slate-900 dark:text-white">{item.student_name || item.description || "Finance activity"}</p><p className="mt-0.5 truncate text-sm text-slate-500">{item.description || item.category_name || item.type?.replaceAll("_", " ")}</p><p className="mt-1 text-xs text-slate-400">{shortDateTime(item.created_at || item.date)}{item.recorded_by_name ? ` · ${item.recorded_by_name}` : ""}</p></div></div><p className={`shrink-0 font-black ${item.type?.includes("payment") ? "text-emerald-600" : "text-slate-950 dark:text-white"}`}>{money(item.amount)}</p></div>)}</div>}
+            <div className="border-b border-slate-200 p-4 sm:p-5 dark:border-slate-800">
+                <h2 className="font-black text-slate-950 dark:text-white">{title}</h2>
+                <p className="mt-1 text-sm text-slate-500">Latest 30 permitted payments and charges. Click any item to open the student&apos;s ledger.</p>
+            </div>
+            {!activity.length ? (
+                <div className="flex min-h-56 flex-col items-center justify-center p-8 text-center">
+                    <ReceiptText className="h-9 w-9 text-slate-300" />
+                    <p className="mt-3 font-bold text-slate-900 dark:text-white">No recent activity</p>
+                </div>
+            ) : (
+                <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {activity.map(item => (
+                        <button
+                            key={item.id}
+                            type="button"
+                            disabled={!item.student_id}
+                            onClick={() => item.student_id && onOpenStudent(item.student_id)}
+                            className="flex w-full items-start justify-between gap-4 p-4 text-left transition hover:bg-slate-50 sm:px-5 dark:hover:bg-slate-900/60 disabled:cursor-default"
+                        >
+                            <div className="flex min-w-0 items-start gap-3">
+                                <span className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${item.type?.includes("payment") ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40" : "bg-amber-50 text-amber-700 dark:bg-amber-950/40"}`}>
+                                    {item.type?.includes("payment") ? <CreditCard className="h-4 w-4" /> : <Tag className="h-4 w-4" />}
+                                </span>
+                                <div className="min-w-0">
+                                    <p className="truncate font-bold text-slate-900 dark:text-white">{item.student_name || item.description || "Finance activity"}</p>
+                                    <p className="mt-0.5 truncate text-sm text-slate-500">{item.description || item.category_name || item.type?.replaceAll("_", " ")}</p>
+                                    <p className="mt-1 text-xs text-slate-400">{shortDateTime(item.created_at || item.date)}{item.recorded_by_name ? ` · ${item.recorded_by_name}` : ""}</p>
+                                </div>
+                            </div>
+                            <p className={`shrink-0 font-black ${item.type?.includes("payment") ? "text-emerald-600 dark:text-emerald-300" : "text-slate-950 dark:text-white"}`}>{money(item.amount)}</p>
+                        </button>
+                    ))}
+                </div>
+            )}
         </section>
     )
 }
 
-function MetricCard({ label, value, icon: Icon, tone }: { label: string; value: string; icon: typeof IndianRupee; tone: "blue" | "emerald" | "amber" | "rose" }) {
-    const tones = { blue: "bg-blue-50 text-blue-700 dark:bg-blue-950/30 dark:text-blue-300", emerald: "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-300", amber: "bg-amber-50 text-amber-700 dark:bg-amber-950/30 dark:text-amber-300", rose: "bg-rose-50 text-rose-700 dark:bg-rose-950/30 dark:text-rose-300" }
-    return <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-950 sm:p-5"><div className="flex items-center justify-between gap-3"><p className="text-xs font-bold uppercase tracking-wide text-slate-500">{label}</p><span className={`flex h-9 w-9 items-center justify-center rounded-xl ${tones[tone]}`}><Icon className="h-4 w-4" /></span></div><p className="mt-3 break-words text-xl font-black leading-tight text-slate-950 dark:text-white sm:text-2xl">{value}</p></div>
+function MetricCard({ label, value, sub, icon: Icon, tone }: { label: string; value: string; sub?: string; icon: typeof IndianRupee; tone: "blue" | "emerald" | "amber" | "rose" }) {
+    const tones = {
+        blue: "bg-blue-50 text-blue-700 dark:bg-blue-950/30 dark:text-blue-300",
+        emerald: "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-300",
+        amber: "bg-amber-50 text-amber-700 dark:bg-amber-950/30 dark:text-amber-300",
+        rose: "bg-rose-50 text-rose-700 dark:bg-rose-950/30 dark:text-rose-300",
+    }
+    return (
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-950 sm:p-5">
+            <div className="flex items-center justify-between gap-3">
+                <p className="text-xs font-bold uppercase tracking-wide text-slate-500">{label}</p>
+                <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${tones[tone]}`}><Icon className="h-4 w-4" /></span>
+            </div>
+            <p className="mt-3 break-words text-xl font-black leading-tight text-slate-950 dark:text-white sm:text-2xl">{value}</p>
+            {sub && <p className="mt-1.5 text-[11px] leading-snug text-slate-500">{sub}</p>}
+        </div>
+    )
 }
 
 function FinanceAccessState() {
-    return <main className="flex min-h-[calc(100vh-8rem)] items-center justify-center bg-slate-50 p-5 dark:bg-slate-950"><div className="w-full max-w-lg rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-sm dark:border-slate-800 dark:bg-slate-900"><span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-50 text-amber-700 dark:bg-amber-950/30 dark:text-amber-300"><ShieldAlert className="h-7 w-7" /></span><h1 className="mt-5 text-xl font-black text-slate-950 dark:text-white">Finance access is not assigned</h1><p className="mt-2 text-sm leading-relaxed text-slate-500">An administrator can authorize a specific action such as Medical charges, Store charges, or payment collection. No finance data is exposed until access is granted.</p></div></main>
+    return (
+        <div className="flex min-h-[calc(100vh-8rem)] items-center justify-center bg-slate-50 p-5 dark:bg-slate-950">
+            <div className="w-full max-w-lg rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-sm dark:border-slate-800 dark:bg-slate-900">
+                <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-50 text-amber-700 dark:bg-amber-950/30 dark:text-amber-300"><ShieldAlert className="h-7 w-7" /></span>
+                <h1 className="mt-5 text-xl font-black text-slate-950 dark:text-white">Finance access is not assigned</h1>
+                <p className="mt-2 text-sm leading-relaxed text-slate-500">An administrator can authorize a specific action such as Medical charges, Store charges, or payment collection. No finance data is exposed until access is granted.</p>
+            </div>
+        </div>
+    )
+}
+
+function FinanceDelegationBlockedState() {
+    return (
+        <div className="flex min-h-[calc(100vh-8rem)] items-center justify-center bg-slate-50 p-5 dark:bg-slate-950">
+            <div className="w-full max-w-lg rounded-3xl border border-amber-200 bg-white p-8 text-center shadow-sm dark:border-amber-900/60 dark:bg-slate-900">
+                <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-50 text-amber-700 dark:bg-amber-950/30 dark:text-amber-300"><ShieldAlert className="h-7 w-7" /></span>
+                <h1 className="mt-5 text-xl font-black text-slate-950 dark:text-white">Finance disabled in Delegation Mode</h1>
+                <p className="mt-2 text-sm leading-relaxed text-slate-500">For audit integrity, financial charges and collections cannot be recorded while acting under a delegated mentor token. Exit delegation mode first.</p>
+            </div>
+        </div>
+    )
+}
+
+function FinanceErrorState({ message, onRetry }: { message: string; onRetry: () => void }) {
+    return (
+        <div className="flex min-h-[calc(100vh-8rem)] items-center justify-center bg-slate-50 p-5 dark:bg-slate-950">
+            <div className="w-full max-w-lg rounded-3xl border border-rose-200 bg-white p-8 text-center shadow-sm dark:border-rose-900/60 dark:bg-slate-900">
+                <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-50 text-rose-700 dark:bg-rose-950/30 dark:text-rose-300"><AlertCircle className="h-7 w-7" /></span>
+                <h1 className="mt-5 text-xl font-black text-slate-950 dark:text-white">Could not load Finance</h1>
+                <p className="mt-2 text-sm leading-relaxed text-slate-500">{message}</p>
+                <Button type="button" onClick={onRetry} className="mt-5 gap-2">
+                    <RefreshCw className="h-4 w-4" /> Retry
+                </Button>
+            </div>
+        </div>
+    )
 }
 
 function FinanceWorkspaceSkeleton() {
-    return <main className="min-h-full bg-slate-50 p-4 dark:bg-slate-950 sm:p-6"><div className="mx-auto max-w-[1500px] space-y-5"><div className="rounded-2xl border bg-white p-4 dark:border-slate-800 dark:bg-slate-950"><div className="flex gap-3"><Skeleton className="h-10 w-64" /><Skeleton className="h-10 flex-1" /><Skeleton className="h-10 w-36" /></div><Skeleton className="mt-4 h-10 w-96 max-w-full" /></div><div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{Array.from({ length: 4 }).map((_, index) => <Skeleton key={index} className="h-28 rounded-2xl" />)}</div><Skeleton className="h-72 rounded-2xl" /></div></main>
+    return (
+        <div className="min-h-full bg-slate-50 p-4 dark:bg-slate-950 sm:p-6">
+            <div className="mx-auto max-w-[1500px] space-y-5">
+                <div className="rounded-2xl border bg-white p-4 dark:border-slate-800 dark:bg-slate-950">
+                    <div className="flex gap-3">
+                        <Skeleton className="h-10 w-64" />
+                        <Skeleton className="h-10 flex-1" />
+                        <Skeleton className="h-10 w-36" />
+                    </div>
+                    <Skeleton className="mt-4 h-10 w-96 max-w-full" />
+                </div>
+                <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                    {Array.from({ length: 4 }).map((_, index) => <Skeleton key={index} className="h-28 rounded-2xl" />)}
+                </div>
+                <Skeleton className="h-72 rounded-2xl" />
+            </div>
+        </div>
+    )
 }

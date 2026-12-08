@@ -2,23 +2,36 @@ import { Router } from 'express';
 import { verifyToken } from '../middleware/auth.middleware';
 import { attachFinanceActor, rejectFinanceDelegation } from '../modules/finance/finance.auth';
 import {
-    financeErrorHandler, getAccounts, getActiveStudents, getCategories, getCurrentMonthlyFees,
-    getDashboard, getFeeSchedulesCompatibility, getLedgerCompatibility, getPaymentFormData,
-    getWorkspace, getAccount, postAccount, postCategory, postCharge, postFeeSchedule,
-    postMonthlyGenerateCompatibility, postMonthlyPreview, postMonthlyPublish, postOpeningBalances,
-    postPayment, postPaymentReverse, postPaymentReplace, postChargeReplace, postPublishedMonthlyFeeCorrection, postObligationVoid, postPermission, postStudentAgreement, putAccountToggle, putCategoryToggle,
-    putPermissionRevoke, rejectFeeScheduleDelete, rejectMonthlyDelete, searchLedgerCompatibility,
+    financeErrorHandler, getAccounts, getActiveStudents, getBillingGrid, getCategories, getCurrentMonthlyFees,
+    getDashboard, getDirectory, getFeeSchedulesCompatibility, getLedgerCompatibility, getPaymentFormData,
+    getReports, getWorkspace, getAccount, patchFeeSchedule, patchStudentAgreement, postAccount, postApplyCredit,
+    postBatchCharge, postCategory, postCharge, postFeeSchedule, postFeeScheduleArchive,
+    postMonthlyGenerateCompatibility, postMonthlyPreview, postMonthlyPublish, postOpeningBalances, postStudentMonthlyFee,
+    postPayment, postPaymentReverse, postPaymentReplace, postChargeReplace, postPublishedMonthlyFeeCorrection,
+    postObligationVoid, postPermission, postRefundCredit, postStudentAgreement, postStudentAgreementArchive,
+    putAccountToggle, putCategoryToggle, getStudentMonthlyQuote, putPermissionRevoke,
+    rejectFeeScheduleDelete, rejectMonthlyDelete, searchLedgerCompatibility,
 } from '../modules/finance/finance.controller';
 
 const router = Router();
+router.use((_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+});
 router.use(verifyToken);
 router.use(attachFinanceActor);
 
 router.get('/workspace', getWorkspace);
+router.get('/student-directory', getDirectory);
+router.get('/reports', getReports);
+router.get('/monthly-fees/grid', getBillingGrid);
 router.get('/students/:studentId/account', getAccount);
 
 router.post('/charges', rejectFinanceDelegation, postCharge);
+router.post('/charges/batch', rejectFinanceDelegation, postBatchCharge);
 router.post('/payments', rejectFinanceDelegation, postPayment);
+router.post('/credits/apply', rejectFinanceDelegation, postApplyCredit);
+router.post('/credits/refund', rejectFinanceDelegation, postRefundCredit);
 router.post('/payments/:id/reverse', rejectFinanceDelegation, postPaymentReverse);
 router.post('/payments/:id/replace', rejectFinanceDelegation, postPaymentReplace);
 router.post('/obligations/:id/void', rejectFinanceDelegation, postObligationVoid);
@@ -27,8 +40,14 @@ router.post('/obligations/:id/correct-monthly-fee', rejectFinanceDelegation, pos
 router.post('/opening-balances', rejectFinanceDelegation, postOpeningBalances);
 router.post('/monthly-fees/preview', rejectFinanceDelegation, postMonthlyPreview);
 router.post('/monthly-fees/publish', rejectFinanceDelegation, postMonthlyPublish);
+router.get('/monthly-fees/student-quote', getStudentMonthlyQuote);
+router.post('/monthly-fees/student', rejectFinanceDelegation, postStudentMonthlyFee);
 router.post('/fee-schedules', rejectFinanceDelegation, postFeeSchedule);
+router.patch('/fee-schedules/:id', rejectFinanceDelegation, patchFeeSchedule);
+router.post('/fee-schedules/:id/archive', rejectFinanceDelegation, postFeeScheduleArchive);
 router.post('/student-fee-agreements', rejectFinanceDelegation, postStudentAgreement);
+router.patch('/student-fee-agreements/:id', rejectFinanceDelegation, patchStudentAgreement);
+router.post('/student-fee-agreements/:id/archive', rejectFinanceDelegation, postStudentAgreementArchive);
 router.post('/permissions', rejectFinanceDelegation, postPermission);
 router.put('/permissions/:id/revoke', rejectFinanceDelegation, putPermissionRevoke);
 

@@ -1,2 +1,5 @@
-// Reuse the feature only; LeadershipLayout owns the surrounding UI.
-export { default } from "@/app/staff/finance/page"
+import { FinanceWorkspace } from "@/components/finance/finance-workspace"
+
+export default function LeadershipFinancePage() {
+    return <FinanceWorkspace mode="leadership" />
+}

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { verifyMobileAccessToken } from '../../middleware/auth.middleware';
+import { rejectFinanceDelegation } from '../finance/finance.auth';
 import { mobileLogin, mobileLogout, mobileRefresh } from './mobile-auth.controller';
 import { bootstrap, downloadChanges, registerDevice, revokeDevice } from './mobile-sync.controller';
 import { createHifzEntryMutation } from './mobile-hifz.controller';
@@ -58,8 +59,8 @@ router.post('/chat/conversations/private', mobileStartPrivateChat);
 router.put('/chat/conversations/:conversationId/read', mobileMarkChatRead);
 router.get('/finance/workspace', mobileFinanceWorkspace);
 router.get('/finance/students/:studentId/account', mobileFinanceAccount);
-router.post('/finance/charges', mobileFinanceCharge);
-router.post('/finance/payments', mobileFinancePayment);
+router.post('/finance/charges', rejectFinanceDelegation, mobileFinanceCharge);
+router.post('/finance/payments', rejectFinanceDelegation, mobileFinancePayment);
 router.post('/mutations/hifz-entries', createHifzEntryMutation);
 router.post('/mutations/hifz-register', mobileHifzRegisterMutation);
 router.post('/mutations/attendance', mobileAttendanceMutation);

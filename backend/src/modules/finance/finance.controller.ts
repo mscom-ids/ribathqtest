@@ -5,19 +5,29 @@ import { generateCurrentMonthlyFees, previewMonthlyFees, publishMonthlyFees } fr
 import {
     activeStudents,
     addOpeningBalances,
+    applyStudentCredit,
+    archiveFeeSchedule,
+    archiveStudentFeeAgreement,
     createAccount,
+    createBatchCharge,
     createCategory,
     createCharge,
     correctPublishedMonthlyFee,
+    createStudentMonthlyFee,
     createFeeSchedule,
     createStudentFeeAgreement,
     currentMonthlyFees,
     financeDashboard,
+    getFinanceReport,
+    getMonthlyBillingGrid,
     getStudentAccount,
+    getStudentDirectory,
+    getStudentMonthlyFeeQuote,
     grantPermissions,
     listAccounts,
     listCategories,
     recordPayment,
+    refundStudentCredit,
     replaceCharge,
     replacePayment,
     reversePayment,
@@ -25,6 +35,8 @@ import {
     revokePermission,
     toggleAccount,
     toggleCategory,
+    updateFeeScheduleEndDate,
+    updateStudentFeeAgreementEndDate,
     voidObligation,
     workspace,
 } from './finance.service';
@@ -91,6 +103,20 @@ export const postMonthlyPublish = financeHandler(async (req, res) => {
     const result = await publishMonthlyFees(requestActor(req), req.body);
     res.status(result.duplicate ? 200 : 201).json({ success: true, message: 'Monthly fees published.', ...result });
 });
+export const getStudentMonthlyQuote = financeHandler(async (req, res) => {
+    res.json({
+        success: true,
+        quote: await getStudentMonthlyFeeQuote(requestActor(req), req.query.student_id, req.query.month),
+    });
+});
+export const postStudentMonthlyFee = financeHandler(async (req, res) => {
+    const result = await createStudentMonthlyFee(requestActor(req), req.body);
+    res.status(result.duplicate ? 200 : 201).json({
+        success: true,
+        message: result.duplicate ? 'Monthly fee was already recorded.' : 'Monthly fee added for student.',
+        ...result,
+    });
+});
 export const postMonthlyGenerateCompatibility = financeHandler(async (req, res) => {
     const result = await generateCurrentMonthlyFees(requestActor(req), req.body);
     res.status(result.duplicate ? 200 : 201).json({ success: true, message: 'Monthly fees published.', ...result });
@@ -101,8 +127,43 @@ export const rejectMonthlyDelete = financeHandler(async () => {
 export const postFeeSchedule = financeHandler(async (req, res) => {
     res.status(201).json({ success: true, message: 'Fee schedule created.', ...await createFeeSchedule(requestActor(req), req.body) });
 });
+export const patchFeeSchedule = financeHandler(async (req, res) => {
+    res.json({ success: true, message: 'Fee schedule end month updated.', ...await updateFeeScheduleEndDate(requestActor(req), req.params.id, req.body) });
+});
+export const postFeeScheduleArchive = financeHandler(async (req, res) => {
+    const result = await archiveFeeSchedule(requestActor(req), req.params.id);
+    res.json({ success: true, message: result.duplicate ? 'Fee schedule was already archived.' : 'Fee schedule archived.', ...result });
+});
 export const postStudentAgreement = financeHandler(async (req, res) => {
     res.status(201).json({ success: true, message: 'Student fee agreement created.', ...await createStudentFeeAgreement(requestActor(req), req.body) });
+});
+export const patchStudentAgreement = financeHandler(async (req, res) => {
+    res.json({ success: true, message: 'Student fee agreement end month updated.', ...await updateStudentFeeAgreementEndDate(requestActor(req), req.params.id, req.body) });
+});
+export const postStudentAgreementArchive = financeHandler(async (req, res) => {
+    const result = await archiveStudentFeeAgreement(requestActor(req), req.params.id);
+    res.json({ success: true, message: result.duplicate ? 'Fee agreement was already archived.' : 'Fee agreement archived.', ...result });
+});
+export const postApplyCredit = financeHandler(async (req, res) => {
+    const result = await applyStudentCredit(requestActor(req), req.body);
+    res.json({ success: true, message: `₹${result.applied_amount} advance credit applied.`, ...result });
+});
+export const postRefundCredit = financeHandler(async (req, res) => {
+    const result = await refundStudentCredit(requestActor(req), req.body);
+    res.status(result.duplicate ? 200 : 201).json({ success: true, message: `₹${result.refunded_amount} advance credit refunded.`, ...result });
+});
+export const postBatchCharge = financeHandler(async (req, res) => {
+    const result = await createBatchCharge(requestActor(req), req.body);
+    res.status(201).json({ success: true, message: `Batch charge added for ${result.created_count} student(s).`, ...result });
+});
+export const getDirectory = financeHandler(async (req, res) => {
+    res.json({ success: true, data: await getStudentDirectory(requestActor(req), req.query) });
+});
+export const getBillingGrid = financeHandler(async (req, res) => {
+    res.json({ success: true, ...(await getMonthlyBillingGrid(requestActor(req), req.query)) });
+});
+export const getReports = financeHandler(async (req, res) => {
+    res.json({ success: true, report: await getFinanceReport(requestActor(req), req.query) });
 });
 export const postPermission = financeHandler(async (req, res) => {
     res.status(201).json({ success: true, message: 'Finance permission granted.', ...await grantPermissions(requestActor(req), req.body) });
@@ -138,7 +199,16 @@ export const getPaymentFormData = financeHandler(async (req, res) => {
 });
 export const getDashboard = financeHandler(async (req, res) => {
     const summary = await financeDashboard(requestActor(req));
-    res.json({ success: true, ...summary, expected: Number(summary.expected || 0), collected: Number(summary.collected || 0), pending: Number(summary.pending || summary.outstanding || 0), cashCollected: 0, upiCollected: 0, bankCollected: 0 });
+    res.json({
+        success: true,
+        ...summary,
+        expected: Number(summary.expected || 0),
+        collected: Number(summary.collected || 0),
+        pending: Number(summary.pending || summary.outstanding || 0),
+        cashCollected: Number(summary.cash_collected || 0),
+        upiCollected: Number(summary.upi_collected || 0),
+        bankCollected: Number(summary.bank_collected || 0),
+    });
 });
 export const getCurrentMonthlyFees = financeHandler(async (req, res) => {
     res.json({ success: true, data: await currentMonthlyFees(requestActor(req)) });

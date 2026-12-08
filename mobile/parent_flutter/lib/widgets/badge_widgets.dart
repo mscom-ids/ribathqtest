@@ -170,7 +170,7 @@ class _StudentBadgesSectionState extends State<StudentBadgesSection> {
                     style: const TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w700,
-                      color: Color(0xFF9E1F28),
+                      color: AppColors.wine,
                     ),
                   ),
                 ),

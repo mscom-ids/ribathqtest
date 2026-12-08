@@ -122,7 +122,7 @@ class ApiClient {
       'installation_id': installationId,
       'platform': Platform.isIOS ? 'ios' : 'android',
       'device_name': Platform.localHostname,
-      'app_version': '1.0.3+4',
+      'app_version': '1.0.4+5',
       'os_version': Platform.operatingSystemVersion,
       if (pushToken != null && pushToken.trim().isNotEmpty)
         'push_token': pushToken.trim(),

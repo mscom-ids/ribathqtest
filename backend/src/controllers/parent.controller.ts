@@ -481,27 +481,31 @@ function mapParentLeaveRow(row: any) {
 }
 
 async function getParentFinanceSummary(studentId: string) {
+    const today = formatIndiaDate(new Date());
     try {
         const [oblRes, payRes] = await Promise.all([
             db.query(
                 `SELECT COALESCE(SUM(amount), 0)::numeric(12,2) AS total_fees,
                         COALESCE(SUM(paid_amount), 0)::numeric(12,2) AS total_paid_obligations,
                         COALESCE(SUM(balance), 0)::numeric(12,2) AS total_due,
-                        COUNT(*) FILTER (WHERE status IN ('open', 'partial') AND balance > 0)::int AS open_count
+                        COALESCE(SUM(balance) FILTER (WHERE balance > 0 AND due_date < $2::date), 0)::numeric(12,2) AS overdue,
+                        COUNT(*) FILTER (WHERE status IN ('open', 'partial') AND balance > 0)::int AS open_count,
+                        COUNT(*) FILTER (WHERE status IN ('open', 'partial') AND balance > 0 AND due_date < $2::date)::int AS overdue_count
                  FROM finance_obligations
                  WHERE student_id = $1
                    AND voided_at IS NULL
                    AND approval_status = 'approved'`,
-                [studentId],
+                [studentId, today],
             ),
             db.query(
                 `SELECT COALESCE(SUM(amount), 0)::numeric(12,2) AS total_paid,
-                        COALESCE(SUM(unapplied_amount), 0)::numeric(12,2) AS credit_balance,
+                        COALESCE(SUM(unapplied_amount) FILTER (WHERE allocation_status = 'strict'), 0)::numeric(12,2) AS credit_balance,
                         (SELECT json_build_object(
                             'amount', fp.amount,
                             'date', fp.date,
                             'method', fp.method,
-                            'receipt_number', fp.receipt_number
+                            'receipt_number', fp.receipt_number,
+                            'written_receipt_number', fp.written_receipt_number
                          )
                          FROM finance_payments fp
                          WHERE fp.student_id = $1 AND fp.status = 'posted'
@@ -514,30 +518,35 @@ async function getParentFinanceSummary(studentId: string) {
         ]);
         const obl = oblRes.rows[0] ?? {};
         const pay = payRes.rows[0] ?? {};
+        const postedPaid = Number(pay.total_paid || 0);
+        const totalPaidObl = Number(obl.total_paid_obligations || 0);
         return {
             total_fees: Number(obl.total_fees || 0),
-            total_paid: Number(pay.total_paid || obl.total_paid_obligations || 0),
+            total_paid: postedPaid > 0 ? postedPaid : totalPaidObl,
             total_due: Number(obl.total_due || 0),
+            overdue: Number(obl.overdue || 0),
             credit_balance: Number(pay.credit_balance || 0),
             open_count: Number(obl.open_count || 0),
+            overdue_count: Number(obl.overdue_count || 0),
             last_payment: pay.last_payment || null,
         };
     } catch (err: any) {
         if (err?.code === '42P01') {
-            return { total_fees: 0, total_paid: 0, total_due: 0, credit_balance: 0, open_count: 0, last_payment: null };
+            return { total_fees: 0, total_paid: 0, total_due: 0, overdue: 0, credit_balance: 0, open_count: 0, overdue_count: 0, last_payment: null };
         }
         throw err;
     }
 }
 
 async function getParentFinanceDetail(studentId: string) {
+    const today = formatIndiaDate(new Date());
     try {
-        const [summary, obligationsRes, paymentsRes] = await Promise.all([
+        const [summary, obligationsRes, paymentsRes, accountsRes] = await Promise.all([
             getParentFinanceSummary(studentId),
             db.query(
                 `SELECT o.id, o.obligation_type AS type, c.name AS category_name,
                         o.description, o.amount, o.paid_amount, o.balance,
-                        o.due_date, o.service_month AS month, o.status, o.created_at
+                        o.due_date::text AS due_date, o.service_month::text AS month, o.status, o.created_at
                  FROM finance_obligations o
                  LEFT JOIN charge_categories c ON c.id = o.category_id
                  WHERE o.student_id = $1
@@ -551,52 +560,105 @@ async function getParentFinanceDetail(studentId: string) {
             ),
             db.query(
                 `SELECT p.id, p.amount, p.allocated_amount, p.unapplied_amount,
-                        p.method, p.receipt_number, p.date, p.notes, p.created_at,
+                        COALESCE(p.refunded_amount, 0) AS refunded_amount,
+                        p.method, p.receipt_number, p.written_receipt_number, p.date::text AS date,
+                        CASE
+                          WHEN p.notes IS NOT NULL AND p.notes LIKE 'Imported legacy payment%' THEN NULL
+                          ELSE p.notes
+                        END AS notes,
+                        p.created_at,
                         pa.account_holder AS account_name,
                         COALESCE(
-                            json_agg(
-                                json_build_object(
-                                    'id', a.id,
-                                    'description', o.description,
-                                    'amount', a.amount
-                                ) ORDER BY a.created_at, a.id
-                            ) FILTER (WHERE a.id IS NOT NULL),
+                            (
+                                SELECT json_agg(
+                                    json_build_object(
+                                        'id', a.id,
+                                        'description', o.description,
+                                        'amount', a.amount
+                                    ) ORDER BY a.created_at, a.id
+                                )
+                                FROM finance_payment_allocations a
+                                JOIN finance_obligations o ON o.id = a.obligation_id
+                                WHERE a.payment_id = p.id
+                            ),
                             '[]'::json
-                        ) AS allocations
+                        ) AS allocations,
+                        COALESCE(
+                            (
+                                SELECT json_agg(
+                                    json_build_object(
+                                        'id', sp.id,
+                                        'method', sp.method,
+                                        'payment_account_id', sp.payment_account_id,
+                                        'account_name', spa.account_holder,
+                                        'amount', sp.amount,
+                                        'reference_number', sp.reference_number
+                                    ) ORDER BY sp.created_at, sp.id
+                                )
+                                FROM finance_payment_splits sp
+                                LEFT JOIN payment_accounts spa ON spa.id = sp.payment_account_id
+                                WHERE sp.payment_id = p.id
+                            ),
+                            '[]'::json
+                        ) AS splits
                  FROM finance_payments p
-                 LEFT JOIN finance_payment_allocations a ON a.payment_id = p.id
-                 LEFT JOIN finance_obligations o ON o.id = a.obligation_id
                  LEFT JOIN payment_accounts pa ON pa.id = p.payment_account_id
                  WHERE p.student_id = $1
                    AND p.status = 'posted'
-                 GROUP BY p.id, pa.account_holder
                  ORDER BY p.date DESC, p.created_at DESC
                  LIMIT 100`,
                 [studentId],
             ),
+            db.query(
+                `SELECT id, account_holder, account_type, details
+                 FROM payment_accounts
+                 WHERE is_active = true
+                 ORDER BY CASE account_type WHEN 'upi' THEN 0 ELSE 1 END, account_holder`,
+            ).catch((err: any) => (err?.code === '42P01' ? { rows: [] } : Promise.reject(err))),
         ]);
 
         return {
             summary,
-            obligations: obligationsRes.rows.map((r: any) => ({
-                ...r,
-                amount: Number(r.amount || 0),
-                paid_amount: Number(r.paid_amount || 0),
-                balance: Number(r.balance || 0),
-            })),
+            obligations: obligationsRes.rows.map((r: any) => {
+                const amount = Number(r.amount || 0);
+                const balance = Number(r.balance || 0);
+                const dueDate = r.due_date ? String(r.due_date).slice(0, 10) : null;
+                const monthVal = r.month ? String(r.month).slice(0, 7) : null;
+                return {
+                    ...r,
+                    due_date: dueDate,
+                    month: monthVal,
+                    amount,
+                    paid_amount: Number(r.paid_amount || 0),
+                    balance,
+                    is_overdue: Boolean(dueDate && dueDate < today && balance > 0),
+                    is_waived: r.status === 'paid' && amount === 0,
+                };
+            }),
             payments: paymentsRes.rows.map((p: any) => ({
                 ...p,
+                date: p.date ? String(p.date).slice(0, 10) : null,
                 amount: Number(p.amount || 0),
                 allocated_amount: Number(p.allocated_amount || 0),
                 unapplied_amount: Number(p.unapplied_amount || 0),
+                refunded_amount: Number(p.refunded_amount || 0),
+                written_receipt_number: p.written_receipt_number || null,
+                splits: Array.isArray(p.splits)
+                    ? p.splits.map((sp: any) => ({
+                        ...sp,
+                        amount: Number(sp.amount || 0),
+                    }))
+                    : [],
             })),
+            payment_accounts: accountsRes.rows,
         };
     } catch (err: any) {
         if (err?.code === '42P01') {
             return {
-                summary: { total_fees: 0, total_paid: 0, total_due: 0, credit_balance: 0, open_count: 0, last_payment: null },
+                summary: { total_fees: 0, total_paid: 0, total_due: 0, overdue: 0, credit_balance: 0, open_count: 0, overdue_count: 0, last_payment: null },
                 obligations: [],
                 payments: [],
+                payment_accounts: [],
             };
         }
         throw err;
@@ -840,7 +902,13 @@ export const getParentDashboard = async (req: Request, res: Response) => {
 
         const today = formatIndiaDate(new Date());
         const currentMonth = today.slice(0, 7);
-        const monthKey = req.query.month ?? currentMonth;
+        const view = req.query.view;
+        const financeOnly = view === 'finance';
+        const disciplineOnly = view === 'discipline';
+        const rawMonthKey = req.query.month ?? currentMonth;
+        const monthKey = (financeOnly || disciplineOnly) && (typeof rawMonthKey !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(rawMonthKey) || rawMonthKey < FIRST_REPORT_MONTH || rawMonthKey > currentMonth)
+            ? currentMonth
+            : rawMonthKey;
         if (typeof monthKey !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(monthKey) || monthKey < FIRST_REPORT_MONTH || monthKey > currentMonth) {
             return res.status(400).json({ success: false, error: 'Choose a report month from June 2026 through the current month.' });
         }
@@ -852,12 +920,9 @@ export const getParentDashboard = async (req: Request, res: Response) => {
         const day = Number(today.slice(-2));
         const lastDay = Number(fullMonth.endDate.slice(-2));
         const rankVisible = monthKey === currentMonth && [10, 20, lastDay - 1, lastDay].includes(day);
-        const view = req.query.view;
         const assessmentOnly = view === 'assessment';
         const quickBundle = view === 'quick';
         const badgesOnly = view === 'badges';
-        const financeOnly = view === 'finance';
-        const disciplineOnly = view === 'discipline';
         const section = view === 'home' || view === 'attendance' || view === 'hifz' || view === 'exams' || view === 'leaves' || view === 'profile' || badgesOnly || quickBundle || financeOnly || disciplineOnly;
         const wantFinanceSummary = !section || view === 'home' || quickBundle;
         const wantDisciplineSummary = !section || view === 'home' || quickBundle;
@@ -934,6 +999,13 @@ export const getParentDashboard = async (req: Request, res: Response) => {
             };
         });
         if (financeOnly) {
+            const activeCheck = await db.query(
+                `SELECT adm_no FROM students WHERE adm_no = $1 AND status = 'active' LIMIT 1`,
+                [studentId],
+            );
+            if (!activeCheck.rows[0]) {
+                return res.status(404).json({ success: false, error: 'Student not found' });
+            }
             const finance = await getParentFinanceDetail(studentId);
             return res.json({
                 success: true,

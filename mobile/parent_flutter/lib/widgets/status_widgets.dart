@@ -1,28 +1,29 @@
 import 'package:flutter/material.dart';
 
 class AppColors {
-  static const emeraldDark = Color(0xFF166138);
+  static const emeraldDark = Color(0xFF166534);
   static const emerald = Color(0xFF218A50);
   static const emeraldSoft = Color(0xFFE8F6ED);
-  static const richBrown = Color(0xFF4A071E);
-  static const richBrownSoft = Color(0xFFF8E9ED);
-  static const wineDeep = Color(0xFF4A071E);
-  static const wine = Color(0xFF7B1F40);
-  static const wineMid = Color(0xFF9E4761);
-  static const wineSoft = Color(0xFFF8E9ED);
-  static const winePale = Color(0xFFFFF7F5);
-  static const gold = Color(0xFFC99A32);
-  static const surface = Color(0xFFFCF8F9);
-  static const border = Color(0xFFE8D5DC);
-  static const textPrimary = Color(0xFF29151D);
-  static const textMuted = Color(0xFF735660);
-  static const danger = Color(0xFFB3263E);
-  static const dangerSoft = Color(0xFFFCE5EA);
+  static const richBrown = Color(0xFF1E3A8A);
+  static const richBrownSoft = Color(0xFFE0E7FF);
+  static const wineDeep = Color(0xFF1E3A8A);
+  static const wine = Color(0xFF2563EB);
+  static const wineMid = Color(0xFF3B82F6);
+  static const wineSoft = Color(0xFFEFF6FF);
+  static const winePale = Color(0xFFFFFFFF);
+  static const gold = Color(0xFFD97706);
+  static const surface = Color(0xFFF4F7FC);
+  static const border = Color(0xFFE2E8F0);
+  static const textPrimary = Color(0xFF0F172A);
+  static const textMuted = Color(0xFF64748B);
+  static const danger = Color(0xFFDC2626);
+  static const dangerSoft = Color(0xFFFEE2E2);
 
   static const heroGradient = LinearGradient(
     colors: [
-      Color(0xFF3A071B),
-      Color(0xFF7B1F40),
+      Color(0xFF1E3A8A),
+      Color(0xFF2563EB),
+      Color(0xFF4F46E5),
     ],
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
@@ -30,12 +31,102 @@ class AppColors {
 
   static const burgundyGradient = LinearGradient(
     colors: [
-      Color(0xFF3A071B),
-      Color(0xFF7B1F40),
+      Color(0xFF1E3A8A),
+      Color(0xFF2563EB),
     ],
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
   );
+}
+
+class GradeVisualStyle {
+  final Color bg;
+  final Color fg;
+  final Color border;
+  final bool isFail;
+  final bool isHonour;
+
+  const GradeVisualStyle({
+    required this.bg,
+    required this.fg,
+    required this.border,
+    this.isFail = false,
+    this.isHonour = false,
+  });
+
+  static GradeVisualStyle resolve(String? rawGrade) {
+    final g = (rawGrade ?? '').trim().toUpperCase();
+    switch (g) {
+      case 'F':
+      case 'FAIL':
+      case 'NO GRADE':
+        return const GradeVisualStyle(
+          bg: Color(0xFFFEE2E2),
+          fg: Color(0xFFDC2626),
+          border: Color(0xFFFCA5A5),
+          isFail: true,
+        );
+      case 'A++':
+      case 'O':
+        return const GradeVisualStyle(
+          bg: Color(0xFFFEF3C7),
+          fg: Color(0xFFB45309),
+          border: Color(0xFFF59E0B),
+          isHonour: true,
+        );
+      case 'A+':
+        return const GradeVisualStyle(
+          bg: Color(0xFFE0E7FF),
+          fg: Color(0xFF3730A3),
+          border: Color(0xFF818CF8),
+          isHonour: true,
+        );
+      case 'A':
+        return const GradeVisualStyle(
+          bg: Color(0xFFDCFCE7),
+          fg: Color(0xFF15803D),
+          border: Color(0xFF4ADE80),
+        );
+      case 'B+':
+        return const GradeVisualStyle(
+          bg: Color(0xFFCCFBF1),
+          fg: Color(0xFF0F766E),
+          border: Color(0xFF2DD4BF),
+        );
+      case 'B':
+        return const GradeVisualStyle(
+          bg: Color(0xFFDBEAFE),
+          fg: Color(0xFF1D4ED8),
+          border: Color(0xFF60A5FA),
+        );
+      case 'C+':
+        return const GradeVisualStyle(
+          bg: Color(0xFFF3E8FF),
+          fg: Color(0xFF7E22CE),
+          border: Color(0xFFC084FC),
+        );
+      case 'C':
+        return const GradeVisualStyle(
+          bg: Color(0xFFFFEDD5),
+          fg: Color(0xFFC2410C),
+          border: Color(0xFFFB923C),
+        );
+      case 'D+':
+      case 'D':
+      case 'P':
+        return const GradeVisualStyle(
+          bg: Color(0xFFFEF9C3),
+          fg: Color(0xFFA16207),
+          border: Color(0xFFFACC15),
+        );
+      default:
+        return const GradeVisualStyle(
+          bg: Color(0xFFF1F5F9),
+          fg: Color(0xFF475569),
+          border: Color(0xFFCBD5E1),
+        );
+    }
+  }
 }
 
 class SyncStatusStrip extends StatelessWidget {
@@ -56,35 +147,16 @@ class SyncStatusStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!isOffline && !isSyncing && error == null && lastSyncedAt == null) {
+    if (!isOffline && error == null) {
       return const SizedBox.shrink();
     }
 
-    Color bg = AppColors.emeraldSoft;
-    Color fg = AppColors.emerald;
-    IconData icon = Icons.bolt_rounded;
-    String text = 'Loaded instantly';
-
-    if (isOffline) {
-      bg = const Color(0xFFFFF4E5);
-      fg = const Color(0xFF8A4B00);
-      icon = Icons.cloud_off_rounded;
-      text = 'Offline mode • Showing saved data';
-    } else if (isSyncing) {
-      bg = AppColors.wineSoft;
-      fg = AppColors.wineDeep;
-      icon = Icons.sync_rounded;
-      text = 'Refreshing latest updates...';
-    } else if (error != null) {
-      bg = AppColors.dangerSoft;
-      fg = AppColors.danger;
-      icon = Icons.info_outline_rounded;
-      text = error!;
-    } else if (lastSyncedAt != null) {
-      final hh = lastSyncedAt!.hour.toString().padLeft(2, '0');
-      final mm = lastSyncedAt!.minute.toString().padLeft(2, '0');
-      text = 'Synced at $hh:$mm • Instant offline cache ready';
-    }
+    final Color bg = isOffline ? const Color(0xFFFFF7ED) : AppColors.dangerSoft;
+    final Color fg = isOffline ? const Color(0xFF9A3412) : AppColors.danger;
+    final IconData icon =
+        isOffline ? Icons.cloud_off_rounded : Icons.info_outline_rounded;
+    final String text =
+        isOffline ? 'No internet • Showing saved records' : error!;
 
     return Container(
       width: double.infinity,

@@ -78,20 +78,10 @@ class _CollapsibleExamCardState extends State<_CollapsibleExamCard> {
   @override
   Widget build(BuildContext context) {
     final exam = widget.exam;
-    final upperGrade = exam.grade.trim().toUpperCase();
-    final pass = upperGrade != 'F';
-    final isHonour =
-        upperGrade == 'A++' || upperGrade == 'A+' || upperGrade == 'O';
-    final gradeBg = !pass
-        ? const Color(0xFFFFEBEE)
-        : isHonour
-            ? const Color(0xFFFFF3CD)
-            : AppColors.wineSoft;
-    final gradeFg = !pass
-        ? const Color(0xFF9E1F28)
-        : isHonour
-            ? const Color(0xFF8A5300)
-            : AppColors.wineDeep;
+    final gradeStyle = GradeVisualStyle.resolve(exam.grade);
+    final pass = !gradeStyle.isFail;
+    final gradeBg = gradeStyle.bg;
+    final gradeFg = gradeStyle.fg;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -140,6 +130,7 @@ class _CollapsibleExamCardState extends State<_CollapsibleExamCard> {
                     decoration: BoxDecoration(
                       color: gradeBg,
                       borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: gradeStyle.border.withValues(alpha: 0.65)),
                     ),
                     child: Text(
                       '${pass ? 'PASS' : 'FAIL'} • ${exam.grade}',
@@ -178,25 +169,12 @@ class _ExamDetailsBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final upperGrade = exam.grade.trim().toUpperCase();
-    final pass = upperGrade != 'F';
-    final isHonour =
-        upperGrade == 'A++' || upperGrade == 'A+' || upperGrade == 'O';
-    final Color gradeBg = !pass
-        ? const Color(0xFFFFEBEE)
-        : isHonour
-            ? const Color(0xFFFFF3CD)
-            : AppColors.wineSoft;
-    final Color gradeFg = !pass
-        ? const Color(0xFF9E1F28)
-        : isHonour
-            ? const Color(0xFF8A5300)
-            : AppColors.wineDeep;
-    final Color gradeBorder = !pass
-        ? const Color(0xFFF2B8B5)
-        : isHonour
-            ? const Color(0xFFE7BD42)
-            : const Color(0xFFE4C5CD);
+    final gradeStyle = GradeVisualStyle.resolve(exam.grade);
+    final pass = !gradeStyle.isFail;
+    final isHonour = gradeStyle.isHonour;
+    final Color gradeBg = gradeStyle.bg;
+    final Color gradeFg = gradeStyle.fg;
+    final Color gradeBorder = gradeStyle.border;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -204,12 +182,12 @@ class _ExamDetailsBody extends StatelessWidget {
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: pass && !isHonour ? AppColors.wineSoft : null,
+            color: pass && !isHonour ? gradeStyle.bg.withValues(alpha: 0.45) : null,
             gradient: pass && isHonour
                 ? AppColors.heroGradient
                 : !pass
                     ? const LinearGradient(
-                        colors: [Color(0xFFFFF2F2), AppColors.dangerSoft],
+                        colors: [Color(0xFFFEF2F2), Color(0xFFFEE2E2)],
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
                       )
@@ -217,10 +195,8 @@ class _ExamDetailsBody extends StatelessWidget {
             borderRadius: BorderRadius.circular(14),
             border: Border.all(
               color: pass
-                  ? (isHonour
-                      ? AppColors.wineDeep
-                      : AppColors.border)
-                  : const Color(0xFFF2B8B5),
+                  ? (isHonour ? AppColors.wineDeep : gradeStyle.border)
+                  : const Color(0xFFFCA5A5),
             ),
           ),
           child: Row(
@@ -236,8 +212,10 @@ class _ExamDetailsBody extends StatelessWidget {
                         fontWeight: FontWeight.w800,
                         letterSpacing: 0.5,
                         color: (pass && isHonour)
-                            ? const Color(0xFFF3DCDF)
-                            : AppColors.textMuted,
+                            ? const Color(0xFFDBEAFE)
+                            : !pass
+                                ? const Color(0xFFB91C1C)
+                                : AppColors.textMuted,
                       ),
                     ),
                     const SizedBox(height: 4),
@@ -252,7 +230,9 @@ class _ExamDetailsBody extends StatelessWidget {
                             fontWeight: FontWeight.w900,
                             color: (pass && isHonour)
                                 ? Colors.white
-                                : AppColors.textPrimary,
+                                : !pass
+                                    ? const Color(0xFF991B1B)
+                                    : AppColors.textPrimary,
                           ),
                         ),
                         Text(
@@ -261,8 +241,10 @@ class _ExamDetailsBody extends StatelessWidget {
                             fontSize: 14,
                             fontWeight: FontWeight.w700,
                             color: (pass && isHonour)
-                                ? const Color(0xFFD5ECE6)
-                                : AppColors.textMuted,
+                                ? const Color(0xFFDBEAFE)
+                                : !pass
+                                    ? const Color(0xFFB91C1C)
+                                    : AppColors.textMuted,
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -282,7 +264,9 @@ class _ExamDetailsBody extends StatelessWidget {
                               fontWeight: FontWeight.w800,
                               color: (pass && isHonour)
                                   ? Colors.white
-                                  : AppColors.wineDeep,
+                                  : !pass
+                                      ? AppColors.danger
+                                      : gradeStyle.fg,
                             ),
                           ),
                         ),
@@ -331,14 +315,19 @@ class _ExamDetailsBody extends StatelessWidget {
         ...exam.subjects.map((sub) {
           final isAbsent = sub.isAbsent;
           final metMin = !isAbsent && sub.marksObtained >= sub.minMarks;
+          final isFailedSub = !isAbsent && !metMin;
           return Container(
             margin: const EdgeInsets.only(bottom: 8),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
-              color: isAbsent ? const Color(0xFFFFF5F5) : AppColors.surface,
+              color: isAbsent || isFailedSub
+                  ? const Color(0xFFFEF2F2)
+                  : AppColors.surface,
               borderRadius: BorderRadius.circular(10),
               border: Border.all(
-                color: isAbsent ? const Color(0xFFF2B8B5) : AppColors.border,
+                color: isAbsent || isFailedSub
+                    ? const Color(0xFFFCA5A5)
+                    : AppColors.border,
               ),
             ),
             child: Row(
@@ -357,9 +346,9 @@ class _ExamDetailsBody extends StatelessWidget {
                     padding:
                         const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFFE4E6),
+                      color: AppColors.dangerSoft,
                       borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: const Color(0xFFF2B8B5)),
+                      border: Border.all(color: const Color(0xFFFCA5A5)),
                     ),
                     child: const Row(
                       mainAxisSize: MainAxisSize.min,
@@ -367,7 +356,7 @@ class _ExamDetailsBody extends StatelessWidget {
                         Icon(
                           Icons.person_off_outlined,
                           size: 13,
-                          color: Color(0xFF9E1F28),
+                          color: AppColors.danger,
                         ),
                         SizedBox(width: 4),
                         Text(
@@ -376,7 +365,7 @@ class _ExamDetailsBody extends StatelessWidget {
                             fontSize: 11.5,
                             fontWeight: FontWeight.w800,
                             letterSpacing: 0.4,
-                            color: Color(0xFF9E1F28),
+                            color: AppColors.danger,
                           ),
                         ),
                       ],
@@ -387,9 +376,7 @@ class _ExamDetailsBody extends StatelessWidget {
                     '${sub.marksObtained.toStringAsFixed(1)} / ${sub.maxMarks.toStringAsFixed(0)}',
                     style: TextStyle(
                       fontWeight: FontWeight.w800,
-                      color: metMin
-                          ? AppColors.wine
-                          : const Color(0xFF9E1F28),
+                      color: metMin ? AppColors.wine : AppColors.danger,
                     ),
                   ),
               ],

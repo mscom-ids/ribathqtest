@@ -190,20 +190,55 @@ class _HifzTabState extends State<HifzTab> {
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
-                        color: AppColors.wine,
-                      ),
-                    ),
-                    Text(
-                      assessment == null
-                          ? 'Syncing…'
-                          : (assessment.gradeVisible
-                              ? (assessment.grade ?? '-')
-                              : 'Pending'),
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w800,
                         color: AppColors.wineDeep,
                       ),
+                    ),
+                    Builder(
+                      builder: (_) {
+                        if (assessment == null) {
+                          return const Text(
+                            '—',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.textMuted,
+                            ),
+                          );
+                        }
+                        if (!assessment.gradeVisible) {
+                          return const Text(
+                            'Pending',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.textMuted,
+                            ),
+                          );
+                        }
+                        final gText = assessment.grade ?? '-';
+                        final gStyle = GradeVisualStyle.resolve(gText);
+                        return Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: gStyle.bg,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: gStyle.border.withValues(alpha: 0.7),
+                            ),
+                          ),
+                          child: Text(
+                            gText,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              color: gStyle.fg,
+                            ),
+                          ),
+                        );
+                      },
                     ),
                     if (assessment != null && !assessment.gradeVisible)
                       Text(
@@ -267,24 +302,24 @@ enum _Tone { blue, orange, emerald, violet }
 
 extension on _Tone {
   Color get bg => switch (this) {
-        _Tone.blue => const Color(0xFFFCECEF),
-        _Tone.orange => const Color(0xFFFFF2EC),
-        _Tone.emerald => const Color(0xFFFFF7E6),
-        _Tone.violet => const Color(0xFFF7EEF6),
+        _Tone.blue => const Color(0xFFEFF6FF),
+        _Tone.orange => const Color(0xFFEEF2FF),
+        _Tone.emerald => const Color(0xFFECFDF5),
+        _Tone.violet => const Color(0xFFF0F9FF),
       };
 
   Color get border => switch (this) {
-        _Tone.blue => const Color(0xFFF2CDD6),
-        _Tone.orange => const Color(0xFFF6D4C7),
-        _Tone.emerald => const Color(0xFFF0DAB0),
-        _Tone.violet => const Color(0xFFE5CBE2),
+        _Tone.blue => const Color(0xFFBFDBFE),
+        _Tone.orange => const Color(0xFFC7D2FE),
+        _Tone.emerald => const Color(0xFFA7F3D0),
+        _Tone.violet => const Color(0xFFBAE6FD),
       };
 
   Color get fg => switch (this) {
         _Tone.blue => AppColors.wine,
-        _Tone.orange => const Color(0xFF9B3A26),
-        _Tone.emerald => const Color(0xFF8A5600),
-        _Tone.violet => const Color(0xFF6B2D63),
+        _Tone.orange => const Color(0xFF4338CA),
+        _Tone.emerald => const Color(0xFF047857),
+        _Tone.violet => const Color(0xFF0369A1),
       };
 }
 
@@ -308,7 +343,7 @@ class _PastelStatCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final primaryFg = filled ? Colors.white : AppColors.wineDeep;
-    final subFg = filled ? const Color(0xFFF3DCDF) : AppColors.textMuted;
+    final subFg = filled ? const Color(0xFFDBEAFE) : AppColors.textMuted;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
@@ -319,7 +354,7 @@ class _PastelStatCard extends StatelessWidget {
         boxShadow: filled
             ? const [
                 BoxShadow(
-                  color: Color(0x28350A1A),
+                  color: Color(0x281E3A8A),
                   blurRadius: 10,
                   offset: Offset(0, 4),
                 ),
@@ -512,7 +547,7 @@ class _WeeklyHifzTableCard extends StatelessWidget {
             final hasEntries = columns.any((c) => c.entries(day).isNotEmpty);
             final isFriday = day.day.toLowerCase().startsWith('fri');
             final rowColor = hasEntries
-                ? const Color(0xFFFFF6F7)
+                ? const Color(0xFFF1F5F9)
                 : (isFriday ? const Color(0xFFFFFBEB) : Colors.white);
 
             final dayNum = day.date.length >= 10

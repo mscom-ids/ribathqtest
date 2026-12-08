@@ -68,12 +68,12 @@ class HomeTab extends StatelessWidget {
       scoreTitle = 'Monthly Score';
       scoreValue = assessment?.totalPoints != null
           ? '${assessment!.totalPoints!.toStringAsFixed(1)} pts'
-          : (repository.isPrefetchingSecondary ? 'Syncing…' : '—');
+          : (repository.isPrefetchingSecondary ? '—' : '—');
       scoreSub = 'Rank opens 10th, 20th & month-end';
     }
 
     final gradeValue = assessment == null
-        ? (repository.isPrefetchingSecondary ? 'Syncing…' : '—')
+        ? '—'
         : (assessment.gradeVisible ? (assessment.grade ?? '-') : 'Pending');
     final gradeSub = assessment == null
         ? 'Checking monthly grade'
@@ -82,6 +82,9 @@ class HomeTab extends StatelessWidget {
                 ? '${assessment.percentage!.toStringAsFixed(1)}% score'
                 : 'Visible now')
             : 'Opens ${assessment.gradeAvailableOn ?? 'month-end'}');
+    final monthlyGradeStyle = (assessment != null && assessment.gradeVisible)
+        ? GradeVisualStyle.resolve(assessment.grade)
+        : null;
 
     final leaveTotal = home?.leaveDays ?? 0;
     final leaveSub = home != null
@@ -98,29 +101,119 @@ class HomeTab extends StatelessWidget {
     final attSub = attendance != null
         ? '${attendance.attendedClasses} / ${attendance.effectiveClasses} attended'
         : 'Tap for sessions';
+    final pendingFeeAmount = home?.financeSummary.totalDue ?? 0;
+    final overdueFeeAmount = home?.financeSummary.overdue ?? 0;
 
     return RefreshIndicator(
       onRefresh: repository.refreshInBackground,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 100),
         children: [
+          if (pendingFeeAmount > 0 && onOpenFinance != null) ...[
+            Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: onOpenFinance,
+                borderRadius: BorderRadius.circular(14),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 11,
+                  ),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFFFEF2F2), Color(0xFFFFF7ED)],
+                      begin: Alignment.centerLeft,
+                      end: Alignment.centerRight,
+                    ),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: const Color(0xFFFCA5A5),
+                      width: 1.3,
+                    ),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x14DC2626),
+                        blurRadius: 10,
+                        offset: Offset(0, 3),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(7),
+                        decoration: BoxDecoration(
+                          color: AppColors.dangerSoft,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Icon(
+                          Icons.account_balance_wallet_rounded,
+                          size: 18,
+                          color: AppColors.danger,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              overdueFeeAmount > 0
+                                  ? 'Fee Overdue • ${NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 0).format(pendingFeeAmount)} (${NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 0).format(overdueFeeAmount)} overdue)'
+                                  : 'Fee Payment Pending • ${NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 0).format(pendingFeeAmount)}',
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF991B1B),
+                              ),
+                            ),
+                            const SizedBox(height: 1),
+                            const Text(
+                              'Tap to view due charges & receipts',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFFB91C1C),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.danger,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Text(
+                          'View',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
           if (child != null)
             Container(
               padding: const EdgeInsets.all(18),
               decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [
-                    Color(0xFF2F0918),
-                    Color(0xFF681A32),
-                    Color(0xFFA65349),
-                  ],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
+                gradient: AppColors.heroGradient,
                 borderRadius: BorderRadius.circular(20),
                 boxShadow: const [
                   BoxShadow(
-                    color: Color(0x332F0918),
+                    color: Color(0x331E3A8A),
                     blurRadius: 18,
                     offset: Offset(0, 8),
                   ),
@@ -161,7 +254,7 @@ class HomeTab extends StatelessWidget {
                             Text(
                               'Adm No: ${child.admNo} • ${isHafiz ? '✦ Hafiz' : 'Memorizing'}',
                               style: const TextStyle(
-                                color: Color(0xFFF3DCDF),
+                                color: Color(0xFFDBEAFE),
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w600,
                               ),
@@ -225,7 +318,7 @@ class HomeTab extends StatelessWidget {
                 value: gradeValue,
                 subtitle: gradeSub,
                 icon: Icons.workspace_premium_outlined,
-                accent: AppColors.richBrown,
+                accent: monthlyGradeStyle?.fg ?? AppColors.richBrown,
               ),
               InkWell(
                 onTap: onOpenAttendance,
@@ -339,15 +432,21 @@ class HomeTab extends StatelessWidget {
                   )
                 : Column(
                     children: home!.recentExams.take(3).map((exam) {
-                      final pass = exam.grade.toUpperCase() != 'F';
+                      final gradeStyle = GradeVisualStyle.resolve(exam.grade);
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 10),
                         child: Container(
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
-                            color: AppColors.surface,
+                            color: gradeStyle.isFail
+                                ? const Color(0xFFFEF2F2)
+                                : AppColors.surface,
                             borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: AppColors.border),
+                            border: Border.all(
+                              color: gradeStyle.isFail
+                                  ? const Color(0xFFFCA5A5)
+                                  : AppColors.border,
+                            ),
                           ),
                           child: Row(
                             children: [
@@ -377,18 +476,17 @@ class HomeTab extends StatelessWidget {
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 10, vertical: 6),
                                 decoration: BoxDecoration(
-                                  color: pass
-                                      ? AppColors.wineSoft
-                                      : const Color(0xFFFFEBEE),
+                                  color: gradeStyle.bg,
                                   borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: gradeStyle.border.withValues(alpha: 0.7),
+                                  ),
                                 ),
                                 child: Text(
                                   exam.grade,
                                   style: TextStyle(
                                     fontWeight: FontWeight.w800,
-                                    color: pass
-                                        ? AppColors.wineDeep
-                                        : const Color(0xFF9E1F28),
+                                    color: gradeStyle.fg,
                                   ),
                                 ),
                               ),
@@ -426,7 +524,7 @@ class _HeroInfoBox extends StatelessWidget {
           Text(
             label,
             style: const TextStyle(
-              color: Color(0xFFF3DCDF),
+              color: Color(0xFFDBEAFE),
               fontSize: 11,
               fontWeight: FontWeight.w600,
             ),
