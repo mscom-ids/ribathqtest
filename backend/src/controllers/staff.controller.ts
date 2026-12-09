@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import bcrypt from 'bcrypt';
 import { db } from '../config/db';
 import {
     ADMINISTRATIVE_STAFF_ROLES,
@@ -333,44 +334,102 @@ export const cancelSession = async (req: Request, res: Response) => {
     }
 };
 
+class StaffHttpError extends Error {
+    constructor(public readonly status: number, message: string) {
+        super(message);
+    }
+}
+
+async function applyStaffPasswordUpdate(
+    client: { query: (sql: string, params?: any[]) => Promise<{ rows: any[] }> },
+    staffId: string,
+    rawPassword: unknown,
+    nextEmail?: string,
+) {
+    const password = typeof rawPassword === 'string' ? rawPassword : String(rawPassword ?? '');
+    if (password.length < 8) {
+        throw new StaffHttpError(400, 'Password must be at least 8 characters');
+    }
+
+    const staffRes = await client.query(
+        'SELECT id, name, email, role, profile_id FROM staff WHERE id = $1 LIMIT 1',
+        [staffId],
+    );
+    const staffRow = staffRes.rows[0];
+    if (!staffRow) {
+        throw new StaffHttpError(404, 'Staff not found');
+    }
+
+    const salt = await bcrypt.genSalt(10);
+    const hashedPassword = await bcrypt.hash(password, salt);
+
+    let clearStaleProfile = false;
+    if (staffRow.profile_id) {
+        const authPayload: { password: string; email?: string; email_confirm?: boolean } = { password };
+        const effectiveEmail = (nextEmail || staffRow.email || '').trim().toLowerCase();
+        if (effectiveEmail && !effectiveEmail.includes('dummy-')) {
+            authPayload.email = effectiveEmail;
+            authPayload.email_confirm = true;
+        }
+        const { error: authError } = await supabaseAdmin.auth.admin.updateUserById(
+            staffRow.profile_id,
+            authPayload,
+        );
+        if (authError) {
+            const msg = String(authError.message || '');
+            const status = Number((authError as any).status || 0);
+            if (status === 404 || /user not found/i.test(msg)) {
+                clearStaleProfile = true;
+            } else {
+                throw new StaffHttpError(
+                    400,
+                    `Failed to sync password with auth provider: ${msg || 'Unknown error'}`,
+                );
+            }
+        }
+    }
+
+    if (clearStaleProfile) {
+        await client.query(
+            'UPDATE staff SET password_hash = $1, profile_id = NULL WHERE id = $2',
+            [hashedPassword, staffId],
+        );
+    } else {
+        await client.query(
+            'UPDATE staff SET password_hash = $1 WHERE id = $2',
+            [hashedPassword, staffId],
+        );
+    }
+}
+
 export const createStaffLogin = async (req: Request, res: Response) => {
     try {
-        const { id } = req.params; // Staff ID
-        const { password } = req.body;
-
-        if (!password || String(password).length < 8) {
-            return res.status(400).json({ success: false, error: 'Password must be at least 8 characters' });
-        }
-        
-        const bcrypt = require('bcrypt'); // Lazy load
-        const salt = await bcrypt.genSalt(10);
-        const hashedPassword = await bcrypt.hash(password, salt);
+        const id = String(req.params.id || '');
+        const { password } = req.body || {};
 
         const client = await db.getClient();
         try {
             await client.query('BEGIN');
-            
-            // 1. Get staff info
-            const staffRes = await client.query('SELECT name, email, role, phone FROM staff WHERE id = $1', [id]);
-            if (staffRes.rows.length === 0) throw new Error("Staff not found");
-
-            // Update the staff record with the new password
-            await client.query('UPDATE staff SET password_hash = $1 WHERE id = $2', [hashedPassword, id]);
-
+            await applyStaffPasswordUpdate(client, id, password);
             await client.query('COMMIT');
             invalidateStaffCaches();
             res.json({ success: true });
         } catch (err) {
-            await client.query('ROLLBACK');
+            await client.query('ROLLBACK').catch(() => undefined);
             throw err;
         } finally {
             client.release();
         }
     } catch (err: any) {
+        if (err instanceof StaffHttpError) {
+            return res.status(err.status).json({ success: false, error: err.message });
+        }
         console.error('Create Login Error:', err);
-        res.status(500).json({ success: false, error: err.message });
+        res.status(500).json({ success: false, error: err.message || 'Failed to update login password' });
     }
 };
+
+export const updateStaffPassword = createStaffLogin;
 
 export const archiveStaff = async (req: Request, res: Response) => {
     try {
@@ -527,9 +586,18 @@ export const getStaffById = async (req: Request, res: Response) => {
 };
 export const updateStaffProfile = async (req: Request, res: Response) => {
     try {
-        const { id } = req.params;
-        const updateData = req.body;
+        const id = String(req.params.id || '');
+        const updateData = { ...(req.body || {}) };
         delete updateData.id; // Safety
+
+        const rawPassword = typeof updateData.password === 'string' && updateData.password.length > 0
+            ? updateData.password
+            : undefined;
+        delete updateData.password;
+
+        if (rawPassword !== undefined && rawPassword.length < 8) {
+            return res.status(400).json({ success: false, error: 'Password must be at least 8 characters' });
+        }
 
         const allowedFields = ['name', 'role', 'phone', 'email', 'photo_url', 'address', 'place', 'phone_contacts', 'staff_id'];
         const setClauses: string[] = [];
@@ -551,18 +619,56 @@ export const updateStaffProfile = async (req: Request, res: Response) => {
             }
         }
 
-        if (setClauses.length === 0) {
+        if (setClauses.length === 0 && rawPassword === undefined) {
             return res.status(400).json({ success: false, error: 'No valid fields to update' });
         }
 
-        values.push(id);
-        const result = await db.query(
-            `UPDATE staff SET ${setClauses.join(', ')} WHERE id = $${paramCount} RETURNING ${SAFE_STAFF_COLUMNS}`,
-            values
-        );
-        invalidateStaffCaches();
-        res.json({ success: true, staff: result.rows[0] });
+        const client = await db.getClient();
+        try {
+            await client.query('BEGIN');
+            let updatedRow: any = null;
+
+            if (setClauses.length > 0) {
+                const profileValues = [...values, id];
+                const result = await client.query(
+                    `UPDATE staff SET ${setClauses.join(', ')} WHERE id = $${paramCount} RETURNING ${SAFE_STAFF_COLUMNS}`,
+                    profileValues,
+                );
+                updatedRow = result.rows[0] || null;
+                if (!updatedRow) {
+                    throw new StaffHttpError(404, 'Staff not found');
+                }
+            }
+
+            if (rawPassword !== undefined) {
+                const nextEmail = typeof updateData.email === 'string' ? updateData.email : undefined;
+                await applyStaffPasswordUpdate(client, id, rawPassword, nextEmail);
+                if (!updatedRow) {
+                    const refreshed = await client.query(
+                        `SELECT ${SAFE_STAFF_COLUMNS} FROM staff WHERE id = $1 LIMIT 1`,
+                        [id],
+                    );
+                    updatedRow = refreshed.rows[0] || null;
+                }
+            }
+
+            await client.query('COMMIT');
+            invalidateStaffCaches();
+            res.json({
+                success: true,
+                staff: updatedRow,
+                password_updated: rawPassword !== undefined,
+            });
+        } catch (err) {
+            await client.query('ROLLBACK').catch(() => undefined);
+            throw err;
+        } finally {
+            client.release();
+        }
     } catch (err: any) {
+        if (err instanceof StaffHttpError) {
+            return res.status(err.status).json({ success: false, error: err.message });
+        }
         console.error('Update Staff Error:', err);
         res.status(500).json({ success: false, error: err.message || 'Failed to update' });
     }

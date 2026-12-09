@@ -210,7 +210,7 @@ void main() {
           'unapplied_amount': 0,
           'method': 'upi',
           'receipt_number': 'RCPT-2026-11',
-          'date': '2026-12-01',
+          'date': '2026-11-30T18:30:00.000Z',
           'allocations': [
             {'id': 'a1', 'description': 'November Tuition', 'amount': 5000},
           ],
@@ -328,6 +328,7 @@ void main() {
     await tester.tap(find.text('Receipts (2)'));
     await tester.pumpAndSettle();
     expect(find.text('Receipt #RCPT-2026-11'), findsOneWidget);
+    expect(find.textContaining('01 Dec 2026'), findsOneWidget);
     expect(find.textContaining('Fee Receipt #6801 • Book #137'), findsOneWidget);
     expect(find.textContaining('Trust Bank'), findsOneWidget);
 

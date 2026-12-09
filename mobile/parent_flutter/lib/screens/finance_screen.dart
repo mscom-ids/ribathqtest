@@ -37,9 +37,20 @@ class _FinanceScreenState extends State<FinanceScreen> {
 
   static String _fmtDate(String? raw) {
     if (raw == null || raw.trim().isEmpty) return '—';
-    final dt = DateTime.tryParse(raw.trim());
+    final trimmed = raw.trim();
+    final ymdMatch = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(trimmed);
+    if (ymdMatch != null) {
+      final dt = DateTime(
+        int.parse(ymdMatch.group(1)!),
+        int.parse(ymdMatch.group(2)!),
+        int.parse(ymdMatch.group(3)!),
+      );
+      return DateFormat('dd MMM yyyy').format(dt);
+    }
+    final dt = DateTime.tryParse(trimmed);
     if (dt == null) return raw;
-    return DateFormat('dd MMM yyyy').format(dt.toLocal());
+    final ist = dt.toUtc().add(const Duration(hours: 5, minutes: 30));
+    return DateFormat('dd MMM yyyy').format(DateTime(ist.year, ist.month, ist.day));
   }
 
   static String _fmtMonth(String? raw) {
@@ -670,7 +681,7 @@ class _FinanceScreenState extends State<FinanceScreen> {
                     Text(
                       payment.splits.isNotEmpty
                           ? '${_fmtDate(payment.date)} • ${payment.splits.map((s) => '${s.method == 'cash' ? 'By hand' : (s.accountName ?? s.method.toUpperCase())}: ${_fmtInr(s.amount)}').join(' + ')}'
-                          : '${_fmtDate(payment.date)} • ${payment.method == 'cash' ? 'BY HAND (CASH)' : payment.method.toUpperCase()}${payment.accountName != null ? ' • ${payment.accountName}' : ''}',
+                          : '${_fmtDate(payment.date)} • ${payment.method == 'cash' ? 'BY HAND (CASH)' : payment.method == 'split' ? 'SPLIT PAYMENT' : payment.method.toUpperCase()}${payment.accountName != null ? ' • ${payment.accountName}' : ''}',
                       style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,

@@ -502,7 +502,7 @@ async function getParentFinanceSummary(studentId: string) {
                         COALESCE(SUM(unapplied_amount) FILTER (WHERE allocation_status = 'strict'), 0)::numeric(12,2) AS credit_balance,
                         (SELECT json_build_object(
                             'amount', fp.amount,
-                            'date', fp.date,
+                            'date', fp.date::text,
                             'method', fp.method,
                             'receipt_number', fp.receipt_number,
                             'written_receipt_number', fp.written_receipt_number,

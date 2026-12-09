@@ -3,7 +3,7 @@
 import { useEffect, useState, useMemo } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { Plus, Search, Trash2, Users, Shield, KeyRound, Loader2, Pencil, Phone, RotateCcw, MapPin, Camera, User } from "lucide-react"
+import { Plus, Search, Trash2, Users, Shield, KeyRound, Loader2, Pencil, Phone, RotateCcw, MapPin, Camera, User, Eye, EyeOff } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -51,6 +51,23 @@ import { resolveBackendUrl } from "@/lib/utils"
 type PhoneContact = {
     number: string
     relation: string
+}
+
+type AssignedStudent = {
+    id?: string
+    adm_no: string
+    name: string
+    standard?: string | null
+    photo_url?: string | null
+}
+
+function extractApiError(error: unknown) {
+    if (error && typeof error === "object") {
+        const err = error as { response?: { data?: { error?: string } }; message?: string }
+        if (err.response?.data?.error) return err.response.data.error
+        if (err.message) return err.message
+    }
+    return "Unknown error"
 }
 
 type Staff = {
@@ -121,6 +138,8 @@ export default function StaffPage() {
     const [editDialogOpen, setEditDialogOpen] = useState(false)
     const [selectedStaff, setSelectedStaff] = useState<Staff | null>(null)
     const [newPassword, setNewPassword] = useState("")
+    const [showLoginPassword, setShowLoginPassword] = useState(false)
+    const [showEditPassword, setShowEditPassword] = useState(false)
     const [creatingLogin, setCreatingLogin] = useState(false)
     const [saving, setSaving] = useState(false)
     const [staffToArchive, setStaffToArchive] = useState<string | null>(null)
@@ -128,7 +147,7 @@ export default function StaffPage() {
     // View Students State
     const [viewStudentsDialogOpen, setViewStudentsDialogOpen] = useState(false)
     const [viewStudentsStaff, setViewStudentsStaff] = useState<Staff | null>(null)
-    const [assignedStudents, setAssignedStudents] = useState<any[]>([])
+    const [assignedStudents, setAssignedStudents] = useState<AssignedStudent[]>([])
     const [loadingStudents, setLoadingStudents] = useState(false)
 
     // Edit Form State
@@ -140,6 +159,7 @@ export default function StaffPage() {
         phone: "",
         address: "",
         place: "",
+        password: "",
         phone_contacts: [{ number: "", relation: "Personal" }] as PhoneContact[],
     })
     const [photoFile, setPhotoFile] = useState<File | null>(null)
@@ -185,7 +205,7 @@ export default function StaffPage() {
                 setStaff(previousStaff)
                 toast({ title: "Error", description: "Failed to archive mentor.", variant: "destructive" })
             }
-        } catch (error: any) {
+        } catch {
             setStaff(previousStaff)
             toast({ title: "Error", description: "Failed to archive mentor.", variant: "destructive" })
         }
@@ -205,7 +225,7 @@ export default function StaffPage() {
                 setStaff(previousStaff)
                 toast({ title: "Error", description: "Failed to restore mentor.", variant: "destructive" })
             }
-        } catch (error: any) {
+        } catch {
             setStaff(previousStaff)
             toast({ title: "Error", description: "Failed to restore mentor.", variant: "destructive" })
         }
@@ -213,28 +233,34 @@ export default function StaffPage() {
 
     const handleCreateLogin = async () => {
         if (!selectedStaff || !newPassword) return
-        if (newPassword.length < 6) {
-            toast({ title: "Error", description: "Password must be at least 6 characters", variant: "destructive" })
+        if (newPassword.length < 8) {
+            toast({ title: "Error", description: "Password must be at least 8 characters", variant: "destructive" })
             return
         }
 
+        const isReset = Boolean(selectedStaff.has_login)
         setCreatingLogin(true)
         try {
-            const result = await api.post(`/staff/${selectedStaff.id}/login`, {
-                password: newPassword
-            })
+            const result = isReset
+                ? await api.put(`/staff/${selectedStaff.id}/password`, { password: newPassword })
+                : await api.post(`/staff/${selectedStaff.id}/login`, { password: newPassword })
 
             if (result.data.success) {
                 invalidateCache('/staff')
-                toast({ title: "Success", description: "Login created successfully!" })
+                toast({
+                    title: "Success",
+                    description: isReset ? "Password updated successfully!" : "Login created successfully!",
+                })
                 setLoginDialogOpen(false)
                 setNewPassword("")
+                setShowLoginPassword(false)
                 loadStaff()
             } else {
                 toast({ title: "Error", description: result.data.error, variant: "destructive" })
             }
-        } catch (e: any) {
-            toast({ title: "Error", description: "Failed: " + e.message, variant: "destructive" })
+        } catch (e: unknown) {
+            const errorMsg = extractApiError(e)
+            toast({ title: "Error", description: "Failed: " + errorMsg, variant: "destructive" })
         } finally {
             setCreatingLogin(false)
         }
@@ -242,6 +268,10 @@ export default function StaffPage() {
 
     const handleUpdateStaff = async () => {
         if (!selectedStaff) return
+        if (editForm.password && editForm.password.length < 8) {
+            toast({ title: "Error", description: "Password must be at least 8 characters", variant: "destructive" })
+            return
+        }
         setSaving(true)
         try {
             let photoUrl = selectedStaff.photo_url
@@ -271,20 +301,28 @@ export default function StaffPage() {
                 place: editForm.place || null,
                 photo_url: photoUrl,
                 phone_contacts: validContacts,
+                ...(editForm.password ? { password: editForm.password } : {}),
             })
 
             if (res.data.success) {
                 invalidateCache('/staff')
-                toast({ title: "Updated", description: "Mentor details updated successfully." })
+                toast({
+                    title: "Updated",
+                    description: editForm.password
+                        ? "Mentor details and password updated successfully."
+                        : "Mentor details updated successfully.",
+                })
                 setEditDialogOpen(false)
                 setPhotoFile(null)
+                setEditForm(prev => ({ ...prev, password: "" }))
+                setShowEditPassword(false)
                 loadStaff()
             } else {
                 throw new Error(res.data.error)
             }
-        } catch (error: any) {
+        } catch (error: unknown) {
             console.error(error)
-            const errorMsg = error.response?.data?.error || error.message || "Unknown error"
+            const errorMsg = extractApiError(error)
             toast({ title: "Error", description: "Failed to update: " + errorMsg, variant: "destructive" })
         } finally {
             setSaving(false)
@@ -294,6 +332,7 @@ export default function StaffPage() {
     const openCreateLoginDialog = (s: Staff) => {
         setSelectedStaff(s)
         setNewPassword("")
+        setShowLoginPassword(false)
         setLoginDialogOpen(true)
     }
 
@@ -311,8 +350,10 @@ export default function StaffPage() {
             phone: s.phone || "",
             address: s.address || "",
             place: s.place || "",
+            password: "",
             phone_contacts: contacts,
         })
+        setShowEditPassword(false)
         setPhotoFile(null)
         setEditDialogOpen(true)
     }
@@ -725,7 +766,7 @@ export default function StaffPage() {
                                                 </Link>
                                                 {!isPrincipalPortal && activeTab === "active" ? (
                                                     <>
-                                                        {!s.has_login && (
+                                                        {!s.has_login ? (
                                                             <Button
                                                                 variant="outline"
                                                                 size="sm"
@@ -734,6 +775,17 @@ export default function StaffPage() {
                                                             >
                                                                 <KeyRound className="h-3 w-3 mr-1.5" />
                                                                 Create Login
+                                                            </Button>
+                                                        ) : (
+                                                            <Button
+                                                                variant="outline"
+                                                                size="sm"
+                                                                title="Change password"
+                                                                aria-label={`Change password for ${s.name}`}
+                                                                className="h-8 w-8 p-0 border-slate-200 text-slate-500 hover:text-purple-700 hover:bg-purple-50 dark:border-slate-700 dark:hover:bg-purple-950/30"
+                                                                onClick={() => openCreateLoginDialog(s)}
+                                                            >
+                                                                <KeyRound className="h-3.5 w-3.5" />
                                                             </Button>
                                                         )}
                                                         <Button
@@ -774,14 +826,22 @@ export default function StaffPage() {
                 </div>
             </Card>
 
-            {/* Create Login Dialog */}
+            {/* Create / Reset Login Password Dialog */}
             <Dialog open={loginDialogOpen} onOpenChange={setLoginDialogOpen}>
                 <DialogContent>
                     <DialogHeader>
-                        <DialogTitle>Create Login for {selectedStaff?.name}</DialogTitle>
+                        <DialogTitle>
+                            {selectedStaff?.has_login
+                                ? `Change Password for ${selectedStaff?.name}`
+                                : `Create Login for ${selectedStaff?.name}`}
+                        </DialogTitle>
                         <DialogDescription asChild>
                             <div className="space-y-1 mt-2 text-sm text-slate-500">
-                                <p>Set a password to enable login access.</p>
+                                <p>
+                                    {selectedStaff?.has_login
+                                        ? "Enter a new password for this user."
+                                        : "Set a password to enable login access."}
+                                </p>
                                 {selectedStaff?.email?.includes('dummy-') ? (
                                     <p className="text-red-500 font-medium">Warning: This mentor has a placeholder email. Please Edit their profile to add a real email address before creating a login.</p>
                                 ) : (
@@ -793,21 +853,38 @@ export default function StaffPage() {
 
                     <div className="space-y-4 py-4">
                         <div className="space-y-2">
-                            <Label>Password</Label>
-                            <Input
-                                type="password"
-                                placeholder="Enter password (min 6 chars)"
-                                value={newPassword}
-                                onChange={(e) => setNewPassword(e.target.value)}
-                            />
+                            <Label>{selectedStaff?.has_login ? "New Password" : "Password"}</Label>
+                            <div className="relative">
+                                <Input
+                                    type={showLoginPassword ? "text" : "password"}
+                                    autoComplete="new-password"
+                                    placeholder="Enter password (min 8 chars)"
+                                    value={newPassword}
+                                    onChange={(e) => setNewPassword(e.target.value)}
+                                    className="pr-10"
+                                />
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    aria-label="Toggle password visibility"
+                                    className="absolute right-1 top-1/2 -translate-y-1/2 h-7 w-7 p-0 text-slate-500 hover:text-slate-800 dark:text-slate-400"
+                                    onClick={() => setShowLoginPassword(prev => !prev)}
+                                >
+                                    {showLoginPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                </Button>
+                            </div>
+                            {newPassword.length > 0 && newPassword.length < 8 && (
+                                <p className="text-xs text-red-500">Password must be at least 8 characters.</p>
+                            )}
                         </div>
                     </div>
 
                     <DialogFooter>
                         <Button variant="outline" onClick={() => setLoginDialogOpen(false)}>Cancel</Button>
-                        <Button onClick={handleCreateLogin} disabled={creatingLogin || newPassword.length < 6} className="bg-purple-600 hover:bg-purple-700">
+                        <Button onClick={handleCreateLogin} disabled={creatingLogin || newPassword.length < 8} className="bg-purple-600 hover:bg-purple-700">
                             {creatingLogin && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                            Create Login
+                            {selectedStaff?.has_login ? "Update Password" : "Create Login"}
                         </Button>
                     </DialogFooter>
                 </DialogContent>
@@ -868,6 +945,38 @@ export default function StaffPage() {
                                     value={editForm.email}
                                     onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
                                 />
+                            </div>
+
+                            <div className="space-y-2">
+                                <div className="flex items-center justify-between gap-2">
+                                    <Label>New Password (optional)</Label>
+                                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                        {selectedStaff?.has_login ? "Leave blank to keep current" : "Enables login access"}
+                                    </span>
+                                </div>
+                                <div className="relative">
+                                    <Input
+                                        type={showEditPassword ? "text" : "password"}
+                                        autoComplete="new-password"
+                                        placeholder="Enter new password (min 8 chars)"
+                                        value={editForm.password}
+                                        onChange={(e) => setEditForm({ ...editForm, password: e.target.value })}
+                                        className="pr-10"
+                                    />
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        aria-label="Toggle password visibility"
+                                        className="absolute right-1 top-1/2 -translate-y-1/2 h-7 w-7 p-0 text-slate-500 hover:text-slate-800 dark:text-slate-400"
+                                        onClick={() => setShowEditPassword(prev => !prev)}
+                                    >
+                                        {showEditPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                    </Button>
+                                </div>
+                                {editForm.password.length > 0 && editForm.password.length < 8 && (
+                                    <p className="text-xs text-red-500">Password must be at least 8 characters.</p>
+                                )}
                             </div>
                             
                             {editForm.role !== 'usthad' && editForm.role !== 'vice_principal' && (
@@ -974,7 +1083,11 @@ export default function StaffPage() {
 
                     <DialogFooter>
                         <Button variant="outline" onClick={() => setEditDialogOpen(false)}>Cancel</Button>
-                        <Button onClick={handleUpdateStaff} disabled={saving} className="bg-blue-600 hover:bg-blue-700">
+                        <Button
+                            onClick={handleUpdateStaff}
+                            disabled={saving || (editForm.password.length > 0 && editForm.password.length < 8)}
+                            className="bg-blue-600 hover:bg-blue-700"
+                        >
                             {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                             Save Changes
                         </Button>

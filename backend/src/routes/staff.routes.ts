@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getMyStaffProfile, getMyAssignedStudents, getStaffStudents, assignStudentsToMentor, unassignStudentFromMentor, cancelSession, getAllStaff, getStaffById, createStaffLogin, archiveStaff, restoreStaff, updateStaffProfile, createStaff, getMyStudentsWithStats, getMyLeaves } from '../controllers/staff.controller';
+import { getMyStaffProfile, getMyAssignedStudents, getStaffStudents, assignStudentsToMentor, unassignStudentFromMentor, cancelSession, getAllStaff, getStaffById, createStaffLogin, updateStaffPassword, archiveStaff, restoreStaff, updateStaffProfile, createStaff, getMyStudentsWithStats, getMyLeaves } from '../controllers/staff.controller';
 import { verifyToken, requireRole, verifyDelegation } from '../middleware/auth.middleware';
 
 const router = Router();
@@ -41,6 +41,9 @@ router.post('/', requireRole(STAFF_MANAGE_ROLES), createStaff);
 
 // POST /api/staff/:id/login
 router.post('/:id/login', requireRole(STAFF_MANAGE_ROLES), createStaffLogin);
+
+// PUT /api/staff/:id/password
+router.put('/:id/password', requireRole(STAFF_MANAGE_ROLES), updateStaffPassword);
 
 // PUT /api/staff/:id/archive
 router.put('/:id/archive', requireRole(STAFF_MANAGE_ROLES), archiveStaff);
