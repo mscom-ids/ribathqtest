@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
+import Link from "next/link"
 import { format } from "date-fns"
 import {
     Users, DoorOpen, CheckCircle2, GraduationCap, BookOpen, Search, Loader2,
@@ -155,6 +156,8 @@ export function LeadershipDashboard() {
     const [counts, setCounts] = useState<SupervisorCounts | null>(initialSnapshot?.counts || null)
     const [attendance, setAttendance] = useState<SupervisorAttendance | null>(initialSnapshot?.attendance || null)
     const [students, setStudents] = useState<AllStudent[]>(initialSnapshot?.students || [])
+    const [juzProgress, setJuzProgress] = useState<Record<string, number> | null>(null)
+    const juzLoading = students.length > 0 && juzProgress === null
     const [mentors, setMentors] = useState<Mentor[]>(initialSnapshot?.mentors || [])
     const [loading, setLoading] = useState(!initialSnapshot)
     const [search, setSearch] = useState("")
@@ -173,9 +176,12 @@ export function LeadershipDashboard() {
 
     const [now, setNow] = useState<Date | null>(null)
     useEffect(() => {
-        const d = new Date()
-        setNow(d)
-        setSelectedMonth(format(d, "yyyy-MM"))
+        const timer = window.setTimeout(() => {
+            const d = new Date()
+            setNow(d)
+            setSelectedMonth(format(d, "yyyy-MM"))
+        }, 0)
+        return () => window.clearTimeout(timer)
     }, [])
 
     const monthOptions = useMemo(
@@ -247,18 +253,36 @@ export function LeadershipDashboard() {
         return () => { cancelled = true }
     }, [])
 
+    // ── Secondary Juz progress load (non-blocking, after students appear) ───
+    useEffect(() => {
+        if (students.length === 0 || juzProgress !== null) return
+        let cancelled = false
+        cachedGet<{ success: boolean; progressMap?: Record<string, number> }>(
+            "/hifz/progress-summary",
+            undefined,
+            5 * 60_000,
+        )
+            .then((res) => {
+                if (cancelled) return
+                setJuzProgress(res.data?.success && res.data.progressMap ? res.data.progressMap : {})
+            })
+            .catch(() => {
+                if (!cancelled) setJuzProgress({})
+            })
+        return () => { cancelled = true }
+    }, [students.length, juzProgress])
+
     // ── Load top performers for the selected month ──────────────────
     // Report scope only: selecting a mentor never impersonates that mentor.
     useEffect(() => {
         if (!lbOpen || !selectedMonth) return
         let cancelled = false
-        setPerfLoading(true)
-        setPerfError(null)
 
         cachedGet("/hifz/monthly-reports/calculate", { month: selectedMonth, ...(selectedMentor !== "all" ? { mentor_id: selectedMentor } : {}) }, 120_000)
             .then((res) => {
                 if (cancelled) return
                 const reports: MonthlyReportRow[] = Array.isArray(res.data?.reports) ? res.data.reports : []
+                setPerfError(null)
                 setPerformers(buildPerformers(reports))
             })
             .catch((err) => {
@@ -391,21 +415,47 @@ export function LeadershipDashboard() {
                                         Showing {filtered.length} student{filtered.length !== 1 ? "s" : ""}
                                     </div>
                                     <div className="overflow-y-auto divide-y divide-slate-100 dark:divide-gray-800/50" style={{ maxHeight: 560 }}>
-                                        {filtered.map(student => (
-                                            <div key={student.adm_no} className="flex items-center gap-3 px-5 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
-                                                <Avatar className="h-10 w-10 shrink-0">
-                                                    <AvatarImage src={getPhotoUrl(student.photo_url)} alt={student.name} className="object-cover" />
-                                                    <AvatarFallback className="bg-[#e8ebfd] text-[#3d5ee1] font-bold text-sm">{student.name.charAt(0).toUpperCase()}</AvatarFallback>
-                                                </Avatar>
-                                                <div className="flex-1 min-w-0">
-                                                    <p className="font-semibold text-sm text-slate-900 dark:text-white truncate">{student.name}</p>
-                                                    <p className="text-[11px] text-slate-400 dark:text-gray-400">{student.adm_no}{student.standard ? ` · ${student.standard}` : ""}</p>
+                                        {filtered.map(student => {
+                                            const completedJuz = juzProgress ? (juzProgress[student.adm_no] ?? 0) : null
+                                            return (
+                                                <div key={student.adm_no} className="flex items-center gap-3 px-5 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+                                                    <Link
+                                                        href={`/leadership/student/${encodeURIComponent(student.adm_no)}`}
+                                                        className="group flex flex-1 min-w-0 items-center gap-3 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                                                    >
+                                                        <Avatar className="h-10 w-10 shrink-0">
+                                                            <AvatarImage src={getPhotoUrl(student.photo_url)} alt={student.name} className="object-cover" />
+                                                            <AvatarFallback className="bg-[#e8ebfd] text-[#3d5ee1] font-bold text-sm">{student.name.charAt(0).toUpperCase()}</AvatarFallback>
+                                                        </Avatar>
+                                                        <div className="flex-1 min-w-0">
+                                                            <div className="flex flex-wrap items-center gap-2">
+                                                                <p className="font-semibold text-sm text-slate-900 dark:text-white truncate group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
+                                                                    {student.name}
+                                                                </p>
+                                                                {completedJuz !== null ? (
+                                                                    <span
+                                                                        className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${completedJuz > 0
+                                                                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900/60"
+                                                                            : "bg-slate-100 text-slate-600 border border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700"
+                                                                            }`}
+                                                                    >
+                                                                        {completedJuz} / 30 Juz
+                                                                    </span>
+                                                                ) : juzLoading ? (
+                                                                    <span className="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-400 animate-pulse dark:bg-slate-800 dark:text-slate-500">
+                                                                        Loading Juz…
+                                                                    </span>
+                                                                ) : null}
+                                                            </div>
+                                                            <p className="text-[11px] text-slate-400 dark:text-gray-400">{student.adm_no}{student.standard ? ` · ${student.standard}` : ""}</p>
+                                                        </div>
+                                                    </Link>
+                                                    <Button aria-label={`Open progress for ${student.name}`} onClick={() => setChartStudent({ adm_no: student.adm_no, name: student.name, standard: student.standard, photo_url: student.photo_url })} variant="outline" size="sm" className="leadership-progress-button min-h-11 text-xs shrink-0">
+                                                        <BookOpen className="h-3 w-3" /> Open progress
+                                                    </Button>
                                                 </div>
-                                                <Button aria-label={`Open progress for ${student.name}`} onClick={() => setChartStudent({ adm_no: student.adm_no, name: student.name, standard: student.standard, photo_url: student.photo_url })} variant="outline" size="sm" className="leadership-progress-button min-h-11 text-xs shrink-0">
-                                                    <BookOpen className="h-3 w-3" /> Open progress
-                                                </Button>
-                                            </div>
-                                        ))}
+                                            )
+                                        })}
                                     </div>
                                 </>
                             )}
@@ -419,7 +469,7 @@ export function LeadershipDashboard() {
             {/* ── Floating Trophy button — opens Top Performers sheet ── */}
             <div className="fixed bottom-[calc(6.5rem+env(safe-area-inset-bottom))] right-4 z-40 md:bottom-6 md:right-6">
                 <button
-                    onClick={() => { if (selectedMentor !== "all") setPerfLoading(true); setSelectedMentor("all"); setLbOpen(true) }}
+                    onClick={() => { setPerfLoading(true); setPerfError(null); setSelectedMentor("all"); setLbOpen(true) }}
                     aria-label="Open top performers"
                     className="h-14 w-14 rounded-full bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white shadow-lg flex items-center justify-center transition-all active:scale-95"
                 >
