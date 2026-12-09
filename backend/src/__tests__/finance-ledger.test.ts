@@ -691,7 +691,7 @@ async function runBackdatedConfirmationSelectionTest() {
             return { rows: [], rowCount: 0 } as any;
         }
         if (sql.includes('FROM students')) {
-            return { rows: [{ adm_no: 'R438', name: 'RAAHIL SARFARAZ KHAN', status: 'active', standard: '6th', division: 'A', photo_url: null }], rowCount: 1 } as any;
+            return { rows: [{ adm_no: 'R438', name: 'RAAHIL SARFARAZ KHAN', status: 'active', standard: '6th', division: 'A', photo_url: null, phone: '+918828321285' }], rowCount: 1 } as any;
         }
         if (sql.includes('FROM payment_accounts WHERE id = ANY')) {
             return { rows: [{ id: accUpi, account_type: 'upi', account_holder: 'Hafiz Siraj Adany' }], rowCount: 1 } as any;
@@ -745,6 +745,7 @@ async function runBackdatedConfirmationSelectionTest() {
         assert.equal(out.duplicate, false);
         assert.equal(out.payment.id, createdJulyId);
         assert.equal(out.payment.date, '2026-07-12');
+        assert.equal(out.account.student.phone, '+918828321285');
         assert.equal(out.account.payments[0].id, existingDecId);
         assert.equal(out.account.payments.find((p: any) => p.id === out.payment.id)?.receipt_number, 'RQ-2607-0261');
 

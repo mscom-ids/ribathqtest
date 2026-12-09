@@ -37,12 +37,12 @@ import {
 } from "@/lib/finance-api"
 import {
     allocateOldestFirst,
-    buildWhatsAppFinanceUrl,
     currentMonthValue,
     formatFeeReceiptLabel,
     formatPaymentTenders,
     money,
     printFinanceReceipt,
+    shareReceiptOnWhatsApp,
     shortDate,
     summarizeMonthlyReceiptPeriod,
     summaryValue,
@@ -1280,23 +1280,21 @@ export function CollectPaymentSheet({
                                 >
                                     <Printer className="h-4 w-4" /> Print PDF
                                 </Button>
-                                <a
-                                    href={buildWhatsAppFinanceUrl({
-                                        studentName: recordedReceipt.account.student.name,
-                                        admNo: studentFinanceId(recordedReceipt.account.student),
-                                        totalDue: summaryValue(recordedReceipt.account.summary, "total_due", "outstanding"),
-                                        overdue: summaryValue(recordedReceipt.account.summary, "overdue"),
-                                        lastReceiptNumber: recordedReceipt.payment.receipt_number,
-                                        writtenReceiptNumber: formatFeeReceiptLabel(recordedReceipt.payment) || recordedReceipt.payment.written_receipt_number,
-                                        lastPaidAmount: Number(recordedReceipt.payment.amount),
-                                        accounts,
-                                    })}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 text-sm font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300"
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    className="flex-1 gap-2 border-emerald-200 bg-emerald-50 font-semibold text-emerald-700 hover:bg-emerald-100 hover:text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/60"
+                                    onClick={() => {
+                                        void shareReceiptOnWhatsApp({
+                                            student: recordedReceipt.account.student,
+                                            payment: recordedReceipt.payment,
+                                            summary: recordedReceipt.account.summary,
+                                            accounts,
+                                        })
+                                    }}
                                 >
                                     <MessageCircle className="h-4 w-4" /> WhatsApp
-                                </a>
+                                </Button>
                             </div>
                         </div>
                         <SheetFooter className="flex-col gap-2 border-t border-slate-200 p-4 sm:flex-row sm:flex-wrap sm:justify-between dark:border-slate-800">

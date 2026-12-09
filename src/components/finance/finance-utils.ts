@@ -1,11 +1,21 @@
-import type {
-    FinanceOpenItem,
-    FinancePayment,
-    FinanceStudentBalance,
-    FinanceSummary,
-    PaymentAccount,
-    StudentFinanceAccount,
+import { toast } from "sonner"
+
+import {
+    type FinanceOpenItem,
+    type FinancePayment,
+    type FinanceStudentBalance,
+    type FinanceSummary,
+    type PaymentAccount,
+    type StudentFinanceAccount,
+    studentFinanceId,
 } from "@/lib/finance-api"
+import {
+    createFinanceReceiptImage,
+    createStudentStatementImage,
+} from "./finance-image"
+import {
+    triggerBlobDownload,
+} from "./finance-pdf"
 
 const IST_TZ = "Asia/Kolkata"
 
@@ -184,14 +194,7 @@ export function downloadFinanceCsv(filename: string, headers: string[], rows: Ar
         ...rows.map(row => row.map(csvCell).join(",")),
     ]
     const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement("a")
-    link.href = url
-    link.download = filename.endsWith(".csv") ? filename : `${filename}.csv`
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    triggerBlobDownload(blob, filename.endsWith(".csv") ? filename : `${filename}.csv`)
 }
 
 function openPrintDocument(title: string, bodyHtml: string) {
@@ -479,43 +482,217 @@ export function printStudentStatement({ account }: { account: StudentFinanceAcco
     return openPrintDocument(`Statement-${student.adm_no || student.name}`, bodyHtml)
 }
 
+export function normalizeWhatsAppPhone(phone?: string | null): string | null {
+    const digits = String(phone || "").replace(/\D/g, "").replace(/^00+/, "")
+    if (!digits) return null
+    if (digits.length === 10) return `91${digits}`
+    if (digits.length === 11 && digits.startsWith("0")) return `91${digits.slice(1)}`
+    return digits
+}
+
 export function buildWhatsAppFinanceUrl({
+    phone,
     studentName,
     admNo,
     totalDue,
     overdue,
+    creditBalance,
     lastReceiptNumber,
     writtenReceiptNumber,
     lastPaidAmount,
+    lastPaidDate,
+    methodLabel,
+    appliedItems,
+    advanceCredit,
+    openItems,
     accounts,
+    shareMode,
 }: {
+    phone?: string | null
     studentName: string
     admNo?: string
     totalDue: number
     overdue?: number
+    creditBalance?: number
     lastReceiptNumber?: string | null
     writtenReceiptNumber?: string | null
     lastPaidAmount?: number
+    lastPaidDate?: string | null
+    methodLabel?: string | null
+    appliedItems?: Array<{ description?: string; amount: number }>
+    advanceCredit?: number
+    openItems?: Array<{ description?: string; balance: number }>
     accounts?: PaymentAccount[]
+    shareMode?: "receipt" | "statement"
 }) {
+    const isReceipt = shareMode === "receipt" || Boolean(lastPaidAmount && lastPaidAmount > 0)
     const idLabel = admNo ? ` (${admNo})` : ""
     const lines: string[] = [
-        `*Ribathul Quran — Fee Update*`,
+        isReceipt ? `*Ribathul Quran — Fee Receipt*` : `*Ribathul Quran — Student Fee Statement*`,
         `Student: ${studentName}${idLabel}`,
     ]
-    if (lastPaidAmount && lastPaidAmount > 0) {
+    if (isReceipt && lastPaidAmount && lastPaidAmount > 0) {
+        if (lastPaidDate) lines.push(`Payment Date: ${shortDate(lastPaidDate)}`)
         const refParts = [
             lastReceiptNumber ? `Receipt: ${lastReceiptNumber}` : "",
-            writtenReceiptNumber ? `Fee Book: ${writtenReceiptNumber}` : "",
+            writtenReceiptNumber || "",
         ].filter(Boolean)
-        lines.push(`Payment Received: ${money(lastPaidAmount)}${refParts.length ? ` (${refParts.join(", ")})` : ""}`)
+        lines.push(`Amount Paid: ${money(lastPaidAmount)}${methodLabel ? ` (${methodLabel})` : ""}`)
+        if (refParts.length) lines.push(refParts.join(" · "))
+        if (appliedItems && appliedItems.length > 0) {
+            const summaryItems = appliedItems
+                .slice(0, 4)
+                .map(a => `${a.description || "Fee item"} (${money(a.amount)})`)
+                .join(", ")
+            lines.push(`Applied to: ${summaryItems}${appliedItems.length > 4 ? ` +${appliedItems.length - 4} more` : ""}`)
+        }
+        if (advanceCredit && advanceCredit > 0) {
+            lines.push(`Advance Credit: ${money(advanceCredit)}`)
+        }
     }
     if (totalDue > 0) {
         lines.push(`Pending Balance: ${money(totalDue)}${overdue && overdue > 0 ? ` (Overdue: ${money(overdue)})` : ""}`)
+        if (!isReceipt && openItems && openItems.length > 0) {
+            const dueList = openItems
+                .slice(0, 4)
+                .map(item => `${item.description} (${money(item.balance)})`)
+                .join(", ")
+            lines.push(`Open Dues: ${dueList}${openItems.length > 4 ? ` +${openItems.length - 4} more` : ""}`)
+        }
         const upi = (accounts || []).find(a => a.is_active !== false && a.account_type?.toLowerCase() === "upi")
         if (upi?.details) lines.push(`UPI Payment ID: ${upi.details}`)
     } else {
         lines.push(`Status: All dues cleared.`)
     }
-    return `https://api.whatsapp.com/send?text=${encodeURIComponent(lines.join("\n"))}`
+    if (!isReceipt && creditBalance && creditBalance > 0) {
+        lines.push(`Advance Credit Balance: ${money(creditBalance)}`)
+    }
+    lines.push("")
+    lines.push(isReceipt ? "_Please see the payment receipt image._" : "_Please see the fee statement image._")
+
+    const targetPhone = normalizeWhatsAppPhone(phone)
+    const encoded = encodeURIComponent(lines.join("\n"))
+    return targetPhone
+        ? `https://wa.me/${targetPhone}?text=${encoded}`
+        : `https://wa.me/?text=${encoded}`
+}
+
+async function runWhatsAppImageShare({
+    blob,
+    filename,
+    phone,
+    waUrl,
+    documentLabel,
+}: {
+    blob: Blob
+    filename: string
+    phone?: string | null
+    waUrl: string
+    documentLabel: string
+}) {
+    if (typeof window === "undefined") return
+    let copied = false
+    if (typeof navigator !== "undefined" && navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
+        try {
+            await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })])
+            copied = true
+        } catch {
+            copied = false
+        }
+    }
+    if (!copied) {
+        triggerBlobDownload(blob, filename)
+    }
+
+    const cleanPhone = normalizeWhatsAppPhone(phone)
+    const popup = window.open(waUrl, "_blank")
+    if (popup) {
+        popup.opener = null
+    }
+
+    if (copied) {
+        if (cleanPhone) {
+            toast.success(`${documentLabel} copied — press Ctrl+V in WhatsApp chat and click Send`)
+        } else {
+            toast.info(`${documentLabel} copied — pick parent in WhatsApp, press Ctrl+V, and click Send`)
+        }
+    } else if (cleanPhone) {
+        toast.success(`${documentLabel} downloaded (${filename}) — attach it in WhatsApp chat and click Send`)
+    } else {
+        toast.info(`${documentLabel} downloaded (${filename}) — pick parent in WhatsApp and attach`)
+    }
+
+    if (!popup) {
+        toast.warning("Allow popups if WhatsApp did not open automatically")
+    }
+}
+
+export async function shareReceiptOnWhatsApp({
+    student,
+    payment,
+    summary,
+    accounts,
+}: {
+    student: FinanceStudentBalance
+    payment: FinancePayment
+    summary?: StudentFinanceAccount["summary"]
+    accounts?: PaymentAccount[]
+}) {
+    const { blob, filename } = createFinanceReceiptImage({ student, payment, summary })
+    const totalDue = summary ? summaryValue(summary, "total_due", "outstanding", "pending") : 0
+    const overdue = summary ? summaryValue(summary, "overdue") : 0
+    const waUrl = buildWhatsAppFinanceUrl({
+        phone: student.phone,
+        studentName: student.name,
+        admNo: studentFinanceId(student),
+        totalDue,
+        overdue,
+        lastReceiptNumber: payment.receipt_number,
+        writtenReceiptNumber: formatFeeReceiptLabel(payment) || payment.written_receipt_number,
+        lastPaidAmount: Number(payment.amount),
+        lastPaidDate: payment.date || payment.created_at,
+        methodLabel: formatPaymentTenders(payment),
+        appliedItems: payment.allocations?.map(a => ({ description: a.description, amount: Number(a.amount || 0) })),
+        advanceCredit: Number(payment.unapplied_amount || 0),
+        accounts,
+        shareMode: "receipt",
+    })
+    await runWhatsAppImageShare({
+        blob,
+        filename,
+        phone: student.phone,
+        waUrl,
+        documentLabel: "Receipt image",
+    })
+}
+
+export async function shareStatementOnWhatsApp({
+    account,
+    accounts,
+}: {
+    account: StudentFinanceAccount
+    accounts?: PaymentAccount[]
+}) {
+    const { blob, filename } = createStudentStatementImage({ account })
+    const totalDue = summaryValue(account.summary, "total_due", "outstanding", "pending")
+    const overdue = summaryValue(account.summary, "overdue")
+    const creditBalance = summaryValue(account.summary, "credit_balance", "credits")
+    const waUrl = buildWhatsAppFinanceUrl({
+        phone: account.student.phone,
+        studentName: account.student.name,
+        admNo: studentFinanceId(account.student),
+        totalDue,
+        overdue,
+        creditBalance,
+        openItems: account.open_items.map(i => ({ description: i.description, balance: Number(i.balance || 0) })),
+        accounts,
+        shareMode: "statement",
+    })
+    await runWhatsAppImageShare({
+        blob,
+        filename,
+        phone: account.student.phone,
+        waUrl,
+        documentLabel: "Statement image",
+    })
 }

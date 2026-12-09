@@ -49,6 +49,7 @@ export type FinanceStudentBalance = {
     standard?: string | null
     division?: string | null
     photo_url?: string | null
+    phone?: string | null
     status?: string
     enrollment_status?: string
     total_due?: number

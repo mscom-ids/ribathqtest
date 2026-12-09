@@ -30,7 +30,6 @@ import type { ChargeCategory, FinanceOpenItem, FinancePayment, PaymentAccount, S
 import { createIdempotencyKey, decimalMoney, financeApi, financeErrorMessage, studentFinanceId } from "@/lib/finance-api"
 import {
     allocateOldestFirst,
-    buildWhatsAppFinanceUrl,
     currentMonthValue,
     dateInputValue,
     extractFeeReceiptDigits,
@@ -39,6 +38,8 @@ import {
     money,
     printFinanceReceipt,
     printStudentStatement,
+    shareReceiptOnWhatsApp,
+    shareStatementOnWhatsApp,
     shortDate,
     shortDateTime,
     summaryValue,
@@ -416,21 +417,21 @@ export function StudentAccountSheet({
                                     >
                                         <Printer className="h-3.5 w-3.5" /> Statement
                                     </Button>
-                                    <a
-                                        href={buildWhatsAppFinanceUrl({
-                                            studentName: account.student.name,
-                                            admNo: studentId,
-                                            totalDue: due,
-                                            overdue,
-                                            accounts: paymentAccounts,
-                                        })}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        title="Send fee update on WhatsApp"
-                                        className="inline-flex h-7 items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300"
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="xs"
+                                        title="Copy statement image and open parent's WhatsApp chat"
+                                        onClick={() => {
+                                            void shareStatementOnWhatsApp({
+                                                account,
+                                                accounts: paymentAccounts,
+                                            })
+                                        }}
+                                        className="gap-1 border-emerald-200 bg-emerald-50 font-semibold text-emerald-700 hover:bg-emerald-100 hover:text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/60"
                                     >
                                         <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
-                                    </a>
+                                    </Button>
                                 </div>
                             </div>
 
@@ -618,6 +619,25 @@ export function StudentAccountSheet({
                                                                     >
                                                                         <Printer className="h-3 w-3" /> Receipt
                                                                     </Button>
+                                                                    {!reversed && (
+                                                                        <Button
+                                                                            type="button"
+                                                                            variant="ghost"
+                                                                            size="xs"
+                                                                            className="text-emerald-700 hover:text-emerald-800 dark:text-emerald-300 dark:hover:text-emerald-200"
+                                                                            title="Copy receipt image and open parent's WhatsApp chat"
+                                                                            onClick={() => {
+                                                                                void shareReceiptOnWhatsApp({
+                                                                                    student: account.student,
+                                                                                    payment,
+                                                                                    summary: account.summary,
+                                                                                    accounts: paymentAccounts,
+                                                                                })
+                                                                            }}
+                                                                        >
+                                                                            <MessageCircle className="h-3 w-3" /> WhatsApp
+                                                                        </Button>
+                                                                    )}
                                                                     {canReverse && (
                                                                         <>
                                                                             {canEditPayment && <Button type="button" variant="ghost" size="xs" onClick={() => openEdit({ kind: "payment", payment })}><Pencil className="h-3 w-3" /> Edit</Button>}

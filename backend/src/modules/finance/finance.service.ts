@@ -167,7 +167,8 @@ export async function financeCapabilities(actor: FinanceActor, providedPermissio
 async function assertStudentExists(client: Queryable, studentId: string) {
     const result = await client.query(
         `SELECT s.adm_no, s.name, COALESCE(p.standard, s.standard) AS standard,
-                p.division, s.photo_url, s.status
+                p.division, s.photo_url, s.status,
+                COALESCE(NULLIF(TRIM(s.phone_number), ''), NULLIF(TRIM(s.phone), '')) AS phone
          FROM students s
          LEFT JOIN academic_years ay ON ay.is_current = true
          LEFT JOIN academic_student_placements p
@@ -410,6 +411,7 @@ export async function getStudentAccount(actor: FinanceActor, studentIdInput: unk
             division: student.division,
             photo_url: student.photo_url,
             status: student.status,
+            phone: student.phone || null,
         },
         summary: {
             total_due: Number(paiseToMoney(outstandingPaise)),
@@ -2097,6 +2099,7 @@ export async function workspace(actor: FinanceActor, query: any) {
 
     const studentAccessCte = `
         SELECT s.adm_no, s.name, s.standard AS legacy_standard, s.photo_url, s.status,
+               COALESCE(NULLIF(TRIM(s.phone_number), ''), NULLIF(TRIM(s.phone), '')) AS phone,
                placement.standard, placement.division,
                ${assignedExpression('$1')} AS is_assigned
         FROM students s
@@ -2167,7 +2170,7 @@ export async function workspace(actor: FinanceActor, query: any) {
          )
          SELECT sa.adm_no AS id, sa.adm_no AS student_id, sa.adm_no,
                 sa.name, COALESCE(sa.standard, sa.legacy_standard) AS standard,
-                sa.division, sa.photo_url, sa.status AS enrollment_status,
+                sa.division, sa.photo_url, sa.phone, sa.status AS enrollment_status,
                 COALESCE(ob.outstanding, 0) AS total_due,
                 COALESCE(ob.outstanding, 0) AS outstanding,
                 COALESCE(ob.overdue, 0) AS overdue,
