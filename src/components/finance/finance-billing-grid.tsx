@@ -15,8 +15,16 @@ function defaultAcademicStartMonth() {
     return m >= 6 ? `${y}-06` : `${y - 1}-06`
 }
 
-function cellAppearance(cell: BillingGridCell | undefined, todayIso: string) {
+function cellAppearance(cell: BillingGridCell | undefined, todayIso: string, ineligibleReason?: string) {
     if (!cell) {
+        if (ineligibleReason) {
+            const sub = ineligibleReason === "Return month skipped"
+                ? "Skipped"
+                : ineligibleReason === "Prior to admission"
+                    ? "Not joined"
+                    : "Off campus"
+            return { label: "—", sub, tone: "offcampus" as const }
+        }
         return { label: "—", sub: "Unbilled", tone: "unbilled" as const }
     }
     if (cell.status === "waived") {
@@ -115,7 +123,7 @@ export function BillingGridPanel({
             r.enrollment_status || "active",
             ...months.map(m => {
                 const cell = r.cells[m]
-                if (!cell) return "Unbilled"
+                if (!cell) return r.ineligible_months?.[m] || "Unbilled"
                 if (cell.status === "waived") return "Waived (0)"
                 if (cell.status === "paid" || cell.balance <= 0) return `Paid (${cell.amount})`
                 return `Due ${cell.balance} / ${cell.amount}`
@@ -125,6 +133,7 @@ export function BillingGridPanel({
     }
 
     const toneClass = {
+        offcampus: "border-slate-200/70 bg-slate-50/70 text-slate-400 dark:border-slate-800/70 dark:bg-slate-900/30 dark:text-slate-500",
         unbilled: "border-dashed border-slate-200 text-slate-400 hover:border-blue-300 hover:text-blue-600 dark:border-slate-800 dark:hover:border-blue-800",
         waived: "border-slate-200 bg-slate-100 text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400",
         paid: "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300",
@@ -224,9 +233,10 @@ export function BillingGridPanel({
                                     </td>
                                     {months.map(m => {
                                         const cell = row.cells[m]
-                                        const app = cellAppearance(cell, todayIso)
+                                        const ineligibleReason = row.ineligible_months?.[m]
+                                        const app = cellAppearance(cell, todayIso, ineligibleReason)
                                         const clickableCollect = Boolean(cell && cell.balance > 0)
-                                        const clickableBill = Boolean(!cell && onBillStudentMonth && row.enrollment_status === "active")
+                                        const clickableBill = Boolean(!cell && !ineligibleReason && onBillStudentMonth && row.enrollment_status === "active")
                                         return (
                                             <td key={m} className="p-1.5 text-center">
                                                 <button
@@ -241,7 +251,9 @@ export function BillingGridPanel({
                                                             ? `Collect ${monthLabel(m)} fee (${app.label})`
                                                             : clickableBill
                                                                 ? `Bill ${monthLabel(m)} for ${row.name}`
-                                                                : `${monthLabel(m)}: ${app.label}`
+                                                                : ineligibleReason
+                                                                    ? `${monthLabel(m)}: ${ineligibleReason}`
+                                                                    : `${monthLabel(m)}: ${app.label}`
                                                     }
                                                     className={`flex w-full flex-col items-center justify-center rounded-lg border px-2 py-1.5 transition ${toneClass[app.tone]} disabled:cursor-default`}
                                                 >

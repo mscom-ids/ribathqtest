@@ -13,6 +13,33 @@ const SAFE_READMISSION_DATE_SQL = `(
     END
 )`;
 
+export const CAMPUS_PERIOD_ELIGIBLE_SQL = `(
+    CASE
+      WHEN EXISTS (
+          SELECT 1
+          FROM student_campus_periods cp_any
+          WHERE cp_any.student_id = s.adm_no
+      ) THEN EXISTS (
+          SELECT 1
+          FROM student_campus_periods cp
+          WHERE cp.student_id = s.adm_no
+            AND cp.started_on < ($1::date + INTERVAL '1 month')
+            AND (cp.ended_on IS NULL OR cp.ended_on >= $1::date)
+            AND NOT (
+                cp.skip_start_month_billing = true
+                AND date_trunc('month', cp.started_on)::date = $1::date
+            )
+      )
+      ELSE (
+          (s.admission_date IS NULL OR s.admission_date < ($1::date + INTERVAL '1 month'))
+          AND (
+              ${SAFE_READMISSION_DATE_SQL} IS NULL
+              OR ${SAFE_READMISSION_DATE_SQL} < ($1::date + INTERVAL '1 month')
+          )
+      )
+    END
+)`;
+
 type Queryable = {
     query: (text: string, params?: any[]) => Promise<{ rows: any[]; rowCount?: number | null }>;
 };
@@ -76,11 +103,7 @@ const BILLING_CANDIDATES_SQL = `
      AND existing.obligation_type = 'monthly_fee'
      AND existing.status <> 'void'
     WHERE s.status = 'active'
-      AND (s.admission_date IS NULL OR s.admission_date < ($1::date + INTERVAL '1 month'))
-      AND (
-          ${SAFE_READMISSION_DATE_SQL} IS NULL
-          OR ${SAFE_READMISSION_DATE_SQL} < ($1::date + INTERVAL '1 month')
-      )
+      AND ${CAMPUS_PERIOD_ELIGIBLE_SQL}
 `;
 
 async function billingAudit(
@@ -234,14 +257,29 @@ export async function previewMonthlyFees(actor: FinanceActor, monthInput: unknow
     ), db.query(
         `SELECT s.adm_no AS student_id, s.name AS student_name,
                 CASE
-                    WHEN s.admission_date >= ($1::date + INTERVAL '1 month') THEN 'Admission starts after this month'
+                    WHEN EXISTS (
+                        SELECT 1
+                        FROM student_campus_periods cp
+                        WHERE cp.student_id = s.adm_no
+                          AND cp.skip_start_month_billing = true
+                          AND date_trunc('month', cp.started_on)::date = $1::date
+                    ) THEN 'Return month fee skipped on readmission'
+                    WHEN s.admission_date >= ($1::date + INTERVAL '1 month')
+                         AND NOT EXISTS (
+                             SELECT 1 FROM student_campus_periods cp_prior
+                             WHERE cp_prior.student_id = s.adm_no
+                               AND cp_prior.started_on < ($1::date + INTERVAL '1 month')
+                         ) THEN 'Admission starts after this month'
+                    WHEN EXISTS (
+                        SELECT 1 FROM student_campus_periods cp_any
+                        WHERE cp_any.student_id = s.adm_no
+                    ) THEN 'Off campus during this month (Alumni period)'
                     WHEN ${SAFE_READMISSION_DATE_SQL} >= ($1::date + INTERVAL '1 month') THEN 'Readmission starts after this month'
                     ELSE 'Check enrollment dates'
                 END AS reason
          FROM students s
          WHERE s.status = 'active'
-           AND (s.admission_date >= ($1::date + INTERVAL '1 month')
-                OR ${SAFE_READMISSION_DATE_SQL} >= ($1::date + INTERVAL '1 month'))
+           AND NOT ${CAMPUS_PERIOD_ELIGIBLE_SQL}
          ORDER BY s.name, s.adm_no`,
         [serviceMonth],
     )]);
@@ -425,8 +463,10 @@ export async function addReadmittedStudentToCurrentBilling(
     studentId: string,
     staffId: string | null,
     readmissionDate: string,
+    options: { skipReadmissionMonth?: boolean } = {},
 ) {
     const currentServiceMonth = `${institutionMonth()}-01`;
+    const readmissionMonthPrefix = readmissionDate.slice(0, 7);
     const publishedMonths = await client.query(
         `SELECT DISTINCT service_month::text AS service_month
          FROM finance_billing_runs
@@ -439,6 +479,9 @@ export async function addReadmittedStudentToCurrentBilling(
     const createdMonths: string[] = [];
     for (const publishedMonth of publishedMonths.rows) {
         const serviceMonth = String(publishedMonth.service_month).slice(0, 10);
+        if (options.skipReadmissionMonth && serviceMonth.slice(0, 7) === readmissionMonthPrefix) {
+            continue;
+        }
         const result = await addReadmittedStudentToPublishedMonth(client, studentId, staffId, readmissionDate, serviceMonth);
         if (result.created) createdMonths.push(serviceMonth.slice(0, 7));
     }

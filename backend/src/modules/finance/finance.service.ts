@@ -5,6 +5,11 @@ import { findPermission, listCurrentPermissions, requireFinanceCapability, requi
 import { buildFinanceAccessProfile, buildLedgerViewAccessProfile } from './finance.scope';
 import { FinanceActor, FinanceError, FinancePermission, isFinanceManager, isFinanceReadRole } from './finance.types';
 import { notifyParentsFinanceBatch, notifyParentsFinanceUpdate } from '../../services/parent-push.service';
+import {
+    hasCampusPeriodsTable,
+    listStudentCampusPeriods,
+    type StudentCampusPeriod,
+} from '../../services/student-campus-periods.service';
 
 function isTruthyFlag(value: unknown) {
     return value === true || String(value || '').trim().toLowerCase() === 'true';
@@ -51,6 +56,55 @@ function currentDate() {
 
 function currentMonth() {
     return `${currentDate().slice(0, 7)}-01`;
+}
+
+function monthEndDate(serviceMonth: string) {
+    const [y, m] = serviceMonth.slice(0, 7).split('-').map(Number);
+    const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    return `${serviceMonth.slice(0, 7)}-${String(lastDay).padStart(2, '0')}`;
+}
+
+export function evaluateMonthCampusEligibility(
+    periods: StudentCampusPeriod[],
+    studentStatus: string,
+    serviceMonth: string,
+): { onCampus: boolean; eligible: boolean; reason: string | null } {
+    const normalizedMonth = `${serviceMonth.slice(0, 7)}-01`;
+    if (!periods.length) {
+        const active = !studentStatus || studentStatus === 'active';
+        return {
+            onCampus: active,
+            eligible: active,
+            reason: active ? null : 'Student is currently Alumni',
+        };
+    }
+    const monthEnd = monthEndDate(normalizedMonth);
+    const match = periods.find(
+        p => p.started_on <= monthEnd && (!p.ended_on || p.ended_on >= normalizedMonth),
+    );
+    if (!match) {
+        const leftBefore = periods.some(p => p.ended_on && p.ended_on < normalizedMonth);
+        return {
+            onCampus: false,
+            eligible: false,
+            reason: leftBefore ? 'Off campus (Alumni period)' : 'Prior to admission',
+        };
+    }
+    if (match.skip_start_month_billing && match.started_on.slice(0, 7) === normalizedMonth.slice(0, 7)) {
+        return {
+            onCampus: false,
+            eligible: false,
+            reason: 'Return month skipped',
+        };
+    }
+    if (studentStatus && studentStatus !== 'active') {
+        return {
+            onCampus: true,
+            eligible: false,
+            reason: 'Student is currently Alumni',
+        };
+    }
+    return { onCampus: true, eligible: true, reason: null };
 }
 
 function pgErrorCode(error: unknown) {
@@ -168,6 +222,14 @@ async function assertStudentExists(client: Queryable, studentId: string) {
     const result = await client.query(
         `SELECT s.adm_no, s.name, COALESCE(p.standard, s.standard) AS standard,
                 p.division, s.photo_url, s.status,
+                s.admission_date::text AS admission_date,
+                s.exit_date::text AS exit_date,
+                CASE
+                  WHEN COALESCE(s.comprehensive_details->>'leaving_date', '') ~ '^\\d{4}-\\d{2}-\\d{2}$'
+                  THEN s.comprehensive_details->>'leaving_date'
+                  ELSE NULL
+                END AS leaving_date,
+                NULLIF(TRIM(COALESCE(s.comprehensive_details->>'reason_for_leaving', '')), '') AS exit_reason,
                 COALESCE(NULLIF(TRIM(s.phone_number), ''), NULLIF(TRIM(s.phone), '')) AS phone
          FROM students s
          LEFT JOIN academic_years ay ON ay.is_current = true
@@ -384,13 +446,15 @@ export async function getStudentAccount(actor: FinanceActor, studentIdInput: unk
             [studentId],
         )
         : Promise.resolve({ rows: [{ credit: '0.00' }] });
-    const [openItemsResult, paymentsResult, refundsResult, activeRuleResult, creditResult, chargeHistoryResult] = await Promise.all([
+    const campusPeriodsPromise = listStudentCampusPeriods(db, studentId).catch(() => []);
+    const [openItemsResult, paymentsResult, refundsResult, activeRuleResult, creditResult, chargeHistoryResult, campusPeriods] = await Promise.all([
         openItemsPromise,
         paymentsPromise,
         refundsPromise,
         activeRulePromise,
         creditPromise,
         chargeHistoryPromise,
+        campusPeriodsPromise,
     ]);
     const openItems = openItemsResult.rows;
     const outstandingPaise = openItems.reduce(
@@ -412,6 +476,10 @@ export async function getStudentAccount(actor: FinanceActor, studentIdInput: unk
             photo_url: student.photo_url,
             status: student.status,
             phone: student.phone || null,
+            admission_date: student.admission_date || null,
+            exit_date: student.exit_date || student.leaving_date || null,
+            leaving_date: student.leaving_date || student.exit_date || null,
+            exit_reason: student.exit_reason || null,
         },
         summary: {
             total_due: Number(paiseToMoney(outstandingPaise)),
@@ -425,6 +493,7 @@ export async function getStudentAccount(actor: FinanceActor, studentIdInput: unk
         payments: paymentsResult.rows,
         refunds: refundsResult.rows,
         active_fee_rule: activeRuleResult.rows[0] || null,
+        campus_periods: campusPeriods,
     };
 }
 
@@ -440,7 +509,6 @@ export async function createCharge(actor: FinanceActor, body: any) {
         categoryId,
         studentId,
         amountPaise: parsedAmount.paise,
-        requireActiveStudent: true,
     });
 
     const client = await db.getClient();
@@ -1509,6 +1577,8 @@ async function resolveStudentMonthlyFeeRule(
          LIMIT 1`,
         [studentId, serviceMonth],
     );
+    const campusPeriods = await listStudentCampusPeriods(client, studentId).catch(() => []);
+    const campusEligibility = evaluateMonthCampusEligibility(campusPeriods, String(student.status || 'active'), serviceMonth);
 
     return {
         student,
@@ -1518,6 +1588,9 @@ async function resolveStudentMonthlyFeeRule(
         suggestedAmount: paiseToMoney(suggestedPaise),
         sourceLabel,
         existingObligation: existingRes.rows[0] || null,
+        campusEligible: campusEligibility.eligible,
+        onCampus: campusEligibility.onCampus,
+        campusReason: campusEligibility.reason,
     };
 }
 
@@ -1541,6 +1614,9 @@ export async function getStudentMonthlyFeeQuote(
         fee_schedule_id: rule.schedule?.id || null,
         fee_agreement_id: rule.agreement?.id || null,
         existing_obligation: rule.existingObligation,
+        campus_eligible: rule.campusEligible,
+        on_campus: rule.onCampus,
+        campus_reason: rule.campusReason,
     };
 }
 
@@ -1587,6 +1663,22 @@ export async function createStudentMonthlyFee(actor: FinanceActor, body: any) {
             monthlyOutcome = { obligation: row, duplicate: true };
         } else {
             const rule = await resolveStudentMonthlyFeeRule(client, studentId, serviceMonth);
+            if (!rule.campusEligible) {
+                if (rule.student.status !== 'active') {
+                    throw new FinanceError(
+                        409,
+                        'Alumni are not billed monthly fees. Use Add Charge or Opening Balance for Alumni pending dues.',
+                        'STUDENT_INACTIVE',
+                    );
+                }
+                if (!isTruthyFlag(body?.allow_off_campus)) {
+                    throw new FinanceError(
+                        409,
+                        `${rule.student.name} cannot be billed for ${monthLabel}: ${rule.campusReason || 'not on campus this month'}.`,
+                        'MONTH_NOT_ELIGIBLE',
+                    );
+                }
+            }
             if (rule.existingObligation) {
                 throw new FinanceError(
                     409,
@@ -2040,8 +2132,13 @@ export async function workspace(actor: FinanceActor, query: any) {
     const serviceMonth = query?.month ? month(query.month) : currentMonth();
     const search = String(query?.search || '').trim().slice(0, 100);
     const status = String(query?.status || '').trim().toLowerCase();
+    const rawAlumniStatus = String(query?.alumni_status || '').trim().toLowerCase();
+    const alumniStatusFilter = ['completed', 'dropout', 'stopped', 'higher_education'].includes(rawAlumniStatus)
+        ? rawAlumniStatus
+        : null;
     const standardFilter = String(query?.standard || '').trim().slice(0, 100);
     const limit = boundedLimit(query?.limit, 60, 1000);
+    const hasCampusPeriods = await hasCampusPeriodsTable(db).catch(() => false);
     const permissions = await listCurrentPermissions(actor);
     if (!isFinanceReadRole(actor.role) && permissions.length === 0) {
         throw new FinanceError(403, 'No finance access has been assigned to you.', 'FINANCE_FORBIDDEN');
@@ -2067,7 +2164,12 @@ export async function workspace(actor: FinanceActor, query: any) {
     };
     const allCategoryIds = profile.allStudentChargeAccess ? categoryIdsForScope('all') : [];
     const assignedCategoryIds = profile.assignedStudentChargeAccess ? categoryIdsForScope('assigned') : [];
-    const accessParams = [
+    const isAlumniQuery = status === 'inactive_due'
+        || status === 'alumni'
+        || status === 'alumni_due'
+        || status === 'alumni_clear'
+        || status === 'alumni_credit';
+    const baseAccessParams = [
         actor.staffId,
         serviceMonth,
         `%${search}%`,
@@ -2079,11 +2181,20 @@ export async function workspace(actor: FinanceActor, query: any) {
         currentDate(),
         standardFilter || null,
     ];
+    const accessParams = isAlumniQuery ? [...baseAccessParams, alumniStatusFilter] : baseAccessParams;
     const studentStateSql = status === 'inactive_due'
-        ? `AND sa.status <> 'active' AND (COALESCE(ob.outstanding, 0) > 0 OR COALESCE(ps.credit_balance, 0) > 0)`
-        : status === 'all'
-            ? `AND (sa.status = 'active' OR COALESCE(ob.outstanding, 0) > 0 OR COALESCE(ps.credit_balance, 0) > 0)`
-            : `AND sa.status = 'active'`;
+        ? `AND sa.status <> 'active' AND ($11::text IS NULL OR sa.status = $11::text) AND (COALESCE(ob.outstanding, 0) > 0 OR COALESCE(ps.credit_balance, 0) > 0)`
+        : status === 'alumni_due'
+            ? `AND sa.status <> 'active' AND ($11::text IS NULL OR sa.status = $11::text) AND COALESCE(ob.outstanding, 0) > 0`
+            : status === 'alumni_clear'
+                ? `AND sa.status <> 'active' AND ($11::text IS NULL OR sa.status = $11::text) AND COALESCE(ob.outstanding, 0) = 0`
+                : status === 'alumni_credit'
+                    ? `AND sa.status <> 'active' AND ($11::text IS NULL OR sa.status = $11::text) AND COALESCE(ps.credit_balance, 0) > 0`
+                    : status === 'alumni'
+                        ? `AND sa.status <> 'active' AND ($11::text IS NULL OR sa.status = $11::text)`
+                        : status === 'all'
+                            ? `AND (sa.status = 'active' OR COALESCE(ob.outstanding, 0) > 0 OR COALESCE(ps.credit_balance, 0) > 0)`
+                            : `AND sa.status = 'active'`;
 
     const statusSql = status === 'overdue'
         ? `AND COALESCE(ob.overdue, 0) > 0`
@@ -2099,6 +2210,8 @@ export async function workspace(actor: FinanceActor, query: any) {
 
     const studentAccessCte = `
         SELECT s.adm_no, s.name, s.standard AS legacy_standard, s.photo_url, s.status,
+               s.exit_date::text AS exit_date,
+               ${hasCampusPeriods ? 'cp.started_on::text AS latest_campus_start, cp.ended_on::text AS latest_campus_end' : 'NULL::text AS latest_campus_start, NULL::text AS latest_campus_end'},
                COALESCE(NULLIF(TRIM(s.phone_number), ''), NULLIF(TRIM(s.phone), '')) AS phone,
                placement.standard, placement.division,
                ${assignedExpression('$1')} AS is_assigned
@@ -2111,7 +2224,14 @@ export async function workspace(actor: FinanceActor, query: any) {
         LEFT JOIN student_year_snapshots snapshot
           ON snapshot.student_id = s.adm_no
          AND snapshot.academic_year_id = ay.id
-         AND lower(COALESCE(snapshot.status, 'active')) = 'active'`;
+         AND lower(COALESCE(snapshot.status, 'active')) = 'active'
+        ${hasCampusPeriods ? `LEFT JOIN LATERAL (
+            SELECT p_cp.started_on, p_cp.ended_on
+            FROM student_campus_periods p_cp
+            WHERE p_cp.student_id = s.adm_no
+            ORDER BY COALESCE(p_cp.ended_on, '9999-12-31'::date) DESC, p_cp.started_on DESC, p_cp.created_at DESC
+            LIMIT 1
+        ) cp ON true` : ''}`;
     const obligationVisibility = `(
         ($7::boolean AND ($8::boolean OR sa.is_assigned))
         OR o.category_id = ANY($5::uuid[])
@@ -2171,6 +2291,9 @@ export async function workspace(actor: FinanceActor, query: any) {
          SELECT sa.adm_no AS id, sa.adm_no AS student_id, sa.adm_no,
                 sa.name, COALESCE(sa.standard, sa.legacy_standard) AS standard,
                 sa.division, sa.photo_url, sa.phone, sa.status AS enrollment_status,
+                COALESCE(sa.exit_date, sa.latest_campus_end) AS exit_date,
+                sa.latest_campus_start,
+                sa.latest_campus_end,
                 COALESCE(ob.outstanding, 0) AS total_due,
                 COALESCE(ob.outstanding, 0) AS outstanding,
                 COALESCE(ob.overdue, 0) AS overdue,
@@ -2188,13 +2311,20 @@ export async function workspace(actor: FinanceActor, query: any) {
            ${standardSql}
            AND ($3 = '%%' OR sa.name ILIKE $3 OR sa.adm_no ILIKE $3)
            ${statusSql}
-         ORDER BY COALESCE(ob.outstanding, 0) DESC, sa.name
+         ORDER BY COALESCE(ob.outstanding, 0) DESC, ${isAlumniQuery ? "COALESCE(sa.exit_date, sa.latest_campus_end, '') DESC," : ''} sa.name
          LIMIT $4`,
         accessParams,
     );
 
     const summaryPromise = db.query(
         `WITH student_access AS (${studentAccessCte}),
+         alumni_meta AS (
+             SELECT COUNT(*) FILTER (WHERE sa.status <> 'active')::int AS alumni_total_count
+             FROM student_access sa
+             WHERE ($5::boolean AND ($6::boolean OR sa.is_assigned))
+                OR cardinality($3::uuid[]) > 0
+                OR (sa.is_assigned AND cardinality($4::uuid[]) > 0)
+         ),
          visible_obligations AS (
             SELECT o.*, sa.status AS student_status
             FROM finance_obligations o
@@ -2203,7 +2333,7 @@ export async function workspace(actor: FinanceActor, query: any) {
                AND o.approval_status = 'approved'
                AND ${summaryObligationVisibility}
          ), visible_credits AS (
-             SELECT p.unapplied_amount
+             SELECT p.unapplied_amount, sa.status AS student_status
              FROM finance_payments p
              JOIN student_access sa ON sa.adm_no = p.student_id
              WHERE p.status = 'posted'
@@ -2212,6 +2342,7 @@ export async function workspace(actor: FinanceActor, query: any) {
                AND ($6::boolean OR sa.is_assigned)
          ), payment_tenders AS (
              SELECT p.id,
+                    sa.status AS student_status,
                     COALESCE(sp.method, p.method) AS tender_method,
                     COALESCE(sp.amount, p.amount) AS tender_amount,
                     CASE
@@ -2235,23 +2366,33 @@ export async function workspace(actor: FinanceActor, query: any) {
                AND p.date >= $2::date
                AND p.date < ($2::date + INTERVAL '1 month')
          ), visible_receipts AS (
-             SELECT id, tender_method AS method, (tender_amount * visible_ratio) AS amount
+             SELECT id, student_status, tender_method AS method, (tender_amount * visible_ratio) AS amount
              FROM payment_tenders
          )
-         SELECT COALESCE(SUM(amount) FILTER (WHERE service_month = $2::date), 0) AS expected,
-                COALESCE(SUM(amount) FILTER (WHERE service_month = $2::date AND obligation_type = 'monthly_fee'), 0) AS monthly_fees,
-                COALESCE(SUM(amount) FILTER (WHERE service_month = $2::date AND obligation_type <> 'monthly_fee'), 0) AS other_charges,
+         SELECT COALESCE(SUM(amount) FILTER (WHERE service_month = $2::date AND student_status = 'active'), 0) AS expected,
+                COALESCE(SUM(amount) FILTER (WHERE service_month = $2::date AND obligation_type = 'monthly_fee' AND student_status = 'active'), 0) AS monthly_fees,
+                COALESCE(SUM(amount) FILTER (WHERE service_month = $2::date AND obligation_type <> 'monthly_fee' AND student_status = 'active'), 0) AS other_charges,
+                COALESCE(SUM(amount) FILTER (WHERE service_month = $2::date AND student_status <> 'active'), 0) AS alumni_charges_this_month,
                 COALESCE((SELECT SUM(amount) FROM visible_receipts WHERE amount > 0), 0) AS collected,
+                COALESCE((SELECT SUM(amount) FROM visible_receipts WHERE amount > 0 AND student_status = 'active'), 0) AS active_collected,
+                COALESCE((SELECT SUM(amount) FROM visible_receipts WHERE amount > 0 AND student_status <> 'active'), 0) AS alumni_collected,
                 COALESCE((SELECT SUM(amount) FROM visible_receipts WHERE amount > 0 AND method = 'cash'), 0) AS cash_collected,
                 COALESCE((SELECT SUM(amount) FROM visible_receipts WHERE amount > 0 AND method = 'upi'), 0) AS upi_collected,
                 COALESCE((SELECT SUM(amount) FROM visible_receipts WHERE amount > 0 AND method = 'bank'), 0) AS bank_collected,
-                COALESCE(SUM(balance) FILTER (WHERE balance > 0), 0) AS outstanding,
+                COALESCE(SUM(balance) FILTER (WHERE balance > 0 AND student_status = 'active'), 0) AS outstanding,
                 COALESCE(SUM(balance) FILTER (WHERE balance > 0 AND student_status = 'active'), 0) AS active_outstanding,
                 COALESCE(SUM(balance) FILTER (WHERE balance > 0 AND student_status <> 'active'), 0) AS inactive_outstanding,
-                COALESCE(SUM(balance) FILTER (WHERE balance > 0), 0) AS pending,
-                COALESCE(SUM(balance) FILTER (WHERE balance > 0 AND due_date < $7::date), 0) AS overdue,
-                COUNT(DISTINCT student_id) FILTER (WHERE balance > 0) AS students_due,
+                COALESCE(SUM(balance) FILTER (WHERE balance > 0 AND student_status <> 'active'), 0) AS alumni_outstanding,
+                COALESCE(SUM(balance) FILTER (WHERE balance > 0), 0) AS combined_outstanding,
+                COALESCE(SUM(balance) FILTER (WHERE balance > 0 AND student_status = 'active'), 0) AS pending,
+                COALESCE(SUM(balance) FILTER (WHERE balance > 0 AND due_date < $7::date AND student_status = 'active'), 0) AS overdue,
+                COALESCE(SUM(balance) FILTER (WHERE balance > 0 AND due_date < $7::date AND student_status = 'active'), 0) AS active_overdue,
+                COALESCE(SUM(balance) FILTER (WHERE balance > 0 AND due_date < $7::date AND student_status <> 'active'), 0) AS alumni_overdue,
+                COUNT(DISTINCT student_id) FILTER (WHERE balance > 0 AND student_status = 'active') AS students_due,
+                COUNT(DISTINCT student_id) FILTER (WHERE balance > 0 AND student_status = 'active') AS active_students_due,
                 COUNT(DISTINCT student_id) FILTER (WHERE balance > 0 AND student_status <> 'active') AS inactive_students_due,
+                COUNT(DISTINCT student_id) FILTER (WHERE balance > 0 AND student_status <> 'active') AS alumni_students_due,
+                COALESCE((SELECT MAX(alumni_total_count) FROM alumni_meta), 0)::int AS alumni_total_count,
                 COALESCE((SELECT SUM(unapplied_amount) FROM visible_credits), 0) AS credits
          FROM visible_obligations`,
         summaryAccessParams,
@@ -3036,6 +3177,7 @@ export async function getStudentDirectory(actor: FinanceActor, query: any) {
     const profile = buildFinanceAccessProfile(permissions, isFinanceReadRole(actor.role));
     const canAccessAll = profile.fullLedgerAllStudents || profile.allStudentChargeAccess;
     const includeInactiveWithBalance = !isFalseFlag(query?.include_inactive_balances);
+    const includeAllInactive = isTruthyFlag(query?.include_all_inactive);
 
     const rows = (await db.query(
         `WITH ob_summary AS (
@@ -3052,6 +3194,7 @@ export async function getStudentDirectory(actor: FinanceActor, query: any) {
          SELECT s.adm_no, s.adm_no AS id, s.adm_no AS student_id, s.name,
                 COALESCE(p.standard, s.standard) AS standard, p.division,
                 s.photo_url, s.status AS enrollment_status,
+                s.exit_date::text AS exit_date,
                 COALESCE(ob.outstanding, 0) AS outstanding,
                 COALESCE(cr.credit_balance, 0) AS credit_balance
          FROM students s
@@ -3065,9 +3208,10 @@ export async function getStudentDirectory(actor: FinanceActor, query: any) {
          LEFT JOIN cr_summary cr ON cr.student_id = s.adm_no
          WHERE ($2::boolean OR ${assignedExpression('$1')})
            AND (s.status = 'active'
+                OR $4::boolean
                 OR ($3::boolean AND (COALESCE(ob.outstanding, 0) > 0 OR COALESCE(cr.credit_balance, 0) > 0)))
          ORDER BY CASE WHEN s.status = 'active' THEN 0 ELSE 1 END, s.name, s.adm_no`,
-        [actor.staffId, canAccessAll, includeInactiveWithBalance],
+        [actor.staffId, canAccessAll, includeInactiveWithBalance, includeAllInactive],
     )).rows;
 
     return rows;
@@ -3090,6 +3234,7 @@ export async function getMonthlyBillingGrid(actor: FinanceActor, query: any) {
     const startServiceMonth = `${monthKeys[0]}-01`;
     const endServiceMonth = `${monthKeys[monthKeys.length - 1]}-01`;
 
+    const hasCampusPeriods = await hasCampusPeriodsTable(db).catch(() => false);
     const [studentsRes, obligationsRes] = await Promise.all([
         db.query(
             `SELECT s.adm_no AS student_id, s.adm_no, s.name,
@@ -3116,6 +3261,24 @@ export async function getMonthlyBillingGrid(actor: FinanceActor, query: any) {
         ),
     ]);
 
+    const periodsByStudent = new Map<string, StudentCampusPeriod[]>();
+    if (hasCampusPeriods && studentsRes.rows.length) {
+        const studentIds = studentsRes.rows.map((s: any) => String(s.student_id));
+        const cpRes = await db.query(
+            `SELECT id, student_id, started_on::text AS started_on, ended_on::text AS ended_on,
+                    entry_type, exit_status, exit_reason, skip_start_month_billing
+             FROM student_campus_periods
+             WHERE student_id = ANY($1::text[])
+             ORDER BY started_on ASC, created_at ASC`,
+            [studentIds],
+        );
+        for (const p of cpRes.rows as StudentCampusPeriod[]) {
+            const sid = String(p.student_id);
+            if (!periodsByStudent.has(sid)) periodsByStudent.set(sid, []);
+            periodsByStudent.get(sid)!.push(p);
+        }
+    }
+
     const cellMap = new Map<string, Record<string, any>>();
     for (const row of obligationsRes.rows) {
         const sid = String(row.student_id);
@@ -3133,10 +3296,24 @@ export async function getMonthlyBillingGrid(actor: FinanceActor, query: any) {
         };
     }
 
-    const rows = studentsRes.rows.map((s: any) => ({
-        ...s,
-        cells: cellMap.get(String(s.student_id)) || {},
-    }));
+    const rows = studentsRes.rows.map((s: any) => {
+        const sid = String(s.student_id);
+        const periods = periodsByStudent.get(sid) || [];
+        const ineligible_months: Record<string, string> = {};
+        if (periods.length) {
+            for (const mk of monthKeys) {
+                const eligibility = evaluateMonthCampusEligibility(periods, String(s.enrollment_status || 'active'), `${mk}-01`);
+                if (!eligibility.eligible && eligibility.reason) {
+                    ineligible_months[mk] = eligibility.reason;
+                }
+            }
+        }
+        return {
+            ...s,
+            cells: cellMap.get(sid) || {},
+            ineligible_months,
+        };
+    });
 
     return { months: monthKeys, rows };
 }
@@ -3158,8 +3335,14 @@ export async function getFinanceReport(actor: FinanceActor, query: any) {
     const standardFilter = optionalText(query?.standard, 'Standard', 100);
     const limit = boundedLimit(query?.limit, 200, 500);
 
+    const studentGroup = String(query?.student_group || 'all').trim().toLowerCase();
+    const groupCond = studentGroup === 'active'
+        ? `AND s.status = 'active'`
+        : studentGroup === 'alumni'
+            ? `AND s.status <> 'active'`
+            : '';
     const profile = buildFinanceAccessProfile(permissions, reader);
-    const stdCond = `AND ($4::text IS NULL OR COALESCE(p.standard, s.standard) = $4::text)`;
+    const stdCond = `AND ($4::text IS NULL OR COALESCE(p.standard, s.standard) = $4::text) ${groupCond}`;
     const scopeCond = profile.fullLedgerAllStudents
         ? `AND ($1::uuid IS NULL OR true)`
         : `AND ${assignedExpression('$1')}`;
@@ -3261,6 +3444,7 @@ export async function getFinanceReport(actor: FinanceActor, query: any) {
         db.query(
             `WITH period_rows AS (
                 SELECT target.id, 'payment'::text AS entry_type, target.student_id, s.name AS student_name,
+                       s.status AS enrollment_status,
                        COALESCE(p.standard, s.standard) AS standard,
                        COALESCE(target.receipt_number, 'Payment') AS reference,
                        target.written_receipt_number,
@@ -3295,6 +3479,7 @@ export async function getFinanceReport(actor: FinanceActor, query: any) {
                 UNION ALL
 
                 SELECT target.id, 'refund'::text AS entry_type, target.student_id, s.name AS student_name,
+                       s.status AS enrollment_status,
                        COALESCE(p.standard, s.standard) AS standard,
                        COALESCE(target.reference_number, 'Credit Refund') AS reference,
                        NULL::text AS written_receipt_number,
@@ -3313,6 +3498,7 @@ export async function getFinanceReport(actor: FinanceActor, query: any) {
                 UNION ALL
 
                 SELECT target.id, target.obligation_type::text AS entry_type, target.student_id, s.name AS student_name,
+                       s.status AS enrollment_status,
                        COALESCE(p.standard, s.standard) AS standard,
                        target.service_month::text AS reference,
                        NULL::text AS written_receipt_number,
@@ -3341,7 +3527,7 @@ export async function getFinanceReport(actor: FinanceActor, query: any) {
     const totalRefunded = Number(refundRes.rows[0]?.refunded_total || 0);
 
     return {
-        period: { from_date: fromDate, to_date: toDate, standard: standardFilter || null },
+        period: { from_date: fromDate, to_date: toDate, standard: standardFilter || null, student_group: studentGroup },
         totals: {
             collected_amount: Number(totalCollected.toFixed(2)),
             billed_amount: Number(totalBilled.toFixed(2)),

@@ -5,7 +5,7 @@ import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import * as z from "zod"
 import { useRouter, useParams, useSearchParams } from "next/navigation"
-import { ArrowLeft, Loader2, Pencil, X, AlertCircle, CheckCircle2, User, BookOpen, FileText, Users, BookMarked, GraduationCap, Globe, Trophy, Heart, Lightbulb, Gift, Briefcase, LogOut } from "lucide-react"
+import { ArrowLeft, Loader2, Pencil, X, AlertCircle, CheckCircle2, User, BookOpen, FileText, Users, BookMarked, GraduationCap, Globe, Trophy, Heart, Lightbulb, Gift, Briefcase, LogOut, History } from "lucide-react"
 
 import { PhoneInput, validatePhone } from "@/components/ui/phone-input"
 import AdmissionDetailsTab from "./AdmissionDetailsTab"
@@ -865,6 +865,52 @@ export function StudentDetailView({ canEdit = true, backTo }: { canEdit?: boolea
                                                     <InfoField label="Madrasa Mentor" value={madrasaMentorName || "Unassigned"} />
                                                 </div>
                                             </div>
+
+                                            {/* Campus Stay & Alumni Timeline */}
+                                            {Array.isArray(studentData?.campus_periods) && studentData.campus_periods.length > 0 && (
+                                                <div className="p-4 md:p-0 bg-white md:bg-transparent border md:border-0 border-slate-200 rounded-xl md:rounded-none shadow-sm md:shadow-none">
+                                                    <div className="flex items-center justify-between gap-2 mb-3 pb-2 border-b border-slate-100 dark:border-slate-800">
+                                                        <p className="flex items-center gap-1.5 text-[12px] md:text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                                                            <History className="h-3.5 w-3.5 text-amber-600" /> Campus Residency &amp; Alumni History
+                                                        </p>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => router.push(`/admin/finance/dashboard?student=${encodeURIComponent(studentData?.adm_no || id)}`)}
+                                                            className="text-xs font-semibold text-blue-600 hover:underline dark:text-blue-400"
+                                                        >
+                                                            Open Finance Ledger →
+                                                        </button>
+                                                    </div>
+                                                    <div className="space-y-2">
+                                                        {studentData.campus_periods.map((period: { id: string; started_on: string; ended_on?: string | null; entry_type?: string; exit_status?: string | null; exit_reason?: string | null; skip_start_month_billing?: boolean }, idx: number) => (
+                                                            <div key={period.id} className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-4 py-3 text-xs dark:border-slate-800 dark:bg-slate-900/40">
+                                                                <div>
+                                                                    <p className="font-bold text-slate-900 dark:text-white">
+                                                                        Stay #{idx + 1} · {period.entry_type === 'readmission' ? 'Readmitted to Campus' : 'Admitted / On Campus'}
+                                                                    </p>
+                                                                    <p className="mt-0.5 text-slate-600 dark:text-slate-300">
+                                                                        {formatDate(period.started_on)} → {period.ended_on ? `Transferred to Alumni ${formatDate(period.ended_on)}` : 'Present (Active)'}
+                                                                        {period.exit_status ? ` · ${String(period.exit_status).replaceAll('_', ' ')}` : ''}
+                                                                    </p>
+                                                                    {period.exit_reason && <p className="mt-0.5 text-slate-500">Reason: {period.exit_reason}</p>}
+                                                                </div>
+                                                                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                                                    {period.skip_start_month_billing && (
+                                                                        <span className="rounded-md bg-amber-100 px-2 py-0.5 font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                                                                            Return month fee skipped
+                                                                        </span>
+                                                                    )}
+                                                                    <span className={`rounded-md px-2 py-0.5 font-semibold ${period.ended_on
+                                                                        ? 'bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/30 dark:text-amber-300 dark:border-amber-900'
+                                                                        : 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/30 dark:text-emerald-300 dark:border-emerald-900'}`}>
+                                                                        {period.ended_on ? 'Alumni Period' : 'Active'}
+                                                                    </span>
+                                                                </div>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                </div>
+                                            )}
                                         </div>
                                     ) : (
                                         /* ── EDIT MODE ──────────────────────── */

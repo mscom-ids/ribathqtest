@@ -39,6 +39,7 @@ export function FinanceReportsPanel({
     const [fromDate, setFromDate] = useState(() => firstDayOfMonth(today))
     const [toDate, setToDate] = useState(today)
     const [standard, setStandard] = useState("")
+    const [studentGroup, setStudentGroup] = useState<"all" | "active" | "alumni">("all")
     const [search, setSearch] = useState("")
     const [loading, setLoading] = useState(true)
     const [report, setReport] = useState<FinanceReportResponse["report"] | null>(null)
@@ -54,6 +55,7 @@ export function FinanceReportsPanel({
                 from_date: fromDate,
                 to_date: toDate,
                 standard: standard || undefined,
+                student_group: studentGroup,
                 limit: 500,
             })
             if (!res.success) throw new Error(res.error || "Could not load finance report")
@@ -63,7 +65,7 @@ export function FinanceReportsPanel({
         } finally {
             setLoading(false)
         }
-    }, [fromDate, toDate, standard])
+    }, [fromDate, toDate, standard, studentGroup])
 
     useEffect(() => {
         void loadReport()
@@ -145,7 +147,7 @@ export function FinanceReportsPanel({
                     </div>
                 </div>
 
-                <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_auto_auto]">
+                <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_1fr_auto_auto]">
                     <label className="space-y-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
                         From date
                         <Input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} />
@@ -153,6 +155,18 @@ export function FinanceReportsPanel({
                     <label className="space-y-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
                         To date
                         <Input type="date" value={toDate} onChange={e => setToDate(e.target.value)} />
+                    </label>
+                    <label className="space-y-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                        Student group
+                        <select
+                            value={studentGroup}
+                            onChange={e => setStudentGroup(e.target.value as "all" | "active" | "alumni")}
+                            className="h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        >
+                            <option value="all">All (Current + Alumni)</option>
+                            <option value="active">Current students only</option>
+                            <option value="alumni">Alumni only</option>
+                        </select>
                     </label>
                     <label className="space-y-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
                         Standard filter
@@ -283,7 +297,14 @@ export function FinanceReportsPanel({
                                             <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-600 dark:text-slate-300">{shortDate(row.entry_date)}</td>
                                             <td className="px-4 py-3">
                                                 <button type="button" onClick={() => onOpenStudent(row.student_id)} className="text-left hover:underline">
-                                                    <p className="font-bold text-slate-950 dark:text-white">{row.student_name}</p>
+                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                        <p className="font-bold text-slate-950 dark:text-white">{row.student_name}</p>
+                                                        {row.enrollment_status && row.enrollment_status !== "active" && (
+                                                            <Badge variant="outline" className="border-amber-200 bg-amber-50 text-[10px] text-amber-800 dark:border-amber-900 dark:text-amber-300">
+                                                                {row.enrollment_status}
+                                                            </Badge>
+                                                        )}
+                                                    </div>
                                                     <p className="text-xs text-slate-500">{row.student_id}{row.standard ? ` · ${row.standard}` : ""}</p>
                                                 </button>
                                             </td>

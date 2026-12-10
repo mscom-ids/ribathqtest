@@ -74,26 +74,104 @@ function ActionStudentSelect({
     students,
     value,
     onChange,
+    allowAlumni = true,
+    defaultAudience,
 }: {
     students: FinanceStudentBalance[]
     value: string
     onChange: (value: string) => void
+    allowAlumni?: boolean
+    defaultAudience?: "active" | "alumni"
 }) {
-    const items = useMemo(() => students.map(student => {
+    const hasAlumni = useMemo(
+        () => allowAlumni && students.some(s => s.enrollment_status && s.enrollment_status !== "active"),
+        [allowAlumni, students],
+    )
+    const activeCount = useMemo(
+        () => students.filter(s => !s.enrollment_status || s.enrollment_status === "active").length,
+        [students],
+    )
+    const alumniCount = useMemo(
+        () => students.filter(s => s.enrollment_status && s.enrollment_status !== "active").length,
+        [students],
+    )
+
+    const [audience, setAudience] = useState<"active" | "alumni" | "all">(() => {
+        if (!allowAlumni) return "active"
+        if (value) {
+            const match = students.find(s => studentFinanceId(s) === value)
+            if (match?.enrollment_status && match.enrollment_status !== "active") return "alumni"
+        }
+        return defaultAudience || "active"
+    })
+    const effectiveAudience: "active" | "alumni" | "all" = !allowAlumni
+        ? "active"
+        : defaultAudience && audience === "active" && !value
+            ? defaultAudience
+            : audience
+
+    const scopedStudents = useMemo(() => {
+        if (!allowAlumni || effectiveAudience === "active") {
+            return students.filter(s => !s.enrollment_status || s.enrollment_status === "active")
+        }
+        if (effectiveAudience === "alumni") {
+            return students.filter(s => s.enrollment_status && s.enrollment_status !== "active")
+        }
+        return students
+    }, [allowAlumni, effectiveAudience, students])
+
+    const items = useMemo(() => scopedStudents.map(student => {
         const id = studentFinanceId(student)
-        const inactive = student.enrollment_status && student.enrollment_status !== "active" ? " · Inactive" : ""
-        return { id, label: `${student.name} (${id}${student.standard ? ` · ${student.standard}` : ""}${inactive})` }
-    }), [students])
+        const isAlumni = Boolean(student.enrollment_status && student.enrollment_status !== "active")
+        const suffix = isAlumni
+            ? ` · Alumni (${String(student.enrollment_status).replaceAll("_", " ")})`
+            : student.standard
+                ? ` · ${student.standard}`
+                : ""
+        return { id, label: `${student.name} (${id}${suffix})` }
+    }), [scopedStudents])
 
     return (
-        <SearchableSelect
-            label="Student"
-            placeholder="Choose a student"
-            searchPlaceholder="Search by name or ID..."
-            items={items}
-            value={value}
-            onChange={onChange}
-        />
+        <div className="space-y-2">
+            {hasAlumni && (
+                <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1 text-xs dark:bg-slate-900">
+                    {([
+                        { id: "active", label: `Current (${activeCount})` },
+                        { id: "alumni", label: `Alumni (${alumniCount})` },
+                        { id: "all", label: `All (${students.length})` },
+                    ] as const).map(opt => (
+                        <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                                setAudience(opt.id)
+                                if (value) {
+                                    const current = students.find(s => studentFinanceId(s) === value)
+                                    const isCurrentAlumni = Boolean(current?.enrollment_status && current.enrollment_status !== "active")
+                                    if ((opt.id === "active" && isCurrentAlumni) || (opt.id === "alumni" && !isCurrentAlumni)) {
+                                        onChange("")
+                                    }
+                                }
+                            }}
+                            className={`rounded-lg px-2 py-1.5 font-semibold transition ${effectiveAudience === opt.id
+                                ? "bg-white text-slate-950 shadow-sm dark:bg-slate-800 dark:text-white"
+                                : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                                }`}
+                        >
+                            {opt.label}
+                        </button>
+                    ))}
+                </div>
+            )}
+            <SearchableSelect
+                label={effectiveAudience === "alumni" ? "Alumnus" : "Student"}
+                placeholder={effectiveAudience === "alumni" ? "Choose an alumnus" : "Choose a student"}
+                searchPlaceholder="Search by name or ID..."
+                items={items}
+                value={value}
+                onChange={onChange}
+            />
+        </div>
     )
 }
 
@@ -148,6 +226,7 @@ export function AddChargeSheet({
     students,
     categories,
     initialStudentId,
+    initialAudience,
     canManageSetup = false,
     initialMode = "charge",
     defaultMonth,
@@ -158,6 +237,7 @@ export function AddChargeSheet({
     students: FinanceStudentBalance[]
     categories: ChargeCategory[]
     initialStudentId?: string
+    initialAudience?: "active" | "alumni"
     canManageSetup?: boolean
     initialMode?: ChargeSheetMode
     defaultMonth?: string
@@ -354,6 +434,7 @@ export function AddChargeSheet({
     }
 
     const hasMonthlyFeeConflict = mode === "monthly_fee" && Boolean(quote?.existing_obligation)
+    const hasMonthlyCampusIneligible = mode === "monthly_fee" && quote?.campus_eligible === false
     const parsedAmount = Number(amount)
     const canSubmit =
         !saving && (
@@ -361,7 +442,7 @@ export function AddChargeSheet({
                 ? Boolean(categoryId) && parsedAmount > 0 && Boolean(date) && Boolean(dueDate) && batchTargets.length > 0
                 : Boolean(studentId) && (
                     mode === "monthly_fee"
-                        ? amount.trim() !== "" && Number.isFinite(parsedAmount) && parsedAmount >= 0 && /^\d{4}-\d{2}$/.test(billingMonth) && Boolean(monthlyDueDate) && !quoteLoading && !hasMonthlyFeeConflict
+                        ? amount.trim() !== "" && Number.isFinite(parsedAmount) && parsedAmount >= 0 && /^\d{4}-\d{2}$/.test(billingMonth) && Boolean(monthlyDueDate) && !quoteLoading && !hasMonthlyFeeConflict && !hasMonthlyCampusIneligible
                         : mode === "charge"
                             ? Boolean(categoryId) && parsedAmount > 0 && Boolean(date) && Boolean(dueDate)
                             : parsedAmount > 0 && Boolean(date)
@@ -501,8 +582,15 @@ export function AddChargeSheet({
                             </div>
                         )}
 
-                        {mode !== "batch" && (
-                            <ActionStudentSelect students={students} value={studentId} onChange={setStudentId} />
+                        {open && mode !== "batch" && (
+                            <ActionStudentSelect
+                                key={`${initialStudentId || ""}:${initialAudience || ""}`}
+                                students={students}
+                                value={studentId}
+                                onChange={setStudentId}
+                                allowAlumni={mode !== "monthly_fee"}
+                                defaultAudience={initialAudience}
+                            />
                         )}
 
                         {mode === "batch" ? (
@@ -673,7 +761,7 @@ export function AddChargeSheet({
                                 </div>
 
                                 {studentId && (
-                                    <div className={`rounded-2xl border p-3.5 text-xs ${hasMonthlyFeeConflict
+                                    <div className={`rounded-2xl border p-3.5 text-xs ${hasMonthlyFeeConflict || hasMonthlyCampusIneligible
                                         ? "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200"
                                         : "border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300"
                                         }`}>
@@ -682,6 +770,14 @@ export function AddChargeSheet({
                                                 <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" />
                                                 Checking fee rule and existing bill for this month…
                                             </span>
+                                        ) : quote?.campus_eligible === false ? (
+                                            <div className="flex items-start gap-2.5">
+                                                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                                                <div className="space-y-1">
+                                                    <p className="font-semibold">Monthly fee skipped for this month.</p>
+                                                    <p>{quote.campus_reason || "Student was not on campus during this month."}</p>
+                                                </div>
+                                            </div>
                                         ) : quote?.existing_obligation ? (
                                             <div className="flex items-start gap-2.5">
                                                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
@@ -718,7 +814,7 @@ export function AddChargeSheet({
                                         min="0"
                                         step="0.01"
                                         required
-                                        disabled={hasMonthlyFeeConflict}
+                                        disabled={hasMonthlyFeeConflict || hasMonthlyCampusIneligible}
                                         value={amount}
                                         onChange={event => setAmount(event.target.value)}
                                         placeholder="0.00"
@@ -928,6 +1024,7 @@ export function CollectPaymentSheet({
     students,
     accounts,
     initialStudentId,
+    initialAudience,
     initialObligationId,
     initialAccount,
     onSuccess,
@@ -937,6 +1034,7 @@ export function CollectPaymentSheet({
     students: FinanceStudentBalance[]
     accounts: PaymentAccount[]
     initialStudentId?: string
+    initialAudience?: "active" | "alumni"
     initialObligationId?: string
     initialAccount?: StudentFinanceAccount | null
     onSuccess: (account?: StudentFinanceAccount) => void | Promise<void>
@@ -1343,7 +1441,16 @@ export function CollectPaymentSheet({
                 ) : (
                     <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
                         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
-                            <ActionStudentSelect students={students} value={studentId} onChange={value => { setStudentId(value); setStudentAccount(null); setAllocationAmounts({}); setAllowUnapplied(false) }} />
+                            {open && (
+                                <ActionStudentSelect
+                                    key={`${initialStudentId || ""}:${initialAudience || ""}`}
+                                    students={students}
+                                    value={studentId}
+                                    onChange={value => { setStudentId(value); setStudentAccount(null); setAllocationAmounts({}); setAllowUnapplied(false) }}
+                                    allowAlumni={true}
+                                    defaultAudience={initialAudience}
+                                />
+                            )}
 
                             {availableCredit > 0 && openItems.length > 0 && (
                                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/80 p-3.5 text-xs dark:border-emerald-900/60 dark:bg-emerald-950/30">

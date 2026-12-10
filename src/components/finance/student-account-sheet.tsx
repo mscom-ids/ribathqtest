@@ -6,6 +6,7 @@ import {
     CalendarClock,
     CreditCard,
     FileText,
+    History,
     Loader2,
     MessageCircle,
     Pencil,
@@ -403,6 +404,12 @@ export function StudentAccountSheet({
                                     <SheetDescription className="mt-1">
                                         {studentId}{account.student.standard ? ` · ${account.student.standard}` : ""}{account.student.division ? ` ${account.student.division}` : ""}
                                     </SheetDescription>
+                                     {account.student.status && account.student.status !== "active" && (
+                                        <p className="mt-1 text-xs font-medium text-amber-800 dark:text-amber-300">
+                                            Alumni account{account.student.exit_date ? ` · Left campus ${shortDate(account.student.exit_date)}` : ""}
+                                            {account.student.exit_reason ? ` · ${account.student.exit_reason}` : ""}
+                                        </p>
+                                    )}
                                 </div>
                                 <div className="flex shrink-0 items-center gap-1.5">
                                     <Button
@@ -460,9 +467,39 @@ export function StudentAccountSheet({
                                     )}
                                 </div>
                             </div>
-                            {canManageCorrections && <Button type="button" variant="outline" size="sm" className="mt-3 w-full gap-2 border-blue-200 text-blue-700 dark:border-blue-900 dark:text-blue-300" onClick={() => openDiscount()}>
-                                <Tag className="h-4 w-4" /> Monthly discount / waiver
-                            </Button>}
+                            {canManageCorrections && (!account.student.status || account.student.status === "active") && (
+                                <Button type="button" variant="outline" size="sm" className="mt-3 w-full gap-2 border-blue-200 text-blue-700 dark:border-blue-900 dark:text-blue-300" onClick={() => openDiscount()}>
+                                    <Tag className="h-4 w-4" /> Monthly discount / waiver
+                                </Button>
+                            )}
+                            {Boolean(account.campus_periods?.length && (account.campus_periods.length > 1 || account.student.status !== "active")) && (
+                                <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300">
+                                    <p className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-100">
+                                        <History className="h-3.5 w-3.5 text-amber-600" /> Campus stay &amp; alumni timeline
+                                    </p>
+                                    <div className="mt-1 space-y-0.5">
+                                        {account.campus_periods!.map(period => (
+                                            <p key={period.id} className="leading-snug">
+                                                <span className="font-semibold text-slate-800 dark:text-slate-200">
+                                                    {period.entry_type === "readmission" ? "Rejoined" : "Joined"} {shortDate(period.started_on)}
+                                                </span>
+                                                {" → "}
+                                                {period.ended_on ? (
+                                                    <span>
+                                                        Left to Alumni {shortDate(period.ended_on)}
+                                                        {period.exit_status ? ` (${String(period.exit_status).replaceAll("_", " ")})` : ""}
+                                                    </span>
+                                                ) : (
+                                                    <span className="font-semibold text-emerald-700 dark:text-emerald-300">Active on campus</span>
+                                                )}
+                                                {period.skip_start_month_billing && (
+                                                    <span className="ml-1.5 text-[11px] text-amber-700 dark:text-amber-300">· Return month fee skipped</span>
+                                                )}
+                                            </p>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
                         </SheetHeader>
 
                         <div className="border-b border-slate-200 px-4 py-2 dark:border-slate-800">
@@ -722,15 +759,53 @@ export function StudentAccountSheet({
                             )}
 
                             {tab === "rule" && (
-                                account.active_fee_rule ? (
-                                    <div className="rounded-2xl border border-blue-200 bg-blue-50 p-5 dark:border-blue-900/60 dark:bg-blue-950/30">
-                                        <p className="text-xs font-bold uppercase tracking-wide text-blue-600 dark:text-blue-300">Active monthly fee</p>
-                                        <p className="mt-2 text-3xl font-black text-blue-950 dark:text-blue-100">{money(account.active_fee_rule.amount)}</p>
-                                        <p className="mt-2 font-semibold text-blue-900 dark:text-blue-200">{account.active_fee_rule.label || account.active_fee_rule.source || "Current fee rule"}</p>
-                                        <p className="mt-1 text-sm text-blue-700 dark:text-blue-300">Effective from {shortDate(account.active_fee_rule.effective_from)}</p>
-                                        <p className="mt-4 text-xs leading-relaxed text-blue-700/80 dark:text-blue-300/80">Published monthly dues remain unchanged when a future fee revision is added.</p>
-                                    </div>
-                                ) : <EmptyState icon={CalendarClock} title="No active fee rule" description="Create a base schedule or individual agreement in Setup." />
+                                <div className="space-y-4">
+                                    {account.active_fee_rule ? (
+                                        <div className="rounded-2xl border border-blue-200 bg-blue-50 p-5 dark:border-blue-900/60 dark:bg-blue-950/30">
+                                            <p className="text-xs font-bold uppercase tracking-wide text-blue-600 dark:text-blue-300">Active monthly fee</p>
+                                            <p className="mt-2 text-3xl font-black text-blue-950 dark:text-blue-100">{money(account.active_fee_rule.amount)}</p>
+                                            <p className="mt-2 font-semibold text-blue-900 dark:text-blue-200">{account.active_fee_rule.label || account.active_fee_rule.source || "Current fee rule"}</p>
+                                            <p className="mt-1 text-sm text-blue-700 dark:text-blue-300">Effective from {shortDate(account.active_fee_rule.effective_from)}</p>
+                                            <p className="mt-4 text-xs leading-relaxed text-blue-700/80 dark:text-blue-300/80">
+                                                {account.student.status && account.student.status !== "active"
+                                                    ? "Student is currently Alumni — monthly billing is paused automatically."
+                                                    : "Published monthly dues remain unchanged when a future fee revision is added, and off-campus Alumni months are excluded automatically."}
+                                            </p>
+                                        </div>
+                                    ) : (
+                                        <EmptyState icon={CalendarClock} title="No active fee rule" description="Create a base schedule or individual agreement in Setup." />
+                                    )}
+
+                                    {Boolean(account.campus_periods?.length) && (
+                                        <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+                                            <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300">
+                                                <History className="h-4 w-4 text-amber-600" /> Campus Residency &amp; Alumni History
+                                            </p>
+                                            <div className="mt-3 space-y-2.5 text-xs">
+                                                {account.campus_periods!.map((period, index) => (
+                                                    <div key={period.id} className="rounded-xl border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+                                                        <div className="flex items-center justify-between gap-2">
+                                                            <span className="font-bold text-slate-900 dark:text-white">
+                                                                Stay #{index + 1} · {period.entry_type === "readmission" ? "Rejoined campus" : "Admitted / Initial stay"}
+                                                            </span>
+                                                            <Badge variant="outline" className={period.ended_on ? "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:text-amber-300" : "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:text-emerald-300"}>
+                                                                {period.ended_on ? "Left to Alumni" : "Current stay"}
+                                                            </Badge>
+                                                        </div>
+                                                        <p className="mt-1 text-slate-600 dark:text-slate-300">
+                                                            {shortDate(period.started_on)} → {period.ended_on ? shortDate(period.ended_on) : "Present"}
+                                                            {period.exit_status ? ` · Status: ${String(period.exit_status).replaceAll("_", " ")}` : ""}
+                                                        </p>
+                                                        {period.exit_reason && <p className="mt-1 text-slate-500">Reason: {period.exit_reason}</p>}
+                                                        {period.skip_start_month_billing && (
+                                                            <p className="mt-1 font-medium text-amber-700 dark:text-amber-300">Return month monthly fee skipped</p>
+                                                        )}
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
                             )}
                         </div>
 
@@ -741,7 +816,7 @@ export function StudentAccountSheet({
                                         <Plus className="h-4 w-4" /> Add charge
                                     </Button>
                                 )}
-                                {canManageCorrections && (
+                                {canManageCorrections && (!account.student.status || account.student.status === "active") && (
                                     <Button variant="outline" className="gap-2" onClick={() => onAction("monthly_fee", studentId)}>
                                         <CalendarClock className="h-4 w-4" /> Monthly fee
                                     </Button>

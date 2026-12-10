@@ -10,6 +10,7 @@ import {
     CalendarDays,
     CreditCard,
     Download,
+    GraduationCap,
     Grid2X2,
     IndianRupee,
     Landmark,
@@ -62,13 +63,14 @@ type WorkspaceAction = ChargeSheetMode | "payment" | null
 const VIEW_META: Record<FinanceView, { label: string; icon: typeof Landmark }> = {
     overview: { label: "Overview", icon: Landmark },
     dues: { label: "Dues", icon: WalletCards },
+    alumni: { label: "Alumni", icon: GraduationCap },
     billing: { label: "Billing matrix", icon: Grid2X2 },
     reports: { label: "Reports", icon: BarChart3 },
     transactions: { label: "Recent activity", icon: ReceiptText },
     setup: { label: "Setup", icon: Settings2 },
 }
 
-const VALID_VIEWS = new Set<FinanceView>(["overview", "dues", "billing", "reports", "transactions", "setup"])
+const VALID_VIEWS = new Set<FinanceView>(["overview", "dues", "alumni", "billing", "reports", "transactions", "setup"])
 
 export function FinanceWorkspace({ mode, initialView = "overview" }: { mode: FinanceMode; initialView?: FinanceView }) {
     const [view, setView] = useState<FinanceView>(() => {
@@ -86,6 +88,8 @@ export function FinanceWorkspace({ mode, initialView = "overview" }: { mode: Fin
     const [search, setSearch] = useState("")
     const [debouncedSearch, setDebouncedSearch] = useState("")
     const [status, setStatus] = useState("")
+    const [alumniBalanceFilter, setAlumniBalanceFilter] = useState<"alumni" | "alumni_due" | "alumni_clear" | "alumni_credit">("alumni")
+    const [alumniStatusFilter, setAlumniStatusFilter] = useState("")
     const [standardFilter, setStandardFilter] = useState("")
     const [workspace, setWorkspace] = useState<FinanceWorkspaceResponse | null>(null)
     const [directoryStudents, setDirectoryStudents] = useState<StudentDirectoryEntry[]>([])
@@ -101,6 +105,7 @@ export function FinanceWorkspace({ mode, initialView = "overview" }: { mode: Fin
     const [actionStudentId, setActionStudentId] = useState("")
     const [actionObligationId, setActionObligationId] = useState("")
     const [actionMonth, setActionMonth] = useState<string | undefined>(undefined)
+    const [actionAudience, setActionAudience] = useState<"active" | "alumni" | undefined>(undefined)
     const workspaceRequest = useRef(0)
     const deepLinkedStudentHandled = useRef(false)
 
@@ -117,7 +122,7 @@ export function FinanceWorkspace({ mode, initialView = "overview" }: { mode: Fin
 
     const loadDirectory = useCallback(async () => {
         try {
-            const res = await financeApi.getStudentDirectory(true)
+            const res = await financeApi.getStudentDirectory(true, true)
             if (res.success && Array.isArray(res.data)) {
                 setDirectoryStudents(res.data)
             }
@@ -133,11 +138,13 @@ export function FinanceWorkspace({ mode, initialView = "overview" }: { mode: Fin
         setError("")
         setErrorStatus(null)
         try {
+            const isAlumniView = view === "alumni"
             const result = await financeApi.getWorkspace({
                 month,
                 search: debouncedSearch || undefined,
-                status: status || undefined,
-                standard: standardFilter || undefined,
+                status: isAlumniView ? alumniBalanceFilter : (status || undefined),
+                alumni_status: isAlumniView && alumniStatusFilter ? alumniStatusFilter : undefined,
+                standard: isAlumniView ? undefined : (standardFilter || undefined),
                 limit: 1000,
             })
             if (requestId !== workspaceRequest.current) return
@@ -154,7 +161,7 @@ export function FinanceWorkspace({ mode, initialView = "overview" }: { mode: Fin
                 setRefreshing(false)
             }
         }
-    }, [month, debouncedSearch, status, standardFilter])
+    }, [month, debouncedSearch, status, standardFilter, view, alumniBalanceFilter, alumniStatusFilter])
 
     useEffect(() => { void loadWorkspace() }, [loadWorkspace])
     useEffect(() => { void loadDirectory() }, [loadDirectory])
@@ -178,7 +185,10 @@ export function FinanceWorkspace({ mode, initialView = "overview" }: { mode: Fin
     const availableViews = useMemo(() => {
         const values: FinanceView[] = []
         if (canViewOverview) values.push("overview")
-        if (canViewDues) values.push("dues")
+        if (canViewDues) {
+            values.push("dues")
+            values.push("alumni")
+        }
         if (canManageSetup) values.push("billing")
         if (canViewReports) values.push("reports")
         if (canViewTransactions) values.push("transactions")
@@ -196,7 +206,12 @@ export function FinanceWorkspace({ mode, initialView = "overview" }: { mode: Fin
         [directoryStudents, workspace?.students],
     )
     const standards = useMemo(
-        () => Array.from(new Set(pickerStudents.map(s => s.standard).filter((v): v is string => Boolean(v)))).sort(),
+        () => Array.from(new Set(
+            pickerStudents
+                .filter(s => !s.enrollment_status || s.enrollment_status === "active")
+                .map(s => s.standard)
+                .filter((v): v is string => Boolean(v)),
+        )).sort(),
         [pickerStudents],
     )
 
@@ -248,10 +263,17 @@ export function FinanceWorkspace({ mode, initialView = "overview" }: { mode: Fin
         }
     }, [workspace, loading, openStudentAccount])
 
-    function openAction(nextAction: Exclude<WorkspaceAction, null>, studentId = "", obligationId = "", targetMonth?: string) {
+    function openAction(
+        nextAction: Exclude<WorkspaceAction, null>,
+        studentId = "",
+        obligationId = "",
+        targetMonth?: string,
+        audience?: "active" | "alumni",
+    ) {
         setActionStudentId(studentId)
         setActionObligationId(obligationId)
         setActionMonth(targetMonth)
+        setActionAudience(audience)
         setAction(nextAction)
     }
 
@@ -392,7 +414,9 @@ export function FinanceWorkspace({ mode, initialView = "overview" }: { mode: Fin
                         canViewSummary={canViewOverview}
                         canAddCharge={canAddCharge}
                         canCollectPayment={canCollectPayment}
-                        onAction={(next, sid) => openAction(next, sid)}
+                        canManageSetup={canManageSetup}
+                        onAction={(next, sid, audience) => openAction(next, sid, "", undefined, audience)}
+                        onOpenView={selectView}
                         onOpenStudent={openStudentAccount}
                     />
                 )}
@@ -405,8 +429,26 @@ export function FinanceWorkspace({ mode, initialView = "overview" }: { mode: Fin
                         status={status}
                         onStatusChange={setStatus}
                         canCollectPayment={canCollectPayment}
+                        onOpenAlumniTab={() => selectView("alumni")}
                         onOpenStudent={openStudentAccount}
                         onQuickCollect={sid => openAction("payment", sid)}
+                    />
+                )}
+                {view === "alumni" && (
+                    <AlumniPanel
+                        students={students}
+                        summary={workspace?.summary}
+                        balanceFilter={alumniBalanceFilter}
+                        onBalanceFilterChange={setAlumniBalanceFilter}
+                        alumniStatusFilter={alumniStatusFilter}
+                        onAlumniStatusFilterChange={setAlumniStatusFilter}
+                        canAddCharge={canAddCharge}
+                        canManageSetup={canManageSetup}
+                        canCollectPayment={canCollectPayment}
+                        onOpenStudent={openStudentAccount}
+                        onAddOpeningBalance={sid => openAction("opening_balance", sid, "", undefined, "alumni")}
+                        onAddCharge={sid => openAction("charge", sid, "", undefined, "alumni")}
+                        onQuickCollect={sid => openAction("payment", sid, "", undefined, "alumni")}
                     />
                 )}
                 {view === "billing" && canManageSetup && (
@@ -447,10 +489,11 @@ export function FinanceWorkspace({ mode, initialView = "overview" }: { mode: Fin
             />
             <AddChargeSheet
                 open={action === "charge" || action === "monthly_fee" || action === "opening_balance" || action === "batch"}
-                onOpenChange={open => { if (!open) { setAction(null); setActionObligationId(""); setActionMonth(undefined) } }}
+                onOpenChange={open => { if (!open) { setAction(null); setActionObligationId(""); setActionMonth(undefined); setActionAudience(undefined) } }}
                 students={pickerStudents}
                 categories={categories}
                 initialStudentId={actionStudentId}
+                initialAudience={actionAudience}
                 canManageSetup={canManageSetup}
                 initialMode={action === "monthly_fee" || action === "opening_balance" || action === "batch" ? action : "charge"}
                 defaultMonth={actionMonth || month}
@@ -458,10 +501,11 @@ export function FinanceWorkspace({ mode, initialView = "overview" }: { mode: Fin
             />
             <CollectPaymentSheet
                 open={action === "payment"}
-                onOpenChange={open => { if (!open) { setAction(null); setActionObligationId("") } }}
+                onOpenChange={open => { if (!open) { setAction(null); setActionObligationId(""); setActionAudience(undefined) } }}
                 students={pickerStudents}
                 accounts={accounts}
                 initialStudentId={actionStudentId}
+                initialAudience={actionAudience}
                 initialObligationId={actionObligationId || undefined}
                 initialAccount={account}
                 onSuccess={afterMutation}
@@ -476,7 +520,9 @@ function OverviewPanel({
     canViewSummary,
     canAddCharge,
     canCollectPayment,
+    canManageSetup,
     onAction,
+    onOpenView,
     onOpenStudent,
 }: {
     mode: FinanceMode
@@ -484,7 +530,9 @@ function OverviewPanel({
     canViewSummary: boolean
     canAddCharge: boolean
     canCollectPayment: boolean
-    onAction: (action: "charge" | "payment", studentId?: string) => void
+    canManageSetup: boolean
+    onAction: (action: "charge" | "opening_balance" | "payment", studentId?: string, audience?: "active" | "alumni") => void
+    onOpenView: (view: FinanceView) => void
     onOpenStudent: (studentId: string) => void
 }) {
     const summary = workspace?.summary
@@ -492,15 +540,16 @@ function OverviewPanel({
     const monthlyFees = summaryValue(summary, "monthly_fees")
     const otherCharges = summaryValue(summary, "other_charges")
     const collected = summaryValue(summary, "collected")
+    const alumniCollected = summaryValue(summary, "alumni_collected")
     const cashCollected = summaryValue(summary, "cash_collected")
     const upiCollected = summaryValue(summary, "upi_collected")
     const bankCollected = summaryValue(summary, "bank_collected")
-    const outstanding = summaryValue(summary, "outstanding", "pending")
-    const activeOutstanding = summaryValue(summary, "active_outstanding")
-    const inactiveOutstanding = summaryValue(summary, "inactive_outstanding")
-    const overdue = summaryValue(summary, "overdue")
-    const studentsDue = summaryValue(summary, "students_due")
-    const inactiveStudentsDue = summaryValue(summary, "inactive_students_due")
+    const activeOutstanding = summaryValue(summary, "active_outstanding", "outstanding", "pending")
+    const alumniOutstanding = summaryValue(summary, "alumni_outstanding", "inactive_outstanding")
+    const activeOverdue = summaryValue(summary, "active_overdue", "overdue")
+    const activeStudentsDue = summaryValue(summary, "active_students_due", "students_due")
+    const alumniStudentsDue = summaryValue(summary, "alumni_students_due", "inactive_students_due")
+    const alumniTotalCount = summaryValue(summary, "alumni_total_count")
 
     return (
         <div className="space-y-5">
@@ -517,24 +566,53 @@ function OverviewPanel({
                         <MetricCard
                             label="Collected this month"
                             value={money(collected)}
-                            sub={`Cash ${money(cashCollected)} · UPI ${money(upiCollected)} · Bank ${money(bankCollected)}`}
+                            sub={`Cash ${money(cashCollected)} · UPI ${money(upiCollected)} · Bank ${money(bankCollected)}${alumniCollected > 0 ? ` · Alumni ${money(alumniCollected)}` : ""}`}
                             icon={CreditCard}
                             tone="emerald"
                         />
                         <MetricCard
                             label="Outstanding all time"
-                            value={money(outstanding)}
-                            sub={inactiveOutstanding > 0 ? `Active ${money(activeOutstanding)} · Inactive ${money(inactiveOutstanding)}` : "Across active student ledgers"}
+                            value={money(activeOutstanding)}
+                            sub="Across current active student ledgers"
                             icon={WalletCards}
                             tone="amber"
                         />
                         <MetricCard
                             label="Overdue all time"
-                            value={money(overdue)}
-                            sub={`${studentsDue} student${studentsDue === 1 ? "" : "s"} due${inactiveStudentsDue > 0 ? ` (${inactiveStudentsDue} inactive)` : ""}`}
+                            value={money(activeOverdue)}
+                            sub={`${activeStudentsDue} active student${activeStudentsDue === 1 ? "" : "s"} due`}
                             icon={TrendingDown}
                             tone="rose"
                         />
+                    </div>
+
+                    <div className="flex flex-col gap-3 rounded-2xl border border-amber-200/80 bg-amber-50/70 px-5 py-4 sm:flex-row sm:items-center sm:justify-between dark:border-amber-900/50 dark:bg-amber-950/20">
+                        <div className="flex items-start gap-3">
+                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                                <GraduationCap className="h-5 w-5" />
+                            </span>
+                            <div>
+                                <p className="text-xs font-bold uppercase tracking-wide text-amber-800 dark:text-amber-300">Alumni pending accounts (separated from active students)</p>
+                                <p className="mt-0.5 text-sm font-black text-slate-950 dark:text-white">
+                                    {money(alumniOutstanding)}{" "}
+                                    <span className="font-medium text-slate-600 dark:text-slate-300">
+                                        {alumniStudentsDue > 0
+                                            ? `pending across ${alumniStudentsDue} alum${alumniStudentsDue === 1 ? "nus" : "ni"} (${alumniTotalCount} total alumni)`
+                                            : `pending · ${alumniTotalCount} alumni records tracked without billing`}
+                                    </span>
+                                </p>
+                            </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                            {canManageSetup && (
+                                <Button type="button" variant="outline" size="sm" onClick={() => onAction("opening_balance", "", "alumni")} className="border-amber-300 bg-white text-amber-900 hover:bg-amber-100 dark:border-amber-800 dark:bg-slate-900 dark:text-amber-200 dark:hover:bg-amber-950/40">
+                                    + Add alumni pending
+                                </Button>
+                            )}
+                            <Button type="button" size="sm" onClick={() => onOpenView("alumni")} className="gap-1.5 bg-amber-700 text-white hover:bg-amber-800 dark:bg-amber-600 dark:hover:bg-amber-700">
+                                Open Alumni finance <ArrowRight className="h-3.5 w-3.5" />
+                            </Button>
+                        </div>
                     </div>
                 </>
             )}
@@ -568,6 +646,7 @@ function DuesPanel({
     status,
     onStatusChange,
     canCollectPayment,
+    onOpenAlumniTab,
     onOpenStudent,
     onQuickCollect,
 }: {
@@ -578,6 +657,7 @@ function DuesPanel({
     status: string
     onStatusChange: (value: string) => void
     canCollectPayment: boolean
+    onOpenAlumniTab: () => void
     onOpenStudent: (student: FinanceStudentBalance) => void
     onQuickCollect: (studentId: string) => void
 }) {
@@ -604,8 +684,14 @@ function DuesPanel({
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-950">
             <div className="flex flex-col gap-3 border-b border-slate-200 p-4 lg:flex-row lg:items-center lg:justify-between dark:border-slate-800">
                 <div>
-                    <h2 className="font-black text-slate-950 dark:text-white">Student dues ({students.length})</h2>
-                    <p className="text-sm text-slate-500">Filter by standard or balance state. Click a student ledger or collect payment directly.</p>
+                    <h2 className="font-black text-slate-950 dark:text-white">Current student dues ({students.length})</h2>
+                    <p className="text-sm text-slate-500">
+                        Active campus students only. For completed or left students, open{" "}
+                        <button type="button" onClick={onOpenAlumniTab} className="font-semibold text-amber-700 underline underline-offset-2 dark:text-amber-300">
+                            Alumni finance
+                        </button>
+                        .
+                    </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                     <select
@@ -626,10 +712,8 @@ function DuesPanel({
                         <option value="">All active balances</option>
                         <option value="pending">Has pending due</option>
                         <option value="overdue">Overdue</option>
-                        <option value="inactive_due">Inactive / Alumni due</option>
                         <option value="credit">Has advance credit</option>
                         <option value="clear">Cleared (₹0)</option>
-                        <option value="all">Include all inactive</option>
                     </select>
                     <Button type="button" variant="outline" size="sm" onClick={exportDuesCsv} disabled={!students.length} className="h-9 gap-1.5 text-xs">
                         <Download className="h-3.5 w-3.5" /> CSV
@@ -718,6 +802,221 @@ function DuesPanel({
                                             <span className="inline-flex items-center gap-1 font-bold text-blue-700 dark:text-blue-300">Open account <ArrowRight className="h-3.5 w-3.5" /></span>
                                         </div>
                                     </button>
+                                </div>
+                            )
+                        })}
+                    </div>
+                </>
+            )}
+        </section>
+    )
+}
+
+function AlumniPanel({
+    students,
+    summary,
+    balanceFilter,
+    onBalanceFilterChange,
+    alumniStatusFilter,
+    onAlumniStatusFilterChange,
+    canAddCharge,
+    canManageSetup,
+    canCollectPayment,
+    onOpenStudent,
+    onAddOpeningBalance,
+    onAddCharge,
+    onQuickCollect,
+}: {
+    students: FinanceStudentBalance[]
+    summary?: FinanceWorkspaceResponse["summary"]
+    balanceFilter: "alumni" | "alumni_due" | "alumni_clear" | "alumni_credit"
+    onBalanceFilterChange: (value: "alumni" | "alumni_due" | "alumni_clear" | "alumni_credit") => void
+    alumniStatusFilter: string
+    onAlumniStatusFilterChange: (value: string) => void
+    canAddCharge: boolean
+    canManageSetup: boolean
+    canCollectPayment: boolean
+    onOpenStudent: (student: FinanceStudentBalance) => void
+    onAddOpeningBalance: (studentId: string) => void
+    onAddCharge: (studentId: string) => void
+    onQuickCollect: (studentId: string) => void
+}) {
+    const alumniOutstanding = summaryValue(summary, "alumni_outstanding", "inactive_outstanding")
+    const alumniStudentsDue = summaryValue(summary, "alumni_students_due", "inactive_students_due")
+    const alumniTotalCount = summaryValue(summary, "alumni_total_count")
+
+    function exportAlumniCsv() {
+        if (!students.length) return
+        downloadFinanceCsv(
+            `alumni-finance-${todayValue()}`,
+            ["Adm No", "Student Name", "Alumni Status", "Leaving Date", "Overdue", "Pending Balance", "Advance Credit"],
+            students.map(s => [
+                studentFinanceId(s),
+                s.name,
+                s.enrollment_status || "alumni",
+                s.exit_date ? String(s.exit_date).slice(0, 10) : "",
+                Number(s.overdue || 0),
+                Number(s.total_due ?? s.outstanding ?? 0),
+                Number(s.credit_balance || 0),
+            ]),
+        )
+    }
+
+    return (
+        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-950">
+            <div className="flex flex-col gap-3 border-b border-slate-200 p-4 lg:flex-row lg:items-center lg:justify-between dark:border-slate-800">
+                <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="font-black text-slate-950 dark:text-white">Alumni accounts ({students.length})</h2>
+                        <Badge variant="outline" className="border-amber-200 bg-amber-50 text-xs font-bold text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300">
+                            Pending: {money(alumniOutstanding)} · {alumniStudentsDue}/{alumniTotalCount} due
+                        </Badge>
+                    </div>
+                    <p className="mt-0.5 text-sm text-slate-500">
+                        Keep past pending balances, additional charges, and collections separate from current students. Alumni never receive monthly billing runs.
+                    </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                    <select
+                        value={alumniStatusFilter}
+                        onChange={e => onAlumniStatusFilterChange(e.target.value)}
+                        aria-label="Filter by alumni status"
+                        className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    >
+                        <option value="">All alumni statuses</option>
+                        <option value="completed">Completed</option>
+                        <option value="dropout">Dropout</option>
+                        <option value="higher_education">Higher Education</option>
+                        <option value="stopped">Stopped</option>
+                    </select>
+                    <select
+                        value={balanceFilter}
+                        onChange={e => onBalanceFilterChange(e.target.value as "alumni" | "alumni_due" | "alumni_clear" | "alumni_credit")}
+                        aria-label="Filter alumni by balance"
+                        className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    >
+                        <option value="alumni">All alumni ({alumniTotalCount || students.length})</option>
+                        <option value="alumni_due">With pending due ({alumniStudentsDue})</option>
+                        <option value="alumni_clear">Cleared (₹0)</option>
+                        <option value="alumni_credit">Has advance credit</option>
+                    </select>
+                    <Button type="button" variant="outline" size="sm" onClick={exportAlumniCsv} disabled={!students.length} className="h-9 gap-1.5 text-xs">
+                        <Download className="h-3.5 w-3.5" /> CSV
+                    </Button>
+                </div>
+            </div>
+
+            {!students.length ? (
+                <div className="flex min-h-64 flex-col items-center justify-center p-8 text-center">
+                    <GraduationCap className="h-9 w-9 text-slate-300" />
+                    <p className="mt-3 font-bold text-slate-900 dark:text-white">No matching alumni</p>
+                    <p className="mt-1 text-sm text-slate-500">Adjust the search query or alumni filters above.</p>
+                </div>
+            ) : (
+                <>
+                    <div className="hidden overflow-x-auto md:block">
+                        <table className="w-full text-left text-sm">
+                            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-900">
+                                <tr>
+                                    <th className="px-5 py-3">Alumnus</th>
+                                    <th className="px-4 py-3">Left campus</th>
+                                    <th className="px-4 py-3">Overdue</th>
+                                    <th className="px-4 py-3">Pending balance</th>
+                                    <th className="px-4 py-3">Credit</th>
+                                    <th className="px-5 py-3 text-right">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                                {students.map(student => {
+                                    const id = studentFinanceId(student)
+                                    const totalDue = Number(student.total_due ?? student.outstanding ?? 0)
+                                    const credit = Number(student.credit_balance || 0)
+                                    return (
+                                        <tr key={id} className="hover:bg-slate-50 dark:hover:bg-slate-900/70">
+                                            <td className="px-5 py-4">
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    <p className="font-bold text-slate-900 dark:text-white">{student.name}</p>
+                                                    <Badge variant="outline" className="border-amber-200 bg-amber-50 text-[10px] capitalize text-amber-800 dark:border-amber-900 dark:text-amber-300">
+                                                        {String(student.enrollment_status || "alumni").replaceAll("_", " ")}
+                                                    </Badge>
+                                                </div>
+                                                <p className="text-xs text-slate-500">{id}{student.standard ? ` · ${student.standard}` : ""}</p>
+                                            </td>
+                                            <td className="px-4 py-4 text-xs text-slate-600 dark:text-slate-300">
+                                                {student.exit_date ? shortDate(student.exit_date) : "—"}
+                                            </td>
+                                            <td className={`px-4 py-4 font-semibold ${Number(student.overdue) > 0 ? "text-rose-600 dark:text-rose-400" : "text-slate-500"}`}>{money(student.overdue)}</td>
+                                            <td className="px-4 py-4 font-black text-slate-950 dark:text-white">{money(totalDue)}</td>
+                                            <td className="px-4 py-4">
+                                                {credit > 0 ? <Badge variant="outline" className="border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:text-emerald-300">{money(credit)}</Badge> : <span className="text-xs text-slate-400">—</span>}
+                                            </td>
+                                            <td className="px-5 py-4 text-right">
+                                                <div className="flex flex-wrap justify-end gap-1">
+                                                    {canManageSetup && (
+                                                        <Button size="sm" variant="outline" onClick={() => onAddOpeningBalance(id)} className="gap-1 border-amber-200 text-amber-800 hover:bg-amber-50 dark:border-amber-900 dark:text-amber-300">
+                                                            <WalletCards className="h-3.5 w-3.5" /> Add pending
+                                                        </Button>
+                                                    )}
+                                                    {canAddCharge && (
+                                                        <Button size="sm" variant="outline" onClick={() => onAddCharge(id)} className="gap-1">
+                                                            <Tag className="h-3.5 w-3.5" /> Charge
+                                                        </Button>
+                                                    )}
+                                                    {canCollectPayment && totalDue > 0 && (
+                                                        <Button size="sm" variant="outline" onClick={() => onQuickCollect(id)} className="gap-1 border-emerald-200 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-900 dark:text-emerald-300">
+                                                            <CreditCard className="h-3.5 w-3.5" /> Collect
+                                                        </Button>
+                                                    )}
+                                                    <Button size="sm" variant="ghost" onClick={() => onOpenStudent(student)} className="gap-1 text-blue-700 dark:text-blue-300">
+                                                        View <ArrowRight className="h-4 w-4" />
+                                                    </Button>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    )
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+                    <div className="divide-y divide-slate-100 md:hidden dark:divide-slate-800">
+                        {students.map(student => {
+                            const id = studentFinanceId(student)
+                            const totalDue = Number(student.total_due ?? student.outstanding ?? 0)
+                            return (
+                                <div key={id} className="space-y-2 p-4 hover:bg-slate-50 dark:hover:bg-slate-900">
+                                    <button type="button" onClick={() => onOpenStudent(student)} className="block w-full text-left">
+                                        <div className="flex items-start justify-between gap-4">
+                                            <div>
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                    <p className="font-bold text-slate-950 dark:text-white">{student.name}</p>
+                                                    <Badge variant="outline" className="border-amber-200 bg-amber-50 text-[10px] capitalize text-amber-800 dark:border-amber-900 dark:text-amber-300">
+                                                        {String(student.enrollment_status || "alumni").replaceAll("_", " ")}
+                                                    </Badge>
+                                                </div>
+                                                <p className="mt-0.5 text-xs text-slate-500">
+                                                    {id}{student.exit_date ? ` · Left ${shortDate(student.exit_date)}` : ""}
+                                                </p>
+                                            </div>
+                                            <p className={`font-black ${totalDue > 0 ? "text-rose-600" : "text-slate-500"}`}>{money(totalDue)}</p>
+                                        </div>
+                                    </button>
+                                    <div className="flex flex-wrap gap-1.5">
+                                        {canManageSetup && (
+                                            <Button size="xs" variant="outline" onClick={() => onAddOpeningBalance(id)} className="border-amber-200 text-amber-800">
+                                                + Pending
+                                            </Button>
+                                        )}
+                                        {canAddCharge && (
+                                            <Button size="xs" variant="outline" onClick={() => onAddCharge(id)}>
+                                                + Charge
+                                            </Button>
+                                        )}
+                                        {canCollectPayment && totalDue > 0 && (
+                                            <Button size="xs" variant="outline" onClick={() => onQuickCollect(id)} className="border-emerald-200 text-emerald-700">
+                                                Collect
+                                            </Button>
+                                        )}
+                                    </div>
                                 </div>
                             )
                         })}

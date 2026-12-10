@@ -16,6 +16,7 @@ import {
     ArrowUpDown,
     GraduationCap,
     FileCheck,
+    WalletCards,
 } from "lucide-react"
 import api from "@/lib/api"
 import { cachedGet, invalidateCache } from "@/lib/api-cache"
@@ -55,6 +56,7 @@ export default function AlumniPage() {
     const [tcModalOpen, setTcModalOpen] = useState(false)
     const [rejoinTarget, setRejoinTarget] = useState<any>(null)
     const [readmissionDate, setReadmissionDate] = useState("")
+    const [skipReturnMonthBilling, setSkipReturnMonthBilling] = useState(false)
     const [rejoining, setRejoining] = useState(false)
     const [tcTargetStudent, setTcTargetStudent] = useState<any>(null)
     const [tcFiles, setTcFiles] = useState<File[]>([])
@@ -86,6 +88,7 @@ export default function AlumniPage() {
             timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
         }).formatToParts(new Date()).map(part => [part.type, part.value]))
         setReadmissionDate(`${todayParts.year}-${todayParts.month}-${todayParts.day}`)
+        setSkipReturnMonthBilling(false)
         setRejoinTarget(student)
     }
 
@@ -93,11 +96,20 @@ export default function AlumniPage() {
         if (!rejoinTarget || !readmissionDate) return
         setRejoining(true)
         try {
-            const res = await api.put(`/students/${rejoinTarget.adm_no}`, { status: 'active', readmission_date: readmissionDate })
+            const res = await api.put(`/students/${rejoinTarget.adm_no}`, {
+                status: 'active',
+                readmission_date: readmissionDate,
+                skip_readmission_month_billing: skipReturnMonthBilling,
+            })
             if (res.data.success) {
-                toast({ title: "Readmitted", description: res.data.readmission_billing?.created
-                    ? `Student is active. Monthly fees were added for ${res.data.readmission_billing.created_months.join(', ')}.`
-                    : "Student is active. Their fee starts in the readmission month." })
+                toast({
+                    title: "Readmitted",
+                    description: res.data.readmission_billing?.created
+                        ? `Student is active. Monthly fees were added for ${res.data.readmission_billing.created_months.join(', ')}.`
+                        : skipReturnMonthBilling
+                            ? "Student is active. Return month monthly fee was skipped."
+                            : "Student is active. Their fee starts in the readmission month.",
+                })
                 setRejoinTarget(null)
                 invalidateCache('/students')
                 fetchAlumni()
@@ -471,6 +483,13 @@ export default function AlumniPage() {
                                                         <UserPlus className="h-4 w-4" />
                                                     </button>
                                                     <Link
+                                                        href={`/admin/finance/dashboard?student=${encodeURIComponent(student.adm_no)}`}
+                                                        title="Open finance account"
+                                                        className="p-1.5 rounded-md text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950 transition-colors"
+                                                    >
+                                                        <WalletCards className="h-4 w-4" />
+                                                    </Link>
+                                                    <Link
                                                         href={`/admin/students/${student.adm_no}`}
                                                         title="View details"
                                                         className="p-1.5 rounded-md text-slate-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950 transition-colors"
@@ -521,9 +540,25 @@ export default function AlumniPage() {
                         <DialogTitle>Readmit {rejoinTarget?.name}</DialogTitle>
                         <DialogDescription>Fees resume in the readmission month. Missing dues for published months since then are added automatically.</DialogDescription>
                     </DialogHeader>
-                    <div className="space-y-2 py-3">
-                        <Label htmlFor="readmission-date">Readmission date</Label>
-                        <Input id="readmission-date" type="date" value={readmissionDate} onChange={event => setReadmissionDate(event.target.value)} />
+                    <div className="space-y-4 py-3">
+                        <div className="space-y-2">
+                            <Label htmlFor="readmission-date">Readmission date</Label>
+                            <Input id="readmission-date" type="date" value={readmissionDate} onChange={event => setReadmissionDate(event.target.value)} />
+                        </div>
+                        <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm dark:border-slate-800 dark:bg-slate-900">
+                            <input
+                                type="checkbox"
+                                checked={skipReturnMonthBilling}
+                                onChange={event => setSkipReturnMonthBilling(event.target.checked)}
+                                className="mt-0.5 rounded border-slate-300"
+                            />
+                            <span>
+                                <span className="block font-semibold text-slate-900 dark:text-white">Skip monthly fee for return month</span>
+                                <span className="block text-xs text-slate-500 dark:text-slate-400">
+                                    Enable if the student rejoined late in the month. Off-campus months prior to return are always skipped automatically.
+                                </span>
+                            </span>
+                        </label>
                     </div>
                     <DialogFooter>
                         <Button variant="outline" onClick={() => setRejoinTarget(null)} disabled={rejoining}>Cancel</Button>

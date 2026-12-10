@@ -1,7 +1,7 @@
 import api from "@/lib/api"
 
 export type FinanceMode = "admin" | "leadership" | "staff"
-export type FinanceView = "overview" | "dues" | "billing" | "reports" | "transactions" | "setup"
+export type FinanceView = "overview" | "dues" | "alumni" | "billing" | "reports" | "transactions" | "setup"
 
 export type FinanceCapabilities = Record<string, boolean | string[] | number | null | undefined> & {
     can_view_overview?: boolean
@@ -24,21 +24,42 @@ export type FinanceSummary = {
     expected?: number
     monthly_fees?: number
     other_charges?: number
+    alumni_charges_this_month?: number
     collected?: number
+    active_collected?: number
+    alumni_collected?: number
     cash_collected?: number
     upi_collected?: number
     bank_collected?: number
     outstanding?: number
     active_outstanding?: number
     inactive_outstanding?: number
+    alumni_outstanding?: number
+    combined_outstanding?: number
     pending?: number
     overdue?: number
+    active_overdue?: number
+    alumni_overdue?: number
     total_due?: number
     credits?: number
     credit_balance?: number
     collection_rate?: number
     students_due?: number
+    active_students_due?: number
     inactive_students_due?: number
+    alumni_students_due?: number
+    alumni_total_count?: number
+}
+
+export type StudentCampusPeriod = {
+    id: string
+    student_id: string
+    started_on: string
+    ended_on: string | null
+    entry_type: "admission" | "readmission" | "backfill" | string
+    exit_status?: string | null
+    exit_reason?: string | null
+    skip_start_month_billing?: boolean
 }
 
 export type FinanceStudentBalance = {
@@ -52,6 +73,12 @@ export type FinanceStudentBalance = {
     phone?: string | null
     status?: string
     enrollment_status?: string
+    admission_date?: string | null
+    exit_date?: string | null
+    leaving_date?: string | null
+    exit_reason?: string | null
+    latest_campus_start?: string | null
+    latest_campus_end?: string | null
     total_due?: number
     outstanding?: number
     overdue?: number
@@ -69,6 +96,7 @@ export type StudentDirectoryEntry = {
     division?: string | null
     photo_url?: string | null
     enrollment_status?: string
+    exit_date?: string | null
     outstanding?: number
     credit_balance?: number
 }
@@ -289,6 +317,7 @@ export type BillingGridRow = {
     division?: string | null
     enrollment_status?: string | null
     cells: Record<string, BillingGridCell | undefined>
+    ineligible_months?: Record<string, string>
 }
 
 export type BillingGridResponse = {
@@ -305,6 +334,7 @@ export type FinanceReportResponse = {
             from_date: string
             to_date: string
             standard?: string | null
+            student_group?: string
         }
         totals: {
             collected_amount: number
@@ -343,6 +373,7 @@ export type FinanceReportResponse = {
             entry_type: string
             student_id: string
             student_name: string
+            enrollment_status?: string | null
             standard?: string | null
             reference?: string | null
             written_receipt_number?: string | null
@@ -378,6 +409,7 @@ export type StudentFinanceAccount = {
     payments: FinancePayment[]
     refunds?: FinanceCreditRefund[]
     active_fee_rule?: ActiveFeeRule | null
+    campus_periods?: StudentCampusPeriod[]
 }
 
 type MutationResponse = {
@@ -485,6 +517,9 @@ export type StudentMonthlyFeeQuote = {
     source_label: string
     fee_schedule_id: string | null
     fee_agreement_id: string | null
+    campus_eligible?: boolean
+    on_campus?: boolean
+    campus_reason?: string | null
     existing_obligation: {
         id: string
         amount: string | number
@@ -575,16 +610,17 @@ export const financeApi = {
         month: string
         search?: string
         status?: string
+        alumni_status?: string
         standard?: string
         limit?: number
     }) {
         return responseData(await api.get<FinanceWorkspaceResponse>("/finance/workspace", { params }))
     },
 
-    async getStudentDirectory(includeInactiveBalances = true) {
+    async getStudentDirectory(includeInactiveBalances = true, includeAllInactive = true) {
         return responseData(await api.get<{ success: boolean; data: StudentDirectoryEntry[]; error?: string }>(
             "/finance/student-directory",
-            { params: { include_inactive_balances: includeInactiveBalances } },
+            { params: { include_inactive_balances: includeInactiveBalances, include_all_inactive: includeAllInactive } },
         ))
     },
 
@@ -602,6 +638,7 @@ export const financeApi = {
         from_date?: string
         to_date?: string
         standard?: string
+        student_group?: "all" | "active" | "alumni"
         limit?: number
     }) {
         return responseData(await api.get<FinanceReportResponse>("/finance/reports", { params }))

@@ -1068,7 +1068,14 @@ function OpeningBalanceSection({ students, categories, onRefresh }: { students: 
                             label="Student"
                             placeholder="Choose student"
                             searchPlaceholder="Search by name or ID..."
-                            items={students.map(student => { const id = studentFinanceId(student); return { id, label: `${student.name} (${id})` } })}
+                            items={students.map(student => {
+                                const id = studentFinanceId(student)
+                                const isAlumni = Boolean(student.enrollment_status && student.enrollment_status !== "active")
+                                return {
+                                    id,
+                                    label: `${student.name} (${id}${isAlumni ? ` · Alumni · ${String(student.enrollment_status).replaceAll("_", " ")}` : student.standard ? ` · ${student.standard}` : ""})`,
+                                }
+                            })}
                             value={form.student_id}
                             onChange={v => updateForm({ student_id: v })}
                             inputClassName="flex h-10 w-full items-center justify-between rounded-md border border-slate-200 bg-white px-3 text-left text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100 dark:border-slate-700 dark:bg-slate-900 dark:text-white"

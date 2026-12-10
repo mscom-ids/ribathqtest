@@ -9,6 +9,13 @@ import { addReadmittedStudentToCurrentBilling } from '../modules/finance/finance
 import { FinanceError } from '../modules/finance/finance.types';
 import { notifyParentsFinanceBatch } from '../services/parent-push.service';
 import { disconnectAlumniAssignments } from '../services/student-exit.service';
+import {
+  listStudentCampusPeriods,
+  recordStudentAdmissionPeriod,
+  recordStudentAlumniExitPeriod,
+  recordStudentReadmissionPeriod,
+  syncInitialAdmissionPeriod,
+} from '../services/student-campus-periods.service';
 import { emitParentStudentUpdate } from '../services/parent-realtime.service';
 
 const MENTOR_ROLES = ['staff', 'usthad', 'mentor'];
@@ -587,7 +594,8 @@ export const getStudentById = async (req: Request, res: Response) => {
     }
 
     // Both queries are independent — fire in parallel (was sequential).
-    const [result, leaveRes] = await Promise.all([
+    const fetchCampusPeriods = !isController && light !== 'true';
+    const [result, leaveRes, campusPeriods] = await Promise.all([
       db.query(studentQuery, params),
       db.query(
         `SELECT sl.id
@@ -599,6 +607,7 @@ export const getStudentById = async (req: Request, res: Response) => {
          LIMIT 1`,
         [studentId]
       ),
+      fetchCampusPeriods ? listStudentCampusPeriods(db, studentId) : Promise.resolve([]),
     ]);
 
     if (result.rows.length === 0) {
@@ -622,7 +631,15 @@ export const getStudentById = async (req: Request, res: Response) => {
       });
     }
 
-    res.json({ success: true, student: { ...student, is_outside, academic_year_mode: academicContext.mode } });
+    res.json({
+      success: true,
+      student: {
+        ...student,
+        is_outside,
+        ...(fetchCampusPeriods ? { campus_periods: campusPeriods } : {}),
+        academic_year_mode: academicContext.mode,
+      },
+    });
   } catch (err) {
     console.error('Error fetching student:', err);
     res.status(500).json({ success: false, error: 'Failed to fetch student' });
@@ -696,6 +713,19 @@ export const createStudent = async (req: Request, res: Response) => {
     `;
 
     const result = await db.query(query, values);
+    const createdStudent = result.rows[0];
+    if (createdStudent && String(createdStudent.status || 'active') === 'active') {
+      const todayIso = new Intl.DateTimeFormat('en-CA', {
+        timeZone: process.env.INSTITUTION_TIMEZONE || 'Asia/Kolkata',
+      }).format(new Date());
+      await recordStudentAdmissionPeriod(db, {
+        studentId: String(createdStudent.adm_no),
+        startedOn: createdStudent.admission_date
+          ? String(createdStudent.admission_date).slice(0, 10)
+          : todayIso,
+        staffId: await getStaffId(req),
+      }).catch(() => {});
+    }
     
     invalidateCacheByPrefix('students:');
     invalidateCacheByPrefix('hifz:');
@@ -754,7 +784,10 @@ export const updateStudent = async (req: Request, res: Response) => {
       await client.query('BEGIN');
 
       const currentRes = await client.query(
-        `SELECT adm_no, status, hifz_mentor_id, exit_date::text AS exit_date FROM students WHERE adm_no = $1 FOR UPDATE`,
+        `SELECT adm_no, status, hifz_mentor_id, exit_date::text AS exit_date,
+                admission_date::text AS admission_date,
+                comprehensive_details->>'reason_for_leaving' AS reason_for_leaving
+         FROM students WHERE adm_no = $1 FOR UPDATE`,
         [studentId]
       );
       if (currentRes.rows.length === 0) {
@@ -774,6 +807,10 @@ export const updateStudent = async (req: Request, res: Response) => {
       const readmissionDate = beingReadmitted
         ? String(updateData.readmission_date || `${todayParts.year}-${todayParts.month}-${todayParts.day}`)
         : null;
+      const skipReadmissionMonthBilling = Boolean(
+        updateData.skip_readmission_month_billing ||
+        updateData.comprehensive_details?.skip_readmission_month_billing
+      );
       if (readmissionDate && (!/^\d{4}-\d{2}-\d{2}$/.test(readmissionDate)
           || Number.isNaN(Date.parse(`${readmissionDate}T00:00:00Z`))
           || new Date(`${readmissionDate}T00:00:00Z`).toISOString().slice(0, 10) !== readmissionDate
@@ -820,12 +857,15 @@ export const updateStudent = async (req: Request, res: Response) => {
         paramCount++;
       }
 
+      const todayIso = `${todayParts.year}-${todayParts.month}-${todayParts.day}`;
       if (syncExitDate) {
         setClauses.push(`exit_date = $${paramCount}::date`);
         values.push(incomingLeavingDate.slice(0, 10));
         paramCount++;
       } else if (becomingAlumni) {
-        setClauses.push(`exit_date = CURRENT_DATE`);
+        setClauses.push(`exit_date = $${paramCount}::date`);
+        values.push(todayIso);
+        paramCount++;
       }
       if (beingReadmitted) {
         setClauses.push(`exit_date = NULL`);
@@ -901,18 +941,44 @@ export const updateStudent = async (req: Request, res: Response) => {
         }
       }
 
+      const staffActorId = await getStaffId(req);
       if (isAlumniStatus(result.rows[0].status)) {
-        await disconnectAlumniAssignments(client, studentId,
-          syncExitDate ? incomingLeavingDate.slice(0, 10)
-            : (!becomingAlumni && currentRes.rows[0].exit_date)
-              || `${todayParts.year}-${todayParts.month}-${todayParts.day}`);
+        const effectiveExitDate = syncExitDate
+          ? incomingLeavingDate.slice(0, 10)
+          : (!becomingAlumni && currentRes.rows[0].exit_date) || todayIso;
+        await disconnectAlumniAssignments(client, studentId, effectiveExitDate);
+        if (becomingAlumni || syncExitDate) {
+          await recordStudentAlumniExitPeriod(client, {
+            studentId,
+            exitDate: effectiveExitDate,
+            exitStatus: result.rows[0].status,
+            exitReason: updateData.comprehensive_details?.reason_for_leaving || currentRes.rows[0].reason_for_leaving || null,
+            fallbackStartDate: currentRes.rows[0].admission_date || null,
+            staffId: staffActorId,
+          });
+        }
         result.rows[0].hifz_mentor_id = null;
         result.rows[0].school_mentor_id = null;
         result.rows[0].madrasa_mentor_id = null;
+      } else if (beingReadmitted) {
+        await recordStudentReadmissionPeriod(client, {
+          studentId,
+          readmissionDate: readmissionDate!,
+          skipStartMonthBilling: skipReadmissionMonthBilling,
+          staffId: staffActorId,
+        });
+      } else if (updateData.admission_date && /^\d{4}-\d{2}-\d{2}/.test(String(updateData.admission_date))) {
+        await syncInitialAdmissionPeriod(client, studentId, String(updateData.admission_date).slice(0, 10));
       }
 
       const readmissionBilling = beingReadmitted
-        ? await addReadmittedStudentToCurrentBilling(client, studentId, await getStaffId(req), readmissionDate!)
+        ? await addReadmittedStudentToCurrentBilling(
+            client,
+            studentId,
+            staffActorId,
+            readmissionDate!,
+            { skipReadmissionMonth: skipReadmissionMonthBilling },
+          )
         : null;
 
       await client.query('COMMIT');
