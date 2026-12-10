@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getAdminSummary } from '../controllers/admin_dashboard.controller';
+import { getAdminHifzStageStudents, getAdminSummary } from '../controllers/admin_dashboard.controller';
 import { getLeadershipStudentOverview } from '../controllers/leadership_student.controller';
 import { getStaffSummary } from '../controllers/staff_dashboard.controller';
 import { verifyToken, requireRole, verifyDelegation } from '../middleware/auth.middleware';
@@ -13,6 +13,9 @@ router.use(verifyDelegation);
 
 // GET /api/dashboard/admin
 router.get('/admin', requireRole(ADMIN_ROLES), getAdminSummary);
+
+// GET /api/dashboard/admin/hifz-stages
+router.get('/admin/hifz-stages', requireRole(ADMIN_ROLES), getAdminHifzStageStudents);
 
 // GET /api/dashboard/leadership/students/:studentId
 router.get('/leadership/students/:studentId', requireRole(ADMIN_ROLES), getLeadershipStudentOverview);

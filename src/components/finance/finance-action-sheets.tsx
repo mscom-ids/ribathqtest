@@ -961,9 +961,12 @@ export function CollectPaymentSheet({
     } | null>(null)
     const operationKey = useRef("")
     const prefilledObligation = useRef<string | null>(null)
+    const accountRequestId = useRef(0)
 
     function resetForNewPayment(nextStudent: string, keepAccount?: StudentFinanceAccount | null) {
+        accountRequestId.current += 1
         prefilledObligation.current = null
+        setAccountLoading(false)
         setStudentId(nextStudent)
         setAmount("")
         setPaymentDate(todayValue())
@@ -986,26 +989,39 @@ export function CollectPaymentSheet({
         wasOpenRef.current = open
     }, [open, initialStudentId, initialAccount])
 
+    const loadedStudentId = studentFinanceId(studentAccount?.student)
+
     useEffect(() => {
         if (!open || !studentId) {
+            accountRequestId.current += 1
             setStudentAccount(null)
+            setAccountLoading(false)
             return
         }
-        if (studentFinanceId(studentAccount?.student) === studentId) return
+        if (loadedStudentId === studentId) {
+            setAccountLoading(false)
+            return
+        }
         let active = true
+        const requestId = ++accountRequestId.current
         setAccountLoading(true)
         financeApi.getStudentAccount(studentId)
             .then(result => {
-                if (!active) return
+                if (!active || requestId !== accountRequestId.current) return
                 if (!result.success) throw new Error(result.error || "Could not load account")
                 setStudentAccount(result.account)
+                setAccountLoading(false)
             })
             .catch(error => {
-                if (active) toast.error(financeErrorMessage(error, "Could not load account"))
+                if (!active || requestId !== accountRequestId.current) return
+                toast.error(financeErrorMessage(error, "Could not load account"))
+                setAccountLoading(false)
             })
-            .finally(() => { if (active) setAccountLoading(false) })
+            .finally(() => {
+                if (active && requestId === accountRequestId.current) setAccountLoading(false)
+            })
         return () => { active = false }
-    }, [open, studentId, studentAccount])
+    }, [open, studentId, loadedStudentId])
 
     const availableCredit = summaryValue(studentAccount?.summary, "credit_balance", "credits")
     const openItems = useMemo(() => studentAccount?.open_items || [], [studentAccount?.open_items])

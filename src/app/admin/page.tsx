@@ -20,6 +20,7 @@ import {
 } from "recharts"
 import EventModal from "@/components/shared/EventModal"
 import { AdminDashboardLeaderboard } from "@/components/admin/AdminDashboardLeaderboard"
+import { HifzStageStudentsModal, type HifzProgressStage } from "@/components/admin/HifzStageStudentsModal"
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 function fmt(n: number) { return n.toLocaleString() }
@@ -203,6 +204,7 @@ export default function AdminDashboardPage() {
     const [timeframe, setTimeframe] = useState<'today' | 'week' | 'month'>('today')
     const [examPopupOpen, setExamPopupOpen] = useState(false)
     const [reportsPopupOpen, setReportsPopupOpen] = useState(false)
+    const [selectedHifzStage, setSelectedHifzStage] = useState<HifzProgressStage | null>(null)
     const [pendingDelegationsCount, setPendingDelegationsCount] = useState(0)
 
     const defaultEventState = {
@@ -691,41 +693,59 @@ export default function AdminDashboardPage() {
                                         <span className="text-[11px] font-extrabold text-slate-700 dark:text-slate-300">{completionPct}% Complete Rate</span>
                                     </div>
 
-                                    {/* 3 mini cards for Foundation, Advanced, Hafiz */}
+                                    {/* 3 clickable mini cards for Foundation, Advanced, Hafiz */}
                                     <div className="grid grid-cols-1 gap-2">
-                                        <div className="flex items-center justify-between rounded-lg bg-white px-3 py-2 border border-slate-200/60 shadow-xs dark:bg-slate-800 dark:border-slate-700">
+                                        <button
+                                            type="button"
+                                            onClick={() => setSelectedHifzStage("foundation")}
+                                            className="group flex w-full items-center justify-between rounded-lg bg-white px-3 py-2 text-left border border-slate-200/60 shadow-xs transition-all hover:border-blue-300 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-slate-800 dark:border-slate-700 dark:hover:border-blue-700"
+                                        >
                                             <div className="flex items-center gap-2">
                                                 <div className="h-2.5 w-2.5 rounded-full bg-blue-500" />
                                                 <div>
-                                                    <p className="text-[12px] font-bold text-slate-700 dark:text-slate-200">Foundation Stage</p>
+                                                    <p className="text-[12px] font-bold text-slate-700 group-hover:text-blue-600 dark:text-slate-200 dark:group-hover:text-blue-400">Foundation Stage</p>
                                                     <p className="text-[10px] text-slate-400">0 - 14 Juz</p>
                                                 </div>
                                             </div>
-                                            <div className="text-right">
-                                                <span className="text-[14px] font-black text-slate-800 dark:text-white">{loading ? "-" : foundationCount}</span>
-                                                <span className="text-[10px] text-slate-400 block font-semibold">
-                                                    {totalHifzStudents > 0 ? ((foundationCount / totalHifzStudents) * 100).toFixed(0) : 0}%
-                                                </span>
+                                            <div className="flex items-center gap-2">
+                                                <div className="text-right">
+                                                    <span className="text-[14px] font-black text-slate-800 dark:text-white">{loading ? "-" : foundationCount}</span>
+                                                    <span className="text-[10px] text-slate-400 block font-semibold">
+                                                        {totalHifzStudents > 0 ? ((foundationCount / totalHifzStudents) * 100).toFixed(0) : 0}%
+                                                    </span>
+                                                </div>
+                                                <ChevronRight className="h-3.5 w-3.5 text-slate-300 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-500" />
                                             </div>
-                                        </div>
+                                        </button>
 
-                                        <div className="flex items-center justify-between rounded-lg bg-white px-3 py-2 border border-slate-200/60 shadow-xs dark:bg-slate-800 dark:border-slate-700">
+                                        <button
+                                            type="button"
+                                            onClick={() => setSelectedHifzStage("advanced")}
+                                            className="group flex w-full items-center justify-between rounded-lg bg-white px-3 py-2 text-left border border-slate-200/60 shadow-xs transition-all hover:border-purple-300 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500 dark:bg-slate-800 dark:border-slate-700 dark:hover:border-purple-700"
+                                        >
                                             <div className="flex items-center gap-2">
                                                 <div className="h-2.5 w-2.5 rounded-full bg-purple-600" />
                                                 <div>
-                                                    <p className="text-[12px] font-bold text-slate-700 dark:text-slate-200">Advanced Stage</p>
+                                                    <p className="text-[12px] font-bold text-slate-700 group-hover:text-purple-600 dark:text-slate-200 dark:group-hover:text-purple-400">Advanced Stage</p>
                                                     <p className="text-[10px] text-slate-400">15 - 29 Juz</p>
                                                 </div>
                                             </div>
-                                            <div className="text-right">
-                                                <span className="text-[14px] font-black text-slate-800 dark:text-white">{loading ? "-" : advancedCount}</span>
-                                                <span className="text-[10px] text-slate-400 block font-semibold">
-                                                    {totalHifzStudents > 0 ? ((advancedCount / totalHifzStudents) * 100).toFixed(0) : 0}%
-                                                </span>
+                                            <div className="flex items-center gap-2">
+                                                <div className="text-right">
+                                                    <span className="text-[14px] font-black text-slate-800 dark:text-white">{loading ? "-" : advancedCount}</span>
+                                                    <span className="text-[10px] text-slate-400 block font-semibold">
+                                                        {totalHifzStudents > 0 ? ((advancedCount / totalHifzStudents) * 100).toFixed(0) : 0}%
+                                                    </span>
+                                                </div>
+                                                <ChevronRight className="h-3.5 w-3.5 text-slate-300 transition-transform group-hover:translate-x-0.5 group-hover:text-purple-500" />
                                             </div>
-                                        </div>
+                                        </button>
 
-                                        <div className="flex items-center justify-between rounded-lg bg-emerald-50/80 px-3 py-2 border border-emerald-200/70 shadow-xs dark:bg-emerald-950/30 dark:border-emerald-800/50">
+                                        <button
+                                            type="button"
+                                            onClick={() => setSelectedHifzStage("completed")}
+                                            className="group flex w-full items-center justify-between rounded-lg bg-emerald-50/80 px-3 py-2 text-left border border-emerald-200/70 shadow-xs transition-all hover:border-emerald-400 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:bg-emerald-950/30 dark:border-emerald-800/50 dark:hover:border-emerald-600"
+                                        >
                                             <div className="flex items-center gap-2">
                                                 <div className="h-2.5 w-2.5 rounded-full bg-emerald-600" />
                                                 <div>
@@ -735,13 +755,16 @@ export default function AdminDashboardPage() {
                                                     <p className="text-[10px] text-emerald-600 dark:text-emerald-400">30 Juz Complete</p>
                                                 </div>
                                             </div>
-                                            <div className="text-right">
-                                                <span className="text-[14px] font-black text-emerald-700 dark:text-emerald-300">{loading ? "-" : completedHifzStudents}</span>
-                                                <span className="text-[10px] text-emerald-600/80 dark:text-emerald-400 block font-semibold">
-                                                    {totalHifzStudents > 0 ? ((completedHifzStudents / totalHifzStudents) * 100).toFixed(0) : 0}%
-                                                </span>
+                                            <div className="flex items-center gap-2">
+                                                <div className="text-right">
+                                                    <span className="text-[14px] font-black text-emerald-700 dark:text-emerald-300">{loading ? "-" : completedHifzStudents}</span>
+                                                    <span className="text-[10px] text-emerald-600/80 dark:text-emerald-400 block font-semibold">
+                                                        {totalHifzStudents > 0 ? ((completedHifzStudents / totalHifzStudents) * 100).toFixed(0) : 0}%
+                                                    </span>
+                                                </div>
+                                                <ChevronRight className="h-3.5 w-3.5 text-emerald-500/70 transition-transform group-hover:translate-x-0.5 group-hover:text-emerald-600" />
                                             </div>
-                                        </div>
+                                        </button>
                                     </div>
                                 </div>
 
@@ -872,6 +895,16 @@ export default function AdminDashboardPage() {
                     </div>
                 </div>
             )}
+
+            <HifzStageStudentsModal
+                stage={selectedHifzStage}
+                onStageChange={setSelectedHifzStage}
+                stageCounts={{
+                    foundation: foundationCount,
+                    advanced: advancedCount,
+                    completed: completedHifzStudents,
+                }}
+            />
 
         </div>
     )
