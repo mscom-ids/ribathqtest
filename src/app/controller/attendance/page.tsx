@@ -35,17 +35,39 @@ type SchoolRoster = {
     mentor_name?: string | null
     student_count: number
 }
-type AttendanceGroupLink = { id: string; standard?: string }
+type AttendanceGroupLink = {
+    id: string
+    department?: string | null
+    standard?: string | null
+    division?: string | null
+    mentor_id?: string | null
+    mentor_name?: string | null
+    student_count?: number | null
+}
 type ScheduleItem = {
     id: string
+    name?: string | null
     class_type?: string | null
+    standards?: string[] | string | null
     day_of_week?: number | string | null
+    start_time?: string | null
+    end_time?: string | null
+    mentor_id?: string | null
+    mentor_name?: string | null
     effective_from?: string | null
     effective_until?: string | null
     attendance_groups?: AttendanceGroupLink[]
 }
 type AttendanceMarkRow = { schedule_id: string; date?: string | null }
-type CancellationRow = { schedule_id: string; date?: string | null; cancelled_standards?: string[] }
+type GroupMarkRow = { schedule_id: string; group_id: string; date?: string | null; marked_count?: number }
+type CancellationRow = {
+    schedule_id: string
+    date?: string | null
+    reason?: string | null
+    resolved_reason?: string | null
+    cancelled_standards?: string[] | string | null
+    cancelled_students?: string[] | string | null
+}
 type StudentApiRow = {
     adm_no: string
     name: string
@@ -64,6 +86,22 @@ type RosterStudent = {
     is_on_leave?: boolean
     is_locked_outside?: boolean
 }
+type ScheduledRosterSlot = {
+    key: string
+    schedule: ScheduleItem
+    roster: SchoolRoster
+    state: "completed" | "pending" | "upcoming" | "cancelled"
+    markedCount: number
+    cancelReason?: string | null
+}
+type ScheduledSessionBlock = {
+    schedule: ScheduleItem
+    slots: ScheduledRosterSlot[]
+    totalStudents: number
+    markedCount: number
+    activeCount: number
+    cancelledCount: number
+}
 
 function toLocalDateStr(d: Date) {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
@@ -78,7 +116,39 @@ function toAttendanceDateKey(value: unknown) {
 }
 
 function normalizeStd(s: string) {
-    return String(s || "").replace(/\s+Standard$/i, "").trim().toLowerCase()
+    const clean = String(s || "").trim()
+    if (clean === "Hifz Only") return "hifz"
+    if (clean === "+1 (Plus One)") return "plus one"
+    if (clean === "+2 (Plus Two)") return "plus two"
+    return clean.replace(/\s+Standard$/i, "").trim().toLowerCase()
+}
+
+function parseList(value: unknown): string[] {
+    if (Array.isArray(value)) return value.map(String)
+    if (typeof value === "string") {
+        try {
+            const parsed = JSON.parse(value || "[]")
+            return Array.isArray(parsed) ? parsed.map(String) : []
+        } catch {
+            return []
+        }
+    }
+    return []
+}
+
+function formatTime(value?: string | null) {
+    if (!value) return ""
+    const [h, m = "00"] = String(value).split(":")
+    const hourNum = Number.parseInt(h, 10)
+    if (!Number.isFinite(hourNum)) return String(value)
+    const ampm = hourNum >= 12 ? "PM" : "AM"
+    const displayHour = hourNum % 12 || 12
+    return `${String(displayHour).padStart(2, "0")}:${m} ${ampm}`
+}
+
+function standardSortOrder(std: string) {
+    const num = Number.parseInt(std, 10)
+    return Number.isFinite(num) ? num : 999
 }
 
 function readErrorMessage(err: unknown, fallback: string) {
@@ -87,7 +157,7 @@ function readErrorMessage(err: unknown, fallback: string) {
 }
 
 export default function ControllerAttendancePage() {
-    const [tab, setTab] = useState<"rosters" | "sessions">("rosters")
+    const [tab, setTab] = useState<"scheduled" | "overview">("scheduled")
     const [academicYears, setAcademicYears] = useState<AcademicYear[]>([])
     const [selectedYearId, setSelectedYearId] = useState("")
     const [viewDate, setViewDate] = useState<Date>(() => new Date())
@@ -95,14 +165,17 @@ export default function ControllerAttendancePage() {
     const [rosters, setRosters] = useState<SchoolRoster[]>([])
     const [schedules, setSchedules] = useState<ScheduleItem[]>([])
     const [marks, setMarks] = useState<AttendanceMarkRow[]>([])
+    const [groupMarks, setGroupMarks] = useState<GroupMarkRow[]>([])
     const [cancellations, setCancellations] = useState<CancellationRow[]>([])
     const [loading, setLoading] = useState(true)
-    const [openingGroupId, setOpeningGroupId] = useState<string | null>(null)
+    const [openingKey, setOpeningKey] = useState<string | null>(null)
     const [saving, setSaving] = useState(false)
+    const [selectedSessionFilter, setSelectedSessionFilter] = useState<string>("all")
 
     const [modalState, setModalState] = useState<{
         schedule: ScheduleItem
         roster: SchoolRoster
+        useGroupScope: boolean
         dateStr: string
         students: RosterStudent[]
     } | null>(null)
@@ -123,7 +196,7 @@ export default function ControllerAttendancePage() {
             .catch(err => console.error("Failed to load academic years", err))
     }, [])
 
-    const loadRosterOverview = useCallback(async () => {
+    const loadAttendanceData = useCallback(async () => {
         if (!selectedYearId) return
         setLoading(true)
         try {
@@ -138,72 +211,187 @@ export default function ControllerAttendancePage() {
             setRosters(schoolOnly)
             setSchedules((schedRes.data?.data || []) as ScheduleItem[])
             setMarks((dashRes.data?.marks || []) as AttendanceMarkRow[])
+            setGroupMarks((dashRes.data?.group_marks || []) as GroupMarkRow[])
             setCancellations((dashRes.data?.cancellations || []) as CancellationRow[])
         } catch (err) {
-            console.error("Failed to load school rosters", err)
+            console.error("Failed to load school attendance sessions", err)
         } finally {
             setLoading(false)
         }
     }, [selectedYearId, viewDateStr])
 
     useEffect(() => {
-        void loadRosterOverview()
-    }, [loadRosterOverview])
+        void loadAttendanceData()
+    }, [loadAttendanceData])
 
-    const rosterStatusMap = useMemo(() => {
+    useEffect(() => {
+        setSelectedSessionFilter("all")
+    }, [viewDateStr, selectedYearId])
+
+    const scheduledSessions = useMemo<ScheduledSessionBlock[]>(() => {
         const dow = viewDate.getDay()
-        const statusByGroupId = new Map<string, { state: "completed" | "cancelled" | "pending"; schedule: ScheduleItem | null }>()
+        const now = new Date()
+        const rosterById = new Map(rosters.map(r => [r.id, r]))
+        const rosterByStd = new Map<string, SchoolRoster[]>()
         for (const roster of rosters) {
-            const matchingSchedules = schedules.filter(sched => {
+            const key = normalizeStd(roster.standard)
+            rosterByStd.set(key, [...(rosterByStd.get(key) || []), roster])
+        }
+
+        const activeSchoolSchedules = schedules
+            .filter(sched => {
                 if (String(sched.class_type || "").toLowerCase() !== "school") return false
                 if (Number(sched.day_of_week) !== dow) return false
                 const effFrom = sched.effective_from ? toAttendanceDateKey(sched.effective_from) : ""
                 const effUntil = sched.effective_until ? toAttendanceDateKey(sched.effective_until) : null
                 if (effFrom && viewDateStr < effFrom) return false
                 if (effUntil && viewDateStr > effUntil) return false
-                const linkedGroups = Array.isArray(sched.attendance_groups) ? sched.attendance_groups : []
-                return linkedGroups.some(g => g.id === roster.id)
+                return true
             })
-            let state: "completed" | "cancelled" | "pending" = "pending"
-            for (const sched of matchingSchedules) {
-                const cancelled = cancellations.find(c => {
-                    if (c.schedule_id !== sched.id) return false
-                    return toAttendanceDateKey(c.date) === viewDateStr
+            .sort((a, b) =>
+                String(a.start_time || "").localeCompare(String(b.start_time || ""))
+                || String(a.name || "").localeCompare(String(b.name || "")),
+            )
+
+        const blocks: ScheduledSessionBlock[] = []
+
+        for (const sched of activeSchoolSchedules) {
+            const cancellation = cancellations.find(c =>
+                c.schedule_id === sched.id && toAttendanceDateKey(c.date) === viewDateStr,
+            )
+            const cancelledStds = parseList(cancellation?.cancelled_standards).map(normalizeStd).filter(Boolean)
+            const cancelledStudents = parseList(cancellation?.cancelled_students).filter(Boolean)
+            const isFullCancel = !!cancellation && cancelledStds.length === 0 && cancelledStudents.length === 0
+            const cancelReason = cancellation?.resolved_reason || cancellation?.reason || "Cancelled"
+            const sessionHasMark = marks.some(m => m.schedule_id === sched.id && toAttendanceDateKey(m.date) === viewDateStr)
+
+            const linked = Array.isArray(sched.attendance_groups) ? sched.attendance_groups : []
+            let resolvedRosters: Array<{ roster: SchoolRoster; isLinkedGroup: boolean }> = []
+
+            if (linked.length > 0) {
+                resolvedRosters = linked.map(link => {
+                    const matched = rosterById.get(link.id)
+                    return {
+                        roster: matched || {
+                            id: link.id,
+                            department: "school",
+                            standard: String(link.standard || ""),
+                            division: String(link.division || "__none"),
+                            mentor_id: link.mentor_id ?? sched.mentor_id,
+                            mentor_name: link.mentor_name ?? sched.mentor_name,
+                            student_count: Number(link.student_count || 0),
+                        },
+                        isLinkedGroup: true,
+                    }
                 })
-                const cancelledStds = Array.isArray(cancelled?.cancelled_standards) ? cancelled.cancelled_standards : []
-                if (cancelled && (cancelledStds.length === 0 || cancelledStds.some(s => normalizeStd(s) === normalizeStd(roster.standard)))) {
-                    state = "cancelled"
-                    continue
-                }
-                const marked = marks.some(m => {
-                    if (m.schedule_id !== sched.id) return false
-                    return toAttendanceDateKey(m.date) === viewDateStr
-                })
-                if (marked) {
-                    state = "completed"
-                    break
+            } else {
+                const stds = parseList(sched.standards).filter(Boolean)
+                for (const std of stds) {
+                    const matchedRosters = rosterByStd.get(normalizeStd(std)) || []
+                    if (matchedRosters.length > 0) {
+                        matchedRosters.forEach(r => resolvedRosters.push({ roster: r, isLinkedGroup: false }))
+                    } else {
+                        resolvedRosters.push({
+                            roster: {
+                                id: `${sched.id}:${std}`,
+                                department: "school",
+                                standard: std,
+                                division: "__none",
+                                mentor_id: sched.mentor_id,
+                                mentor_name: sched.mentor_name,
+                                student_count: 0,
+                            },
+                            isLinkedGroup: false,
+                        })
+                    }
                 }
             }
-            statusByGroupId.set(roster.id, { state, schedule: matchingSchedules[0] || null })
-        }
-        return statusByGroupId
-    }, [rosters, schedules, marks, cancellations, viewDate, viewDateStr])
 
-    async function openRosterModal(roster: SchoolRoster) {
-        if (!selectedYearId) return
-        setOpeningGroupId(roster.id)
-        try {
-            const sessionRes = await api.post("/attendance/school-roster-session", {
-                group_id: roster.id,
-                date: viewDateStr,
-                academic_year_id: selectedYearId,
+            resolvedRosters.sort((a, b) =>
+                standardSortOrder(a.roster.standard) - standardSortOrder(b.roster.standard)
+                || a.roster.standard.localeCompare(b.roster.standard)
+                || a.roster.division.localeCompare(b.roster.division),
+            )
+
+            const slots: ScheduledRosterSlot[] = resolvedRosters.map(({ roster, isLinkedGroup }) => {
+                const slotCancelled = isFullCancel || (
+                    cancelledStds.length > 0 && cancelledStds.includes(normalizeStd(roster.standard))
+                )
+
+                const gmRow = isLinkedGroup
+                    ? groupMarks.find(gm =>
+                        gm.schedule_id === sched.id
+                        && gm.group_id === roster.id
+                        && toAttendanceDateKey(gm.date) === viewDateStr,
+                    )
+                    : undefined
+                const groupMarkedCount = Number(gmRow?.marked_count || 0)
+                const isSlotMarked = isLinkedGroup && resolvedRosters.length > 1
+                    ? groupMarkedCount > 0
+                    : groupMarkedCount > 0 || sessionHasMark
+
+                let state: ScheduledRosterSlot["state"] = "pending"
+                if (slotCancelled) {
+                    state = "cancelled"
+                } else if (isSlotMarked) {
+                    state = "completed"
+                } else if (isToday && sched.start_time) {
+                    const startDt = new Date(`${viewDateStr}T${String(sched.start_time).slice(0, 8)}`)
+                    if (!Number.isNaN(startDt.getTime()) && now < startDt) {
+                        state = "upcoming"
+                    }
+                }
+
+                return {
+                    key: `${sched.id}:${roster.id}`,
+                    schedule: sched,
+                    roster,
+                    state,
+                    markedCount: groupMarkedCount,
+                    cancelReason: slotCancelled ? cancelReason : null,
+                }
             })
-            const schedule = sessionRes.data?.schedule as ScheduleItem | undefined
-            if (!schedule?.id) throw new Error("Unable to initialize School roster session.")
 
-            const mentorQuery = roster.mentor_id ? `&mentor_id=${roster.mentor_id}` : ""
+            const activeSlots = slots.filter(s => s.state !== "cancelled")
+            blocks.push({
+                schedule: sched,
+                slots,
+                totalStudents: slots.reduce((sum, s) => sum + Number(s.roster.student_count || 0), 0),
+                markedCount: activeSlots.filter(s => s.state === "completed").length,
+                activeCount: activeSlots.length,
+                cancelledCount: slots.filter(s => s.state === "cancelled").length,
+            })
+        }
+
+        return blocks
+    }, [rosters, schedules, marks, groupMarks, cancellations, viewDate, viewDateStr, isToday])
+
+    const allSlots = useMemo(
+        () => scheduledSessions.flatMap(block => block.slots),
+        [scheduledSessions],
+    )
+    const visibleSessions = useMemo(
+        () => selectedSessionFilter === "all"
+            ? scheduledSessions
+            : scheduledSessions.filter(block => block.schedule.id === selectedSessionFilter),
+        [scheduledSessions, selectedSessionFilter],
+    )
+
+    const markedSlotsTotal = allSlots.filter(s => s.state === "completed").length
+    const pendingSlotsTotal = allSlots.filter(s => s.state === "pending" || s.state === "upcoming").length
+    const cancelledSlotsTotal = allSlots.filter(s => s.state === "cancelled").length
+
+    async function openSessionRosterModal(slot: ScheduledRosterSlot) {
+        if (!selectedYearId) return
+        const { schedule, roster } = slot
+        const hasLinkedGroups = Array.isArray(schedule.attendance_groups) && schedule.attendance_groups.length > 0
+        setOpeningKey(slot.key)
+        try {
+            const mentorId = roster.mentor_id || schedule.mentor_id
+            const mentorQuery = mentorId ? `&mentor_id=${mentorId}` : ""
+            const groupQuery = hasLinkedGroups ? `&group_id=${roster.id}` : ""
             const studRes = await api.get(
-                `/attendance/students?schedule_id=${schedule.id}&group_id=${roster.id}&date=${viewDateStr}${mentorQuery}&academic_year_id=${selectedYearId}`,
+                `/attendance/students?schedule_id=${schedule.id}${groupQuery}&date=${viewDateStr}${mentorQuery}&academic_year_id=${selectedYearId}`,
             )
             const savedMarks = new Map<string, string>(
                 ((studRes.data?.marks || []) as StudentSavedMarkRow[]).map(m => [m.student_id, String(m.status || "").toLowerCase()]),
@@ -223,11 +411,17 @@ export default function ControllerAttendancePage() {
                     is_locked_outside: locked !== null,
                 }
             })
-            setModalState({ schedule, roster, dateStr: viewDateStr, students: rosterStudents })
+            setModalState({
+                schedule,
+                roster,
+                useGroupScope: hasLinkedGroups,
+                dateStr: viewDateStr,
+                students: rosterStudents,
+            })
         } catch (err: unknown) {
-            alert(readErrorMessage(err, "Could not open School roster attendance."))
+            alert(readErrorMessage(err, "Could not open School session attendance."))
         } finally {
-            setOpeningGroupId(null)
+            setOpeningKey(null)
         }
     }
 
@@ -257,6 +451,7 @@ export default function ControllerAttendancePage() {
                 schedule_id: string
                 date: string
                 student_marks: Array<{ student_id: string; status: string }>
+                group_id?: string
                 on_behalf_of?: string
             } = {
                 schedule_id: modalState.schedule.id,
@@ -266,21 +461,20 @@ export default function ControllerAttendancePage() {
                     status: s.is_on_leave ? "Leave" : s.is_locked_outside ? "Outside" : s.status,
                 })),
             }
-            if (modalState.roster.mentor_id) {
-                payload.on_behalf_of = modalState.roster.mentor_id
+            if (modalState.useGroupScope) {
+                payload.group_id = modalState.roster.id
+            }
+            const mentorId = modalState.roster.mentor_id || modalState.schedule.mentor_id
+            if (mentorId) {
+                payload.on_behalf_of = mentorId
             }
             const res = await api.post("/attendance/mark", payload)
             if (res.data?.success) {
-                const savedScheduleId = modalState.schedule.id
-                const savedDate = modalState.dateStr
-                setMarks(current => [
-                    ...current.filter(mark => !(mark.schedule_id === savedScheduleId && toAttendanceDateKey(mark.date) === savedDate)),
-                    { schedule_id: savedScheduleId, date: savedDate },
-                ])
                 invalidateCache("/attendance/dashboard")
                 invalidateCache("/attendance/schedules-for-date")
+                invalidateCache("/attendance/daily-stats")
                 setModalState(null)
-                await loadRosterOverview()
+                await loadAttendanceData()
             }
         } catch (err: unknown) {
             alert(readErrorMessage(err, "Failed to save School attendance."))
@@ -304,7 +498,7 @@ export default function ControllerAttendancePage() {
                     <p className="text-xs font-bold uppercase tracking-wider text-emerald-600">School department attendance</p>
                     <h1 className="mt-0.5 text-2xl font-extrabold text-slate-900 dark:text-white">School Attendance</h1>
                     <p className="mt-1 text-sm text-slate-500">
-                        Mark attendance directly for School division rosters set up in Roster Setup, or review scheduled School timetable sessions.
+                        Mark attendance by scheduled School session and roster from Weekly Timetable, or review and cancel sessions.
                     </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2.5">
@@ -323,7 +517,7 @@ export default function ControllerAttendancePage() {
                     <Button asChild variant="outline">
                         <Link href="/controller/rosters">
                             <Settings2 className="mr-2 h-4 w-4" />
-                            Manage School Rosters
+                            Manage Rosters &amp; Timetable
                         </Link>
                     </Button>
                 </div>
@@ -332,36 +526,37 @@ export default function ControllerAttendancePage() {
             <div className="inline-flex rounded-xl bg-slate-200/70 p-1 dark:bg-slate-800">
                 <button
                     type="button"
-                    onClick={() => setTab("rosters")}
+                    onClick={() => setTab("scheduled")}
                     className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-bold transition ${
-                        tab === "rosters" ? "bg-white text-emerald-700 shadow-sm dark:bg-slate-900 dark:text-emerald-400" : "text-slate-600 dark:text-slate-300"
+                        tab === "scheduled" ? "bg-white text-emerald-700 shadow-sm dark:bg-slate-900 dark:text-emerald-400" : "text-slate-600 dark:text-slate-300"
                     }`}
                 >
                     <Layers3 className="h-4 w-4" />
-                    Mark by School Roster
+                    Scheduled Sessions
                     <span className="rounded-md bg-emerald-50 px-1.5 py-0.5 text-xs text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
-                        {rosters.length}
+                        {allSlots.length}
                     </span>
                 </button>
                 <button
                     type="button"
-                    onClick={() => setTab("sessions")}
+                    onClick={() => setTab("overview")}
                     className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-bold transition ${
-                        tab === "sessions" ? "bg-white text-blue-700 shadow-sm dark:bg-slate-900 dark:text-blue-400" : "text-slate-600 dark:text-slate-300"
+                        tab === "overview" ? "bg-white text-blue-700 shadow-sm dark:bg-slate-900 dark:text-blue-400" : "text-slate-600 dark:text-slate-300"
                     }`}
                 >
                     <Calendar className="h-4 w-4" />
-                    Timetable Sessions
+                    Session Overview &amp; Cancellations
                 </button>
             </div>
 
-            {tab === "rosters" ? (
+            {tab === "scheduled" ? (
                 <div className="space-y-5">
                     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
                         <div>
                             <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Attendance Date (past 30 days)</p>
                             <p className="mt-0.5 text-base font-bold text-slate-800 dark:text-white">
-                                {isToday ? "Today" : viewDate.toLocaleDateString("en-GB", { weekday: "long", day: "2-digit", month: "short", year: "numeric" })}
+                                {isToday ? "Today · " : ""}
+                                {viewDate.toLocaleDateString("en-GB", { weekday: "long", day: "2-digit", month: "short", year: "numeric" })}
                             </p>
                         </div>
                         <div className="flex items-center gap-2">
@@ -403,91 +598,219 @@ export default function ControllerAttendancePage() {
                         </div>
                     </div>
 
+                    {!loading && scheduledSessions.length > 0 && (
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="flex flex-wrap gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setSelectedSessionFilter("all")}
+                                    className={`rounded-full border px-3.5 py-1.5 text-xs font-bold transition ${
+                                        selectedSessionFilter === "all"
+                                            ? "border-emerald-600 bg-emerald-600 text-white"
+                                            : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                                    }`}
+                                >
+                                    All Sessions ({allSlots.length})
+                                </button>
+                                {scheduledSessions.map(block => (
+                                    <button
+                                        key={block.schedule.id}
+                                        type="button"
+                                        onClick={() => setSelectedSessionFilter(block.schedule.id)}
+                                        className={`rounded-full border px-3.5 py-1.5 text-xs font-bold transition ${
+                                            selectedSessionFilter === block.schedule.id
+                                                ? "border-blue-600 bg-blue-600 text-white"
+                                                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                                        }`}
+                                    >
+                                        {block.schedule.name || "School Session"} ({block.slots.length})
+                                    </button>
+                                ))}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-3 text-xs font-bold">
+                                <span className="text-emerald-600">{markedSlotsTotal} marked</span>
+                                <span className="text-amber-600">{pendingSlotsTotal} pending</span>
+                                {cancelledSlotsTotal > 0 && <span className="text-rose-600">{cancelledSlotsTotal} cancelled</span>}
+                            </div>
+                        </div>
+                    )}
+
                     {loading ? (
                         <div className="flex justify-center py-20"><Loader2 className="h-6 w-6 animate-spin text-emerald-600" /></div>
-                    ) : rosters.length === 0 ? (
-                        <div className="rounded-xl border border-dashed bg-white px-6 py-16 text-center dark:bg-slate-900">
-                            <Layers3 className="mx-auto h-10 w-10 text-slate-300" />
-                            <h2 className="mt-3 text-base font-bold text-slate-800 dark:text-white">No School rosters configured</h2>
+                    ) : scheduledSessions.length === 0 ? (
+                        <div className="rounded-xl border border-dashed border-slate-200 bg-white px-6 py-16 text-center dark:border-slate-800 dark:bg-slate-900">
+                            <Calendar className="mx-auto h-10 w-10 text-slate-300" />
+                            <h2 className="mt-3 text-base font-bold text-slate-800 dark:text-white">
+                                No School timetable sessions scheduled for {viewDate.toLocaleDateString("en-GB", { weekday: "long", day: "2-digit", month: "short" })}
+                            </h2>
                             <p className="mt-1 text-sm text-slate-500">
-                                Create School division rosters in Roster Setup first so students appear here for attendance.
+                                School attendance follows the Weekly Classes schedule. Add classes to this weekday in Weekly Timetable if classes run on this day.
                             </p>
                             <Button asChild className="mt-5 bg-emerald-600 hover:bg-emerald-700">
-                                <Link href="/controller/rosters">Go to School Roster Setup</Link>
+                                <Link href="/controller/rosters">Go to Rosters &amp; Weekly Timetable</Link>
                             </Button>
                         </div>
                     ) : (
-                        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                            {rosters.map(roster => {
-                                const info = rosterStatusMap.get(roster.id) || { state: "pending", schedule: null }
-                                const divLabel = roster.division === "__none" ? "No division" : `Division ${roster.division}`
-                                const isCompleted = info.state === "completed"
-                                const isCancelled = info.state === "cancelled"
+                        <div className="space-y-6">
+                            {visibleSessions.map(block => {
+                                const sched = block.schedule
+                                const timeRange = `${formatTime(sched.start_time)} – ${formatTime(sched.end_time)}`
                                 return (
-                                    <article
-                                        key={roster.id}
-                                        className={`flex flex-col justify-between rounded-xl border bg-white p-5 shadow-sm transition dark:bg-slate-900 ${
-                                            isCompleted
-                                                ? "border-emerald-200/80"
-                                                : isCancelled
-                                                ? "border-rose-200/80"
-                                                : "border-slate-200/80 hover:border-blue-200"
-                                        }`}
+                                    <section
+                                        key={sched.id}
+                                        className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900"
                                     >
-                                        <div>
-                                            <div className="flex items-start justify-between gap-2">
-                                                <div>
-                                                    <p className="text-xs font-bold uppercase tracking-wider text-blue-600">School Roster</p>
-                                                    <h3 className="mt-0.5 text-lg font-extrabold text-slate-900 dark:text-white">
-                                                        {roster.standard} · {divLabel}
-                                                    </h3>
+                                        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/80 px-5 py-4 dark:border-slate-800 dark:bg-slate-800/40">
+                                            <div>
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    <span className="rounded-full bg-blue-600 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">
+                                                        Session
+                                                    </span>
+                                                    <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                                                        {sched.name || "School Session"}
+                                                    </h2>
+                                                    <span className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-bold text-blue-700 dark:border-blue-900/50 dark:bg-blue-950/30 dark:text-blue-300">
+                                                        <Clock className="h-3 w-3" />
+                                                        {timeRange}
+                                                    </span>
                                                 </div>
+                                                <p className="mt-1 text-xs font-medium text-slate-500">
+                                                    Mentor: <span className="font-semibold text-slate-700 dark:text-slate-300">{sched.mentor_name || "Assigned mentor"}</span>
+                                                    {" · "}
+                                                    {block.slots.length} roster{block.slots.length === 1 ? "" : "s"}
+                                                    {" · "}
+                                                    {block.totalStudents} student{block.totalStudents === 1 ? "" : "s"}
+                                                </p>
+                                            </div>
+                                            <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
                                                 <Badge
                                                     className={
-                                                        isCompleted
+                                                        block.activeCount > 0 && block.markedCount === block.activeCount
                                                             ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-100"
-                                                            : isCancelled
+                                                            : block.activeCount === 0 && block.cancelledCount > 0
                                                             ? "bg-rose-100 text-rose-700 hover:bg-rose-100"
-                                                            : "bg-amber-100 text-amber-700 hover:bg-amber-100"
+                                                            : "bg-slate-100 text-slate-700 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-200"
                                                     }
                                                 >
-                                                    {isCompleted ? "Marked" : isCancelled ? "Cancelled" : "Pending"}
+                                                    {block.activeCount === 0 && block.cancelledCount > 0
+                                                        ? "Cancelled"
+                                                        : `${block.markedCount} / ${block.activeCount} active rosters marked`}
                                                 </Badge>
-                                            </div>
-                                            <div className="mt-3 space-y-1.5 text-xs font-medium text-slate-500">
-                                                <p className="flex items-center gap-1.5">
-                                                    <Users className="h-3.5 w-3.5 text-slate-400" />
-                                                    {roster.student_count} student{roster.student_count === 1 ? "" : "s"} in roster
-                                                </p>
-                                                <p className="truncate">
-                                                    Mentor: <span className="font-semibold text-slate-700 dark:text-slate-300">{roster.mentor_name || "Unassigned"}</span>
-                                                </p>
+                                                {block.cancelledCount > 0 && block.activeCount > 0 && (
+                                                    <Badge className="bg-rose-100 text-rose-700 hover:bg-rose-100">
+                                                        {block.cancelledCount} cancelled
+                                                    </Badge>
+                                                )}
                                             </div>
                                         </div>
 
-                                        <Button
-                                            className={`mt-5 w-full font-bold ${
-                                                isCompleted
-                                                    ? "bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900"
-                                                    : "bg-emerald-600 hover:bg-emerald-700"
-                                            }`}
-                                            disabled={openingGroupId === roster.id || roster.student_count === 0}
-                                            onClick={() => void openRosterModal(roster)}
-                                        >
-                                            {openingGroupId === roster.id ? (
-                                                <>
-                                                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                                    Opening roster...
-                                                </>
-                                            ) : roster.student_count === 0 ? (
-                                                "Assign students in Roster Setup"
-                                            ) : isCompleted ? (
-                                                "Edit Saved Attendance"
-                                            ) : (
-                                                "Mark Attendance"
-                                            )}
-                                        </Button>
-                                    </article>
+                                        <div className="grid gap-4 p-5 md:grid-cols-2 xl:grid-cols-3">
+                                            {block.slots.map(slot => {
+                                                const { roster, state, markedCount, cancelReason } = slot
+                                                const divLabel = roster.division === "__none" ? "No division" : `Division ${roster.division}`
+                                                const isCompleted = state === "completed"
+                                                const isCancelled = state === "cancelled"
+                                                const isUpcoming = state === "upcoming"
+                                                const hasLinkedGroups = Array.isArray(sched.attendance_groups) && sched.attendance_groups.length > 0
+                                                return (
+                                                    <article
+                                                        key={slot.key}
+                                                        className={`flex flex-col justify-between rounded-xl border p-4 shadow-xs transition dark:bg-slate-900 ${
+                                                            isCompleted
+                                                                ? "border-emerald-200/90 bg-emerald-50/20"
+                                                                : isCancelled
+                                                                ? "border-rose-200/90 bg-rose-50/30"
+                                                                : "border-slate-200/90 bg-white hover:border-blue-200"
+                                                        }`}
+                                                    >
+                                                        <div>
+                                                            <div className="flex items-start justify-between gap-2">
+                                                                <div className="min-w-0">
+                                                                    <p className="text-[11px] font-bold uppercase tracking-wider text-blue-600">
+                                                                        {sched.name || "School Session"} · {timeRange}
+                                                                    </p>
+                                                                    <h3 className="mt-1 text-lg font-extrabold text-slate-900 dark:text-white">
+                                                                        {roster.standard} · {divLabel}
+                                                                    </h3>
+                                                                </div>
+                                                                <Badge
+                                                                    className={
+                                                                        isCompleted
+                                                                            ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-100"
+                                                                            : isCancelled
+                                                                            ? "bg-rose-100 text-rose-700 hover:bg-rose-100"
+                                                                            : isUpcoming
+                                                                            ? "bg-blue-100 text-blue-700 hover:bg-blue-100"
+                                                                            : "bg-amber-100 text-amber-700 hover:bg-amber-100"
+                                                                    }
+                                                                >
+                                                                    {isCompleted
+                                                                        ? "Marked"
+                                                                        : isCancelled
+                                                                        ? "Cancelled"
+                                                                        : isUpcoming
+                                                                        ? "Upcoming"
+                                                                        : "Pending"}
+                                                                </Badge>
+                                                            </div>
+                                                            <div className="mt-3 space-y-1 text-xs font-medium text-slate-500">
+                                                                <p className="flex items-center gap-1.5">
+                                                                    <Users className="h-3.5 w-3.5 text-slate-400" />
+                                                                    {isCompleted && markedCount > 0
+                                                                        ? `${markedCount}/${roster.student_count || markedCount} students marked`
+                                                                        : `${roster.student_count} student${roster.student_count === 1 ? "" : "s"} in roster`}
+                                                                </p>
+                                                                <p className="truncate">
+                                                                    Mentor: <span className="font-semibold text-slate-700 dark:text-slate-300">{roster.mentor_name || sched.mentor_name || "Unassigned"}</span>
+                                                                </p>
+                                                                {isCancelled && cancelReason && (
+                                                                    <p className="mt-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-600 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300">
+                                                                        {cancelReason}
+                                                                    </p>
+                                                                )}
+                                                            </div>
+                                                        </div>
+
+                                                        <Button
+                                                            className={`mt-4 w-full font-bold ${
+                                                                isCancelled
+                                                                    ? "bg-rose-100 text-rose-700 hover:bg-rose-100 dark:bg-rose-950/40 dark:text-rose-300"
+                                                                    : isUpcoming
+                                                                    ? "bg-slate-100 text-slate-600 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300"
+                                                                    : isCompleted
+                                                                    ? "bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900"
+                                                                    : "bg-emerald-600 hover:bg-emerald-700"
+                                                            }`}
+                                                            disabled={
+                                                                openingKey === slot.key
+                                                                || isCancelled
+                                                                || isUpcoming
+                                                                || (hasLinkedGroups && roster.student_count === 0)
+                                                            }
+                                                            onClick={() => void openSessionRosterModal(slot)}
+                                                        >
+                                                            {openingKey === slot.key ? (
+                                                                <>
+                                                                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                                                                    Opening roster...
+                                                                </>
+                                                            ) : isCancelled ? (
+                                                                "Cancelled for this class"
+                                                            ) : isUpcoming ? (
+                                                                `Starts at ${formatTime(sched.start_time)}`
+                                                            ) : hasLinkedGroups && roster.student_count === 0 ? (
+                                                                "No students assigned"
+                                                            ) : isCompleted ? (
+                                                                "Edit Saved Attendance"
+                                                            ) : (
+                                                                "Mark Attendance"
+                                                            )}
+                                                        </Button>
+                                                    </article>
+                                                )
+                                            })}
+                                        </div>
+                                    </section>
                                 )
                             })}
                         </div>
@@ -514,13 +837,18 @@ export default function ControllerAttendancePage() {
                             >
                                 <X className="h-5 w-5" />
                             </button>
-                            <h2 className="pr-8 text-lg font-extrabold text-slate-900 dark:text-white">
+                            <p className="text-xs font-bold uppercase tracking-wider text-blue-600">
+                                {modalState.schedule.name || "School Session"} · {formatTime(modalState.schedule.start_time)} – {formatTime(modalState.schedule.end_time)}
+                            </p>
+                            <h2 className="mt-0.5 pr-8 text-lg font-extrabold text-slate-900 dark:text-white">
                                 Mark School Attendance — {modalState.roster.standard}{" "}
                                 {modalState.roster.division === "__none" ? "" : `(${modalState.roster.division})`}
                             </h2>
                             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500">
                                 <span>Date: <strong className="text-emerald-700">{modalState.dateStr}</strong></span>
-                                {modalState.roster.mentor_name && <span>· Mentor: {modalState.roster.mentor_name}</span>}
+                                {(modalState.roster.mentor_name || modalState.schedule.mentor_name) && (
+                                    <span>· Mentor: {modalState.roster.mentor_name || modalState.schedule.mentor_name}</span>
+                                )}
                                 <span>· {modalState.students.length} students</span>
                             </div>
                         </div>

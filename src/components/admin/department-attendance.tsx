@@ -180,16 +180,33 @@ export function DepartmentAttendance({ department }: { department: "hifz" | "sch
     }
 
     const parseScheduleStandards = (sched: any): string[] => {
-        if (Array.isArray(sched?.standards)) return sched.standards.map(String)
-        if (typeof sched?.standards === 'string') {
-            try {
-                const parsed = JSON.parse(sched.standards || '[]')
-                return Array.isArray(parsed) ? parsed.map(String) : []
-            } catch {
-                return []
-            }
+        const fromGroups = Array.isArray(sched?.attendance_groups)
+            ? sched.attendance_groups.map((g: any) => String(g?.standard || '').trim()).filter(Boolean)
+            : []
+        const raw = Array.isArray(sched?.standards)
+            ? sched.standards.map(String)
+            : typeof sched?.standards === 'string'
+                ? (() => {
+                    try {
+                        const parsed = JSON.parse(sched.standards || '[]')
+                        return Array.isArray(parsed) ? parsed.map(String) : []
+                    } catch {
+                        return []
+                    }
+                })()
+                : []
+        const merged = fromGroups.length > 0 ? [...fromGroups, ...raw] : raw
+        const seen = new Set<string>()
+        const unique: string[] = []
+        for (const item of merged) {
+            const clean = String(item || '').trim()
+            if (!clean) continue
+            const key = normalizeStandardLabel(clean)
+            if (seen.has(key)) continue
+            seen.add(key)
+            unique.push(clean)
         }
-        return []
+        return unique
     }
 
     const getCancelledStandards = (cancellation: any) => {
@@ -247,11 +264,31 @@ export function DepartmentAttendance({ department }: { department: "hifz" | "sch
             return toAttendanceDateKey(m.date) === viewDateStr
         }) || [];
 
+        const linkedGroups = (Array.isArray(sched?.attendance_groups) ? sched.attendance_groups : []) as Array<{ id?: string; standard?: string }>;
+        const activeLinkedGroups = linkedGroups.filter(
+            group => !cancelledStandards.includes(normalizeStandardLabel(String(group?.standard || ''))),
+        );
+        const rawGroupMarks = (dashboardData.group_marks || []) as Array<{ schedule_id?: string; group_id?: string; date?: string; marked_count?: number }>;
+        const markedGroupIds = new Set(
+            rawGroupMarks
+                .filter(gm => gm.schedule_id === sched.id && toAttendanceDateKey(gm.date) === viewDateStr && Number(gm.marked_count || 0) > 0)
+                .map(gm => String(gm.group_id)),
+        );
+        const markedActiveGroupsCount = activeLinkedGroups.filter((g: any) => markedGroupIds.has(String(g.id))).length;
+        const partialGroupProgress =
+            linkedGroups.length > 1 && activeLinkedGroups.length > 1 && markedActiveGroupsCount > 0 && markedActiveGroupsCount < activeLinkedGroups.length
+                ? `${markedActiveGroupsCount}/${activeLinkedGroups.length} rosters marked`
+                : null;
+
         // If viewing a specific mentor
         if (selectedMentorId !== 'all') {
             const marked = marksForSched.find((m: any) => m.marked_by === selectedMentorId);
-            if (marked) return { state: 'completed' as const, markedBy: [selectedMentorId], partialCancellation: cancelled };
-        } 
+            if (marked) {
+                return partialGroupProgress
+                    ? { state: 'partial' as const, markedBy: [selectedMentorId], partialCancellation: cancelled, partialGroupProgress }
+                    : { state: 'completed' as const, markedBy: [selectedMentorId], partialCancellation: cancelled };
+            }
+        }
         // If viewing all mentors
         else {
             const expectedRaw = sched.expected_mentors || [];
@@ -263,20 +300,25 @@ export function DepartmentAttendance({ department }: { department: "hifz" | "sch
                 })
                 : expectedRaw;
             const markedByIds = marksForSched.map((m: any) => m.marked_by);
-            
+
             if (expected.length > 0) {
                 const markedExpected = expected.filter((em: any) => markedByIds.includes(em.id));
                 const pendingExpected = expected.filter((em: any) => !markedByIds.includes(em.id));
                 const unexpectedMarks = marksForSched.filter((m: any) => !expected.find((em: any) => em.id === m.marked_by));
                 allMentorTracking = { markedBy: markedByIds, expected, markedExpected, pendingExpected, unexpectedMarks }
-                
+
+                if (partialGroupProgress) {
+                    return { state: 'partial' as const, markedBy: markedByIds, expected, markedExpected, pendingExpected, partialCancellation: cancelled, partialGroupProgress };
+                }
                 if (markedExpected.length === expected.length || unexpectedMarks.length > 0) {
                     return { state: 'completed' as const, markedBy: markedByIds, expected, markedExpected, pendingExpected, unexpectedMarks, partialCancellation: cancelled };
                 } else if (markedExpected.length > 0) {
                     return { state: 'partial' as const, markedBy: markedByIds, expected, markedExpected, pendingExpected, partialCancellation: cancelled };
                 }
             } else if (marksForSched.length > 0) {
-                return { state: 'completed' as const, markedBy: markedByIds, partialCancellation: cancelled };
+                return partialGroupProgress
+                    ? { state: 'partial' as const, markedBy: markedByIds, partialCancellation: cancelled, partialGroupProgress }
+                    : { state: 'completed' as const, markedBy: markedByIds, partialCancellation: cancelled };
             }
         }
 
@@ -748,13 +790,25 @@ export function DepartmentAttendance({ department }: { department: "hifz" | "sch
                             )
                         }}
                         renderScheduleDetails={(_schedule, slotStatus) => {
-                            const cancellation = (slotStatus as any).cancellation || (slotStatus as any).partialCancellation
-                            if (!cancellation) return null
+                            const statusObj = slotStatus as { cancellation?: Record<string, unknown>; partialCancellation?: Record<string, unknown>; partialGroupProgress?: string }
+                            const cancellation = statusObj.cancellation || statusObj.partialCancellation
+                            const partialProgress = statusObj.partialGroupProgress
+                            if (!cancellation && !partialProgress) return null
+                            const reasonLabel = String(cancellation?.resolved_reason || cancellation?.reason || '')
                             return (
-                                <div className="rounded border border-rose-200 bg-rose-50/80 px-2 py-1.5 text-[10px] text-rose-600 dark:border-rose-900/50 dark:bg-rose-950/20">
-                                    <span className="font-bold">{slotStatus.state === 'cancelled' ? 'Cancelled' : 'Some standards cancelled'}</span>
-                                    {getCancelledStandards(cancellation).length > 0 && <>: {getCancellationLabel(cancellation)}</>}
-                                    {(cancellation as any).reason && <span className="block mt-0.5 text-rose-500/80">{(cancellation as any).reason}</span>}
+                                <div className="space-y-1.5">
+                                    {partialProgress && (
+                                        <div className="rounded border border-amber-200 bg-amber-50/80 px-2 py-1 text-[10px] font-semibold text-amber-700 dark:border-amber-900/50 dark:bg-amber-950/20 dark:text-amber-300">
+                                            {partialProgress}
+                                        </div>
+                                    )}
+                                    {cancellation && (
+                                        <div className="rounded border border-rose-200 bg-rose-50/80 px-2 py-1.5 text-[10px] text-rose-600 dark:border-rose-900/50 dark:bg-rose-950/20">
+                                            <span className="font-bold">{slotStatus.state === 'cancelled' ? 'Cancelled' : 'Some standards cancelled'}</span>
+                                            {getCancelledStandards(cancellation).length > 0 && <>: {getCancellationLabel(cancellation)}</>}
+                                            {reasonLabel && <span className="block mt-0.5 text-rose-500/80">{reasonLabel}</span>}
+                                        </div>
+                                    )}
                                 </div>
                             )
                         }}

@@ -53,6 +53,7 @@ function mentorRows(schedule: AttendanceScheduleLike, status: SlotStatus) {
       .map((mentor: any) => String(mentor?.id || ""))
       .filter(Boolean),
   )
+  const isPartialSession = status.state === "partial" || Boolean((status as any).partialGroupProgress)
   const ownerId = String(schedule.mentor_id || "").trim()
   if (ownerId) {
     const ownerFromExpected = expected.find((mentor: any) => String(mentor?.id || "") === ownerId)
@@ -61,11 +62,13 @@ function mentorRows(schedule: AttendanceScheduleLike, status: SlotStatus) {
     const hasUnexpectedSubmission = Array.isArray(status.unexpectedMarks) && status.unexpectedMarks.length > 0
     const state = status.state === "cancelled"
       ? "cancelled"
-      : ownerMarked
-        ? "marked"
-        : status.state === "completed" || hasUnexpectedSubmission
-          ? "submitted"
-          : "pending"
+      : isPartialSession
+        ? "partial"
+        : ownerMarked
+          ? "marked"
+          : status.state === "completed" || hasUnexpectedSubmission
+            ? "submitted"
+            : "pending"
 
     return [{ id: ownerId, name: ownerName, state }]
   }
@@ -87,23 +90,25 @@ function mentorRows(schedule: AttendanceScheduleLike, status: SlotStatus) {
       // marked separately.
       state: status.state === "cancelled" || !activeExpectedIds.has(mentor.id)
         ? "cancelled"
-        : marked.has(mentor.id)
-          ? "marked"
-          : pending.has(mentor.id)
-            ? "pending"
-            : status.state === "completed"
-              ? "submitted"
-              : "pending",
+        : isPartialSession
+          ? "partial"
+          : marked.has(mentor.id)
+            ? "marked"
+            : pending.has(mentor.id)
+              ? "pending"
+              : status.state === "completed"
+                ? "submitted"
+                : "pending",
     }))
   }
   const direct = String(schedule.mentor_name || "").trim()
-  return [{ id: direct || "unassigned", name: direct || "Unassigned mentor", state: status.state === "completed" ? "submitted" : "pending" }]
+  return [{ id: direct || "unassigned", name: direct || "Unassigned mentor", state: isPartialSession ? "partial" : status.state === "completed" ? "submitted" : "pending" }]
 }
 
 type MentorAggregate<T extends AttendanceScheduleLike> = {
   id: string
   name: string
-  state: "marked" | "pending" | "submitted" | "cancelled"
+  state: "marked" | "partial" | "pending" | "submitted" | "cancelled"
   standards: string[]
   primarySchedule: T
   primaryStatus: SlotStatus
@@ -115,6 +120,7 @@ type MentorAggregate<T extends AttendanceScheduleLike> = {
 const STATE_RANK: Record<string, number> = {
   cancelled: 0,
   pending: 1,
+  partial: 1,
   submitted: 2,
   marked: 3,
 }
@@ -196,7 +202,14 @@ export function GroupedAttendanceSessionCards<T extends AttendanceScheduleLike>(
         const groupState = getAttendanceGroupState(group.schedules.map(schedule => getSlotStatus(schedule).state || "active"))
         const color = getClassColor(group.department)
         const completedRows = group.schedules.filter(schedule => getSlotStatus(schedule).state === "completed").length
+        const partialRows = group.schedules.filter(schedule => getSlotStatus(schedule).state === "partial").length
         const cancelledRows = group.schedules.filter(schedule => getSlotStatus(schedule).state === "cancelled").length
+        const rosterCount = group.schedules.reduce((sum, schedule) => {
+          const linked = Array.isArray((schedule as { attendance_groups?: unknown[] }).attendance_groups)
+            ? ((schedule as { attendance_groups?: unknown[] }).attendance_groups || [])
+            : []
+          return sum + (linked.length > 0 ? linked.length : 1)
+        }, 0)
         const mentorCount = new Set(
           group.schedules.flatMap(schedule => mentorRows(schedule, getSlotStatus(schedule)).map(mentor => mentor.id)),
         ).size
@@ -223,8 +236,10 @@ export function GroupedAttendanceSessionCards<T extends AttendanceScheduleLike>(
                 </p>
               </div>
               <div className="shrink-0 text-right">
-                <p className="text-[11px] font-bold text-slate-500">{mentorCount} mentor{mentorCount === 1 ? "" : "s"} / {group.schedules.length} roster{group.schedules.length === 1 ? "" : "s"}</p>
-                <p className="mt-1 text-[10px] text-slate-400">{completedRows} submitted{cancelledRows ? ` / ${cancelledRows} cancelled` : ""}</p>
+                <p className="text-[11px] font-bold text-slate-500">{mentorCount} mentor{mentorCount === 1 ? "" : "s"} / {rosterCount} roster{rosterCount === 1 ? "" : "s"}</p>
+                <p className="mt-1 text-[10px] text-slate-400">
+                  {completedRows} submitted{partialRows ? ` · ${partialRows} partial` : ""}{cancelledRows ? ` / ${cancelledRows} cancelled` : ""}
+                </p>
               </div>
             </div>
 
@@ -247,6 +262,8 @@ export function GroupedAttendanceSessionCards<T extends AttendanceScheduleLike>(
                               ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300"
                               : state === "cancelled"
                                 ? "border-rose-200 bg-rose-50 text-rose-600 line-through dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-300"
+                              : state === "partial"
+                                ? "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300"
                               : state === "submitted"
                                 ? "border-slate-200 bg-white/80 text-slate-700 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-200"
                                 : "border-rose-200 bg-rose-50 text-rose-600 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-300",
@@ -267,6 +284,7 @@ export function GroupedAttendanceSessionCards<T extends AttendanceScheduleLike>(
                             ? "border-rose-200 bg-rose-50 text-rose-600 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-300"
                             : "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300")}>
                         {state === "marked" ? "Marked"
+                          : state === "partial" ? "Partial"
                           : state === "submitted" ? "Submitted"
                             : state === "cancelled" ? "Cancelled"
                               : "Not marked"}
@@ -288,7 +306,9 @@ export function GroupedAttendanceSessionCards<T extends AttendanceScheduleLike>(
                         >
                           {state === "marked" || state === "submitted"
                             ? "Review attendance ->"
-                            : "Mark attendance ->"}
+                            : state === "partial"
+                              ? "Continue attendance ->"
+                              : "Mark attendance ->"}
                         </button>
                       )}
                       <div className="flex items-center gap-1.5">{renderScheduleTools?.(schedule, status)}</div>

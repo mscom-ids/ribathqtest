@@ -71,10 +71,13 @@ function deriveScheduleDbStandards(schedule: any, rawStds: string[], groupId?: u
     const scopedGroups = requestedGroupId
         ? slotLinkedGroups.filter(group => String(group.id) === requestedGroupId)
         : slotLinkedGroups;
+    const groupStds = requestedGroupId ? [] : parseStandardList(schedule?.group_standards).filter(Boolean);
     const effective = scopedGroups.length > 0
         ? Array.from(new Set(scopedGroups.map(group => String(group.standard || '')).filter(Boolean)))
-        : rawStds;
-    return effective.map(normalizeScheduleStandard);
+        : groupStds.length > 0
+            ? Array.from(new Set(groupStds))
+            : rawStds;
+    return Array.from(new Set(effective.map(normalizeScheduleStandard).filter(Boolean)));
 }
 
 const SCHEDULE_GROUPS_SELECT = `COALESCE((
@@ -276,14 +279,21 @@ function cancellationMeta(row: any) {
     };
 }
 
-function computeClassStatus(schedule: any, dateKey: string, cancellation: any, marked: any, now = new Date()) {
+function computeClassStatus(
+    schedule: any,
+    dateKey: string,
+    cancellation: any,
+    marked: any,
+    now = new Date(),
+    groupProgress?: { activeCount: number; markedCount: number } | null,
+) {
     // Individual exemptions affect only those students, not the class/session
     // status shown on dashboards.
     if (cancellation && cancellationStudents(cancellation).length > 0 && cancellationStandards(cancellation).length === 0) {
         cancellation = null;
     }
     const rawStandards = parseStandardList(schedule.standards);
-    const scheduleStandards = normalizeStandardList(rawStandards);
+    const scheduleStandards = deriveScheduleDbStandards(schedule, rawStandards);
     const cancelledStandards = cancellationStandards(cancellation);
     const fullCancellation = isFullCancellation(cancellation)
         || (scheduleStandards.length > 0 && cancelledStandards.length > 0 && scheduleStandards.every(std => cancelledStandards.includes(std)));
@@ -322,10 +332,30 @@ function computeClassStatus(schedule: any, dateKey: string, cancellation: any, m
             cancelType: meta.cancelType,
             activeStandards,
             cancelledStandards,
+            markedRosterCount: groupProgress?.markedCount ?? (marked ? 1 : 0),
+            activeRosterCount: groupProgress?.activeCount ?? activeStandards.length,
         };
     }
 
-    if (marked) {
+    if (groupProgress && groupProgress.activeCount > 1 && groupProgress.markedCount > 0 && groupProgress.markedCount < groupProgress.activeCount) {
+        return {
+            schedule_id: schedule.id,
+            date: dateKey,
+            status: 'partial',
+            statusLabel: `Partially Marked (${groupProgress.markedCount}/${groupProgress.activeCount})`,
+            isCancelled: false,
+            isPartialCancellation: false,
+            isInstitutionWide: false,
+            cancelReason: null,
+            cancelType: null,
+            activeStandards,
+            cancelledStandards: [],
+            markedRosterCount: groupProgress.markedCount,
+            activeRosterCount: groupProgress.activeCount,
+        };
+    }
+
+    if (marked || (groupProgress && groupProgress.activeCount > 0 && groupProgress.markedCount >= groupProgress.activeCount)) {
         return {
             schedule_id: schedule.id,
             date: dateKey,
@@ -338,6 +368,8 @@ function computeClassStatus(schedule: any, dateKey: string, cancellation: any, m
             cancelType: null,
             activeStandards,
             cancelledStandards: [],
+            markedRosterCount: groupProgress?.markedCount,
+            activeRosterCount: groupProgress?.activeCount,
         };
     }
 
@@ -362,7 +394,7 @@ function computeClassStatus(schedule: any, dateKey: string, cancellation: any, m
 function institutionalLeaveCancellationForSlot(schedule: any, dateKey: string, leaves: any[]) {
     const scheduleStart = scheduleDateTime(dateKey, schedule.start_time);
     const scheduleEnd = scheduleDateTime(dateKey, schedule.end_time);
-    const scheduleStandards = normalizeStandardList(parseStandardList(schedule.standards));
+    const scheduleStandards = deriveScheduleDbStandards(schedule, parseStandardList(schedule.standards));
 
     for (const leave of leaves) {
         const leaveStart = new Date(leave.start_datetime);
@@ -778,18 +810,25 @@ export const getSchedules = async (req: Request, res: Response) => {
                 prefetchLinkedGroupStudentSets(schedules, mentorId),
             ]);
 
-            const filteredSchedules = (await Promise.all(schedules.map(async schedule => ({
-                ...schedule,
-                student_count: await countStudentsForScheduleWithRules(
-                    schedule,
-                    counts,
-                    mentorId,
-                    effectiveAcademicYearId || undefined,
-                    undefined,
-                    null,
-                    linkedGroupStudents,
-                ),
-            })))).filter(s => s.student_count > 0);
+            const filteredSchedules = (await Promise.all(schedules.map(async schedule => {
+                const linkedGroups = parseLinkedGroups(schedule.attendance_groups);
+                const effectiveStandards = linkedGroups.length > 0
+                    ? deriveScheduleDbStandards(schedule, parseStandardList(schedule.standards))
+                    : parseStandardList(schedule.standards);
+                return {
+                    ...schedule,
+                    standards: effectiveStandards,
+                    student_count: await countStudentsForScheduleWithRules(
+                        schedule,
+                        counts,
+                        mentorId,
+                        effectiveAcademicYearId || undefined,
+                        undefined,
+                        null,
+                        linkedGroupStudents,
+                    ),
+                };
+            }))).filter(s => s.student_count > 0);
 
             setCached(cacheKey, filteredSchedules, 5 * 60_000);
             return res.json({ success: true, data: filteredSchedules });
@@ -812,7 +851,11 @@ export const getSchedules = async (req: Request, res: Response) => {
             const classType = (schedule.class_type || '').toLowerCase();
             const mentorCol = MENTOR_COL_MAP[classType === 'madrassa' ? 'madrasa' : classType];
             const rawStds = parseStandardList(schedule.standards);
-                const dbStds = deriveScheduleDbStandards(schedule, rawStds, req.query?.group_id);
+            const linkedGroups = parseLinkedGroups(schedule.attendance_groups);
+            const dbStds = deriveScheduleDbStandards(schedule, rawStds, req.query?.group_id);
+            const effectiveStandards = linkedGroups.length > 0
+                ? deriveScheduleDbStandards(schedule, rawStds)
+                : rawStds;
             const mentorStandards = new Map<string, Set<string>>();
 
             if (mentorCol) {
@@ -827,8 +870,18 @@ export const getSchedules = async (req: Request, res: Response) => {
                 }
             }
 
+            for (const group of linkedGroups) {
+                const groupStd = normalizeScheduleStandard(String(group.standard || ''));
+                if (group.mentor_id && groupStd && dbStds.includes(groupStd)) {
+                    const mid = String(group.mentor_id);
+                    if (!mentorStandards.has(mid)) mentorStandards.set(mid, new Set<string>());
+                    mentorStandards.get(mid)!.add(groupStd);
+                }
+            }
+
             return {
                 ...schedule,
+                standards: effectiveStandards,
                 expected_mentors: Array.from(mentorStandards.entries()).map(([id, standards]) => ({
                     id,
                     name: staffMap.get(id) || 'Unknown',
@@ -913,18 +966,25 @@ export const getSchedulesForDate = async (req: Request, res: Response) => {
             ]);
             const linkedGroupStudents = await prefetchLinkedGroupStudentSets(scheduleRows, mentorId, date as string);
 
-            const filteredSchedules = (await Promise.all(scheduleRows.map(async (schedule: any) => ({
-                ...schedule,
-                student_count: await countStudentsForScheduleWithRules(
-                    schedule,
-                    counts,
-                    mentorId,
-                    effectiveAcademicYearId || undefined,
-                    date as string,
-                    counts.hifzRosterCount ?? null,
-                    linkedGroupStudents,
-                ),
-            })))).filter((s: any) => s.student_count > 0);
+            const filteredSchedules = (await Promise.all(scheduleRows.map(async (schedule: any) => {
+                const linkedGroups = parseLinkedGroups(schedule.attendance_groups);
+                const effectiveStandards = linkedGroups.length > 0
+                    ? deriveScheduleDbStandards(schedule, parseStandardList(schedule.standards))
+                    : parseStandardList(schedule.standards);
+                return {
+                    ...schedule,
+                    standards: effectiveStandards,
+                    student_count: await countStudentsForScheduleWithRules(
+                        schedule,
+                        counts,
+                        mentorId,
+                        effectiveAcademicYearId || undefined,
+                        date as string,
+                        counts.hifzRosterCount ?? null,
+                        linkedGroupStudents,
+                    ),
+                };
+            }))).filter((s: any) => s.student_count > 0);
 
             setCached(cacheKey, filteredSchedules, 60_000);
             return res.json({ success: true, data: filteredSchedules });
@@ -951,7 +1011,11 @@ export const getSchedulesForDate = async (req: Request, res: Response) => {
             const classType = (schedule.class_type || '').toLowerCase();
             const mentorCol = MENTOR_COL_MAP[classType === 'madrassa' ? 'madrasa' : classType];
             const rawStds = typeof schedule.standards === 'string' ? JSON.parse(schedule.standards || '[]') : (schedule.standards || []);
-                const dbStds = deriveScheduleDbStandards(schedule, rawStds, req.query?.group_id);
+            const linkedGroups = parseLinkedGroups(schedule.attendance_groups);
+            const dbStds = deriveScheduleDbStandards(schedule, rawStds, req.query?.group_id);
+            const effectiveStandards = linkedGroups.length > 0
+                ? deriveScheduleDbStandards(schedule, rawStds)
+                : rawStds;
             const mentorStandards = new Map<string, Set<string>>();
 
             if (mentorCol) {
@@ -966,8 +1030,18 @@ export const getSchedulesForDate = async (req: Request, res: Response) => {
                 }
             }
 
+            for (const group of linkedGroups) {
+                const groupStd = normalizeScheduleStandard(String(group.standard || ''));
+                if (group.mentor_id && groupStd && dbStds.includes(groupStd)) {
+                    const mid = String(group.mentor_id);
+                    if (!mentorStandards.has(mid)) mentorStandards.set(mid, new Set<string>());
+                    mentorStandards.get(mid)!.add(groupStd);
+                }
+            }
+
             return {
                 ...schedule,
+                standards: effectiveStandards,
                 expected_mentors: Array.from(mentorStandards.entries()).map(([id, standards]) => ({
                     id,
                     name: staffMap.get(id) || 'Unknown',
@@ -1378,7 +1452,14 @@ export const copyScheduleDay = async (req: Request, res: Response) => {
                     (id, class_id, academic_year_id, class_type, name, standards, day_of_week,
                      start_time, end_time, duration_mins, effective_from, effective_until,
                      mentor_id, is_deleted, subject_id)
-                SELECT copied_id, class_id, academic_year_id, class_type, name, standards, $2,
+                SELECT copied_id, class_id, academic_year_id, class_type, name,
+                       COALESCE((
+                           SELECT jsonb_agg(DISTINCT ag.standard)
+                           FROM attendance_schedule_groups asg
+                           JOIN attendance_groups ag ON ag.id = asg.group_id
+                           WHERE asg.schedule_id = source.id
+                       ), source.standards),
+                       $2,
                        start_time, end_time, duration_mins, $3::date, NULL,
                        mentor_id, false, subject_id
                 FROM source
@@ -1707,19 +1788,66 @@ export const getDashboardData = async (req: Request, res: Response) => {
         }
 
         const scheduleParams: any[] = [start_date, end_date];
-        let scheduleQuery = `SELECT id, standards, day_of_week, start_time, end_time
-             FROM attendance_schedules
-             WHERE (is_deleted = false OR is_deleted IS NULL)
-               AND effective_from <= $2::date
-               AND (effective_until IS NULL OR effective_until >= $1::date)`;
+        let scheduleQuery = `SELECT a.id, a.class_type, a.standards, a.day_of_week, a.start_time, a.end_time,
+                    COALESCE((
+                        SELECT jsonb_agg(
+                            jsonb_build_object('id', ag.id, 'standard', ag.standard)
+                            ORDER BY ag.standard, ag.division
+                        )
+                        FROM attendance_schedule_groups asg
+                        JOIN attendance_groups ag ON ag.id = asg.group_id
+                        WHERE asg.schedule_id = a.id
+                    ), '[]'::jsonb) AS attendance_groups
+             FROM attendance_schedules a
+             WHERE (a.is_deleted = false OR a.is_deleted IS NULL)
+               AND a.effective_from <= $2::date
+               AND (a.effective_until IS NULL OR a.effective_until >= $1::date)`;
         if (effectiveAcademicYearId) {
             scheduleParams.push(effectiveAcademicYearId);
-            scheduleQuery += ` AND academic_year_id = $${scheduleParams.length}`;
+            scheduleQuery += ` AND a.academic_year_id = $${scheduleParams.length}`;
         }
         if (isControllerRole(req)) {
-            scheduleQuery += ` AND LOWER(class_type) = 'school'`;
+            scheduleQuery += ` AND LOWER(a.class_type) = 'school'`;
         }
         const schedulesPromise = db.query(scheduleQuery, scheduleParams);
+
+        const groupMarksParams: any[] = [start_date, end_date];
+        let groupMarksSql = `SELECT sam.schedule_id::text AS schedule_id,
+                    sam.date::text AS date,
+                    asg.group_id::text AS group_id,
+                    COUNT(DISTINCT sam.student_id)::int AS marked_count
+             FROM student_attendance_marks sam
+             JOIN attendance_schedule_groups asg ON asg.schedule_id = sam.schedule_id
+             JOIN attendance_groups g ON g.id = asg.group_id
+             JOIN attendance_group_students gs
+               ON gs.group_id = asg.group_id
+              AND gs.student_id = sam.student_id
+              AND gs.effective_from <= sam.date
+              AND (gs.effective_until IS NULL OR gs.effective_until >= sam.date)
+             JOIN attendance_schedules sched ON sched.id = sam.schedule_id
+             JOIN students st ON st.adm_no = sam.student_id AND st.status = 'active'
+             JOIN academic_student_placements p
+               ON p.student_id = st.adm_no
+              AND p.academic_year_id = g.academic_year_id
+              AND p.status = 'active'
+              AND p.standard = g.standard
+              AND (g.department = 'school' OR COALESCE(p.division, '__none') = g.division)
+             WHERE sam.date >= $1::date
+               AND sam.date <= $2::date`;
+        if (effectiveAcademicYearId) {
+            groupMarksParams.push(effectiveAcademicYearId);
+            groupMarksSql += ` AND sched.academic_year_id = $${groupMarksParams.length}`;
+        }
+        if (isControllerRole(req)) {
+            groupMarksSql += ` AND LOWER(sched.class_type) = 'school'`;
+        }
+        if (MENTOR_ROLES.includes(user?.role)) {
+            groupMarksParams.push(mentorId || user.id);
+            groupMarksSql += ` AND sam.marked_by = $${groupMarksParams.length}`;
+        }
+        groupMarksSql += ` GROUP BY sam.schedule_id, sam.date, asg.group_id`;
+        const groupMarksPromise = db.query(groupMarksSql, groupMarksParams).catch(() => ({ rows: [] as any[] }));
+
         const institutionalLeavesPromise = db.query(
             `SELECT id, name, start_datetime, end_datetime, target_classes, target_student_ids, is_entire_institution
              FROM institutional_leaves
@@ -1728,14 +1856,19 @@ export const getDashboardData = async (req: Request, res: Response) => {
             [start_date, end_date]
         );
 
-        const [cancels, marksQuery, schedulesQuery, institutionalLeavesQuery] = await Promise.all([
+        const [cancels, marksQuery, schedulesQuery, institutionalLeavesQuery, groupMarksQuery] = await Promise.all([
             cancelsPromise,
             marksPromise,
             schedulesPromise,
             institutionalLeavesPromise,
+            groupMarksPromise,
         ]);
         const cancellationBySlot = new Map(cancels.rows.map((row: any) => [`${row.schedule_id}:${toDateKey(row.date)}`, row]));
         const markBySlot = new Map(marksQuery.rows.map((row: any) => [`${row.schedule_id}:${toDateKey(row.date)}`, row]));
+        const groupMarkCountBySlot = new Map<string, number>();
+        for (const gm of groupMarksQuery.rows) {
+            groupMarkCountBySlot.set(`${gm.schedule_id}:${toDateKey(gm.date)}:${gm.group_id}`, Number(gm.marked_count || 0));
+        }
         const classStatuses: any[] = [];
         const virtualCancellations: any[] = [];
 
@@ -1749,11 +1882,22 @@ export const getDashboardData = async (req: Request, res: Response) => {
                 if (cancellation && !cancellationBySlot.has(slotKey)) {
                     virtualCancellations.push(cancellation);
                 }
+                const linkedGroups = parseLinkedGroups(schedule.attendance_groups);
+                let groupProgress: { activeCount: number; markedCount: number } | null = null;
+                if (linkedGroups.length > 0) {
+                    const activeGroups = linkedGroups.filter((group: any) => !isStandardCancelled(cancellation, String(group.standard || '')));
+                    const markedActiveGroups = activeGroups.filter(
+                        (group: any) => (groupMarkCountBySlot.get(`${schedule.id}:${dateKey}:${group.id}`) || 0) > 0,
+                    );
+                    groupProgress = { activeCount: activeGroups.length, markedCount: markedActiveGroups.length };
+                }
                 classStatuses.push(computeClassStatus(
                     schedule,
                     dateKey,
                     cancellation,
-                    markBySlot.get(slotKey)
+                    markBySlot.get(slotKey),
+                    undefined,
+                    groupProgress,
                 ));
             }
         }
@@ -1786,6 +1930,7 @@ export const getDashboardData = async (req: Request, res: Response) => {
         const dashboardPayload = {
             cancellations: [...cancels.rows, ...virtualCancellations],
             marks: marksQuery.rows,
+            group_marks: groupMarksQuery.rows,
             class_statuses: classStatuses,
             stats,
         };
@@ -2232,7 +2377,8 @@ export const getStudentsForSchedule = async (req: Request, res: Response) => {
 export const markAttendance = async (req: Request, res: Response) => {
     try {
         // Now handles a bulk payload of student_marks
-        const { schedule_id, date, student_marks, on_behalf_of } = req.body;
+        const { schedule_id, date, student_marks, on_behalf_of, group_id } = req.body;
+        const requestedGroupId = String(group_id || '').trim() || null;
         const userRole = (req as any).user.role;
         const userId = (req as any).user.id;
         const [staffId, schedRes, currentYearContext] = await Promise.all([
@@ -2324,12 +2470,21 @@ export const markAttendance = async (req: Request, res: Response) => {
             if (!rosterAcademicYearId) {
                 return res.status(409).json({ success: false, error: 'The timetable roster has no academic-year context.' });
             }
+            if (requestedGroupId && !linkedGroups.some(group => String(group.id) === requestedGroupId)) {
+                return res.status(403).json({
+                    success: false,
+                    error: 'Access denied: Division roster is not assigned to this timetable session.',
+                });
+            }
+            const scopedLinkedGroups = requestedGroupId
+                ? linkedGroups.filter(group => String(group.id) === requestedGroupId)
+                : linkedGroups;
             const rosterMentorId = MENTOR_ROLES.includes(userRole)
                 ? staffId
                 : (ADMIN_ROLES.includes(userRole) && on_behalf_of ? String(on_behalf_of) : null);
             const relevantGroups = rosterMentorId
-                ? linkedGroups.filter(group => !group.mentor_id || group.mentor_id === rosterMentorId)
-                : linkedGroups;
+                ? scopedLinkedGroups.filter(group => !group.mentor_id || group.mentor_id === rosterMentorId)
+                : scopedLinkedGroups;
             const groupIds = relevantGroups.map(group => group.id);
             const authorizedGroupStudents = groupIds.length > 0
                 ? await db.query(
@@ -2479,6 +2634,7 @@ export const markAttendance = async (req: Request, res: Response) => {
             const lockedState = await client.query(
                 `SELECT a.id, a.standards, a.start_time, a.end_time,
                         a.is_deleted, a.day_of_week, a.effective_from, a.effective_until,
+                        ${SCHEDULE_GROUPS_SELECT},
                         c.schedule_id AS cancellation_schedule_id,
                         c.cancelled_standards, c.cancelled_students, c.reason
                  FROM attendance_schedules a
@@ -2615,7 +2771,12 @@ export const cancelSession = async (req: Request, res: Response) => {
 
         await client.query('BEGIN');
         await lockAttendanceSessions(client, [{ scheduleId: String(schedule_id), date: String(date) }]);
-        const schedRes = await client.query('SELECT standards, class_type FROM attendance_schedules WHERE id = $1 FOR UPDATE', [schedule_id]);
+        const schedRes = await client.query(
+            `SELECT a.standards, a.class_type, ${SCHEDULE_GROUPS_SELECT}
+             FROM attendance_schedules a
+             WHERE a.id = $1 FOR UPDATE OF a`,
+            [schedule_id],
+        );
         if (schedRes.rows.length === 0) {
             await client.query('ROLLBACK');
             return res.status(404).json({ success: false, error: "Schedule not found" });
@@ -2625,7 +2786,7 @@ export const cancelSession = async (req: Request, res: Response) => {
             return res.status(403).json({ success: false, error: 'School Controller can only cancel School sessions.' });
         }
 
-        const scheduleStandards = normalizeStandardList(parseStandardList(schedRes.rows[0].standards));
+        const scheduleStandards = deriveScheduleDbStandards(schedRes.rows[0], parseStandardList(schedRes.rows[0].standards));
         const standardsProvided = Array.isArray(standards);
         const selectedStandards = normalizeStandardList(standardsProvided ? standards : []);
         const validSelectedStandards = selectedStandards.filter(std => scheduleStandards.includes(std));

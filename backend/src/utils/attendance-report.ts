@@ -201,7 +201,10 @@ function scheduleDateTime(dateKey: string, timeValue: string) {
 function institutionalLeaveCancellationForStudent(schedule: any, student: StudentForAttendanceReport, dateKey: string, leaves: any[]) {
     const scheduleStart = scheduleDateTime(dateKey, schedule.start_time);
     const scheduleEnd = scheduleDateTime(dateKey, schedule.end_time);
-    const scheduleStandards = parseStandards(schedule.standards).map(normalizeScheduleStandard);
+    const groupStandards = parseStandards(schedule.group_standards).map(normalizeScheduleStandard).filter(Boolean);
+    const scheduleStandards = Array.from(new Set(
+        (groupStandards.length > 0 ? groupStandards : parseStandards(schedule.standards).map(normalizeScheduleStandard)).filter(Boolean)
+    ));
     const studentStandard = normalizeScheduleStandard(String(student.attendance_standard || student.standard || '').trim());
 
     for (const leave of leaves) {
@@ -320,9 +323,11 @@ async function readAttendanceData(
     const [schedulesRes, studentGroupsRes, cancellationsRes, marksRes, institutionalLeavesRes] = await Promise.all([
         db.query(
             `SELECT a.id, a.class_type, a.name, a.standards, a.day_of_week, a.start_time, a.end_time, a.effective_from, a.effective_until,
-                    COALESCE(array_agg(DISTINCT asg.group_id) FILTER (WHERE asg.group_id IS NOT NULL), ARRAY[]::uuid[]) AS group_ids
+                    COALESCE(array_agg(DISTINCT asg.group_id) FILTER (WHERE asg.group_id IS NOT NULL), ARRAY[]::uuid[]) AS group_ids,
+                    COALESCE(array_agg(DISTINCT ag.standard) FILTER (WHERE ag.standard IS NOT NULL), ARRAY[]::text[]) AS group_standards
              FROM attendance_schedules a
              LEFT JOIN attendance_schedule_groups asg ON asg.schedule_id = a.id
+             LEFT JOIN attendance_groups ag ON ag.id = asg.group_id
              WHERE a.effective_from <= $2::date
                AND (a.effective_until IS NULL OR a.effective_until >= $1::date)
                AND (a.is_deleted = false OR a.is_deleted IS NULL)

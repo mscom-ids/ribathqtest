@@ -136,11 +136,17 @@ export async function applyInstitutionalAttendanceCancellations(client: any, lea
     if (!leave.is_entire_institution && targetClasses.length === 0 && targetStudentIds.length === 0) return 0;
 
     const schedulesRes = await client.query(
-        `SELECT id, standards, day_of_week, start_time, end_time, effective_from, effective_until
-         FROM attendance_schedules
-         WHERE (is_deleted = false OR is_deleted IS NULL)
-           AND (effective_from IS NULL OR effective_from <= $2::date)
-           AND (effective_until IS NULL OR effective_until >= $1::date)`,
+        `SELECT a.id, a.standards, a.day_of_week, a.start_time, a.end_time, a.effective_from, a.effective_until,
+                COALESCE((
+                    SELECT jsonb_agg(DISTINCT ag.standard)
+                    FROM attendance_schedule_groups asg
+                    JOIN attendance_groups ag ON ag.id = asg.group_id
+                    WHERE asg.schedule_id = a.id
+                ), '[]'::jsonb) AS group_standards
+         FROM attendance_schedules a
+         WHERE (a.is_deleted = false OR a.is_deleted IS NULL)
+           AND (a.effective_from IS NULL OR a.effective_from <= $2::date)
+           AND (a.effective_until IS NULL OR a.effective_until >= $1::date)`,
         [dateKeys[0], dateKeys[dateKeys.length - 1]]
     );
 
@@ -164,7 +170,10 @@ export async function applyInstitutionalAttendanceCancellations(client: any, lea
                 cancelledStandards = [];
                 cancelledStudents = targetStudentIds;
             } else if (!leave.is_entire_institution) {
-                const scheduleStandards = normalizeStandardList(parseStandardList(schedule.standards));
+                const groupStandards = normalizeStandardList(parseStandardList(schedule.group_standards));
+                const scheduleStandards = groupStandards.length > 0
+                    ? groupStandards
+                    : normalizeStandardList(parseStandardList(schedule.standards));
                 const affectedStandards = scheduleStandards.length > 0
                     ? targetClasses.filter(standard => scheduleStandards.includes(standard))
                     : targetClasses;

@@ -130,7 +130,10 @@ function scheduleDateTime(dateKey: string, timeValue: string) {
 function institutionalLeaveCancellationForMentor(schedule: any, mentorStandards: Set<string>, dateKey: string, leaves: any[]) {
   const scheduleStart = scheduleDateTime(dateKey, schedule.start_time);
   const scheduleEnd = scheduleDateTime(dateKey, schedule.end_time);
-  const scheduleStandards = normalizeStandardList(parseStandardList(schedule.standards));
+  const groupStandards = normalizeStandardList(parseStandardList(schedule.group_standards));
+  const scheduleStandards = groupStandards.length > 0
+    ? groupStandards
+    : normalizeStandardList(parseStandardList(schedule.standards));
 
   for (const leave of leaves) {
     const leaveStart = new Date(leave.start_datetime);
@@ -385,11 +388,17 @@ export const getMentorReports = async (req: Request, res: Response) => {
             COALESCE((
               SELECT jsonb_agg(to_jsonb(schedule_row) ORDER BY schedule_row.day_of_week, schedule_row.start_time)
               FROM (
-                SELECT id, class_type, name, standards, day_of_week, start_time, end_time,
-                       effective_from, effective_until
-                FROM attendance_schedules
-                WHERE effective_from <= $2::date
-                  AND (effective_until IS NULL OR effective_until >= $1::date)
+                SELECT a.id, a.class_type, a.name, a.standards, a.day_of_week, a.start_time, a.end_time,
+                       a.effective_from, a.effective_until,
+                       COALESCE((
+                         SELECT jsonb_agg(DISTINCT ag.standard)
+                         FROM attendance_schedule_groups asg
+                         JOIN attendance_groups ag ON ag.id = asg.group_id
+                         WHERE asg.schedule_id = a.id
+                       ), '[]'::jsonb) AS group_standards
+                FROM attendance_schedules a
+                WHERE a.effective_from <= $2::date
+                  AND (a.effective_until IS NULL OR a.effective_until >= $1::date)
               ) schedule_row
             ), '[]'::jsonb) AS schedules,
             COALESCE((

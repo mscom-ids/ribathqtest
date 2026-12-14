@@ -94,12 +94,18 @@ async function fetchStudentYearlyData(
   ] = await Promise.all([
     // All attendance schedules that overlap the report window
     db.query(
-      `SELECT id, class_type, name, standards, day_of_week, start_time, end_time,
-              effective_from, effective_until
-       FROM attendance_schedules
-       WHERE (effective_until IS NULL OR effective_until >= $1::date)
-         AND effective_from <= $2::date
-       ORDER BY class_type, day_of_week, start_time`,
+      `SELECT a.id, a.class_type, a.name, a.standards, a.day_of_week, a.start_time, a.end_time,
+              a.effective_from, a.effective_until,
+              COALESCE((
+                SELECT jsonb_agg(DISTINCT ag.standard)
+                FROM attendance_schedule_groups asg
+                JOIN attendance_groups ag ON ag.id = asg.group_id
+                WHERE asg.schedule_id = a.id
+              ), '[]'::jsonb) AS group_standards
+       FROM attendance_schedules a
+       WHERE (a.effective_until IS NULL OR a.effective_until >= $1::date)
+         AND a.effective_from <= $2::date
+       ORDER BY a.class_type, a.day_of_week, a.start_time`,
       [reportStart, reportEnd]
     ),
     // Cancellations in window
@@ -242,7 +248,8 @@ function computeAttendanceBreakdowns(
 
   // Determine which standards this student belongs to for each schedule type
   function studentInSchedule(schedule: any): boolean {
-    const standards = parseJsonArray(schedule.standards).map(normalizeStd);
+    const groupStandards = parseJsonArray(schedule.group_standards).map(normalizeStd).filter(Boolean);
+    const standards = groupStandards.length > 0 ? groupStandards : parseJsonArray(schedule.standards).map(normalizeStd);
     if (standards.length === 0) return true; // applies to all
     const type = String(schedule.class_type || '').toLowerCase();
     if (type === 'hifz') return true; // Hifz attendance is per-session, student is included if hifz student

@@ -27,10 +27,32 @@ type AttendanceGroup = {
     mentor_name?: string | null
     student_count: number
 }
+type ScheduleOverview = {
+    id: string
+    name?: string | null
+    class_type?: string | null
+    day_of_week?: number | string | null
+    start_time?: string | null
+    end_time?: string | null
+    effective_from?: string | null
+    effective_until?: string | null
+    mentor_name?: string | null
+    attendance_groups?: Array<{ id: string; standard?: string | null; division?: string | null; student_count?: number | null }>
+}
 
 function todayDateKey() {
     const now = new Date()
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`
+}
+
+function formatSessionTime(value?: string | null) {
+    if (!value) return ""
+    const [h, m = "00"] = String(value).split(":")
+    const hourNum = Number.parseInt(h, 10)
+    if (!Number.isFinite(hourNum)) return String(value)
+    const ampm = hourNum >= 12 ? "PM" : "AM"
+    const displayHour = hourNum % 12 || 12
+    return `${String(displayHour).padStart(2, "0")}:${m} ${ampm}`
 }
 
 export default function ControllerDashboardPage() {
@@ -38,6 +60,7 @@ export default function ControllerDashboardPage() {
     const [loading, setLoading] = useState(true)
     const [yearName, setYearName] = useState("")
     const [rosters, setRosters] = useState<AttendanceGroup[]>([])
+    const [todayScheduleList, setTodayScheduleList] = useState<ScheduleOverview[]>([])
     const [exams, setExams] = useState<ExamSummary[]>([])
     const [studentTotal, setStudentTotal] = useState(0)
     const [todayMarks, setTodayMarks] = useState({ present: 0, absent: 0, late: 0, total: 0 })
@@ -54,12 +77,15 @@ export default function ControllerDashboardPage() {
                 if (!active) return
                 setYearName(currentYear?.name || "")
 
-                const [groupsRes, statsRes, dashRes, examsRes, studentsRes] = await Promise.all([
+                const [groupsRes, schedRes, statsRes, dashRes, examsRes, studentsRes] = await Promise.all([
                     currentYear?.id
                         ? cachedGet("/academic-placements/attendance-groups", { academic_year_id: currentYear.id }, 60_000)
                         : Promise.resolve({ data: { data: [] } }),
+                    currentYear?.id
+                        ? cachedGet("/attendance/schedules-for-date", { date: today, academic_year_id: currentYear.id }, 30_000)
+                        : cachedGet("/attendance/schedules-for-date", { date: today }, 30_000),
                     cachedGet("/attendance/daily-stats", { start_date: today, end_date: today }, 30_000),
-                    cachedGet("/attendance/dashboard", { start_date: today, end_date: today }, 30_000),
+                    cachedGet("/attendance/dashboard", { start_date: today, end_date: today, ...(currentYear?.id ? { academic_year_id: currentYear.id } : {}) }, 30_000),
                     cachedGet("/exams", { department: "School" }, 60_000),
                     cachedGet("/students", { light: "true", status: "active", limit: 1, offset: 0, count: "true" }, 60_000),
                 ])
@@ -68,9 +94,59 @@ export default function ControllerDashboardPage() {
                 const schoolRosters = (groupsRes.data?.data || []).filter(
                     (g: AttendanceGroup) => String(g.department || "").toLowerCase() === "school",
                 )
+                const dow = new Date().getDay()
+                const todaySchoolSchedules = ((schedRes.data?.data || []) as ScheduleOverview[])
+                    .filter(s => String(s.class_type || "").toLowerCase() === "school" && Number(s.day_of_week) === dow)
+                    .sort((a, b) => String(a.start_time || "").localeCompare(String(b.start_time || "")))
+                type CancellationRow = { schedule_id: string; date?: string | null; cancelled_standards?: string[] | null; cancelled_students?: string[] | null }
+                type GroupMarkRow = { schedule_id: string; group_id: string; date?: string | null; marked_count?: number }
+                type MarkRow = { schedule_id: string; date?: string | null }
+                const cancellations = (Array.isArray(dashRes.data?.cancellations) ? dashRes.data.cancellations : []) as CancellationRow[]
+                const groupMarks = (Array.isArray(dashRes.data?.group_marks) ? dashRes.data.group_marks : []) as GroupMarkRow[]
+                const marks = (Array.isArray(dashRes.data?.marks) ? dashRes.data.marks : []) as MarkRow[]
+
+                let rosterCompleted = 0
+                let rosterPending = 0
+                let rosterCancelled = 0
+                for (const sched of todaySchoolSchedules) {
+                    const cancel = cancellations.find(c => c.schedule_id === sched.id && String(c.date || "").slice(0, 10) === today)
+                    const cancelledStds = Array.isArray(cancel?.cancelled_standards)
+                        ? cancel.cancelled_standards.map((x: string) => String(x).replace(/\s+Standard$/i, "").trim().toLowerCase())
+                        : []
+                    const isFullCancel = !!cancel && cancelledStds.length === 0 && (!Array.isArray(cancel?.cancelled_students) || cancel.cancelled_students.length === 0)
+                    const linked = Array.isArray(sched.attendance_groups) ? sched.attendance_groups : []
+                    const sessionMarked = marks.some(m => m.schedule_id === sched.id && String(m.date || "").slice(0, 10) === today)
+                    if (linked.length > 0) {
+                        for (const grp of linked) {
+                            const grpStd = String(grp.standard || "").replace(/\s+Standard$/i, "").trim().toLowerCase()
+                            if (isFullCancel || (cancelledStds.length > 0 && cancelledStds.includes(grpStd))) {
+                                rosterCancelled += 1
+                            } else {
+                                const gm = groupMarks.find(g => g.schedule_id === sched.id && g.group_id === grp.id && String(g.date || "").slice(0, 10) === today)
+                                if ((gm && Number(gm.marked_count) > 0) || (linked.length === 1 && sessionMarked)) {
+                                    rosterCompleted += 1
+                                } else {
+                                    rosterPending += 1
+                                }
+                            }
+                        }
+                    } else if (isFullCancel) {
+                        rosterCancelled += 1
+                    } else if (sessionMarked) {
+                        rosterCompleted += 1
+                    } else {
+                        rosterPending += 1
+                    }
+                }
+
                 setRosters(schoolRosters)
+                setTodayScheduleList(todaySchoolSchedules)
                 setTodayMarks(statsRes.data?.students || { present: 0, absent: 0, late: 0, total: 0 })
-                setTodaySessions(dashRes.data?.stats || { total: 0, completed: 0, pending: 0, cancelled: 0 })
+                setTodaySessions(
+                    todaySchoolSchedules.length > 0
+                        ? { total: rosterCompleted + rosterPending + rosterCancelled, completed: rosterCompleted, pending: rosterPending, cancelled: rosterCancelled }
+                        : (dashRes.data?.stats || { total: 0, completed: 0, pending: 0, cancelled: 0 }),
+                )
                 setExams(examsRes.data?.exams || [])
                 setStudentTotal(Number(studentsRes.data?.pagination?.total || 0))
             } catch (error) {
@@ -150,7 +226,8 @@ export default function ControllerDashboardPage() {
                             <span className="text-base font-bold text-slate-400"> / {todayMarks.total}</span>
                         </p>
                         <p className="mt-1 text-xs font-medium text-slate-500">
-                            {todaySessions.completed} marked · {todaySessions.pending} pending today
+                            {todaySessions.completed} marked · {todaySessions.pending} pending
+                            {todaySessions.cancelled > 0 ? ` · ${todaySessions.cancelled} cancelled` : ""} today
                         </p>
                     </CardContent>
                 </Card>
@@ -181,8 +258,14 @@ export default function ControllerDashboardPage() {
                                     <Layers3 className="h-5 w-5" />
                                 </span>
                                 <div>
-                                    <h2 className="text-base font-extrabold">School division rosters</h2>
-                                    <p className="text-xs text-slate-500">Ready for daily School attendance marking</p>
+                                    <h2 className="text-base font-extrabold">
+                                        {todayScheduleList.length > 0 ? "Today's School sessions" : "School division rosters"}
+                                    </h2>
+                                    <p className="text-xs text-slate-500">
+                                        {todayScheduleList.length > 0
+                                            ? "Scheduled sessions & linked rosters ready for marking"
+                                            : "Ready for daily School attendance marking"}
+                                    </p>
                                 </div>
                             </div>
                             <Button asChild variant="ghost" size="sm">
@@ -193,7 +276,48 @@ export default function ControllerDashboardPage() {
                             </Button>
                         </div>
 
-                        {rosters.length === 0 ? (
+                        {todayScheduleList.length > 0 ? (
+                            <div className="space-y-2.5">
+                                {todayScheduleList.map(sched => {
+                                    const groups = Array.isArray(sched.attendance_groups) ? sched.attendance_groups : []
+                                    const totalStudents = groups.reduce((sum, g) => sum + Number(g.student_count || 0), 0)
+                                    return (
+                                        <Link
+                                            key={sched.id}
+                                            href="/controller/attendance"
+                                            className="flex flex-col gap-2 rounded-xl border border-slate-200/80 px-3.5 py-3 transition hover:border-emerald-300 hover:bg-emerald-50/40"
+                                        >
+                                            <div className="flex items-center justify-between gap-2">
+                                                <div className="min-w-0">
+                                                    <p className="truncate font-bold text-slate-900 dark:text-white">
+                                                        {sched.name || "School Session"}
+                                                    </p>
+                                                    <p className="text-xs text-slate-500">
+                                                        {formatSessionTime(sched.start_time)} – {formatSessionTime(sched.end_time)}
+                                                        {sched.mentor_name ? ` · ${sched.mentor_name}` : ""}
+                                                    </p>
+                                                </div>
+                                                <Badge variant="secondary" className="shrink-0">
+                                                    {groups.length || 1} roster{groups.length === 1 ? "" : "s"} · {totalStudents} students
+                                                </Badge>
+                                            </div>
+                                            {groups.length > 0 && (
+                                                <div className="flex flex-wrap gap-1.5">
+                                                    {groups.map(g => (
+                                                        <span
+                                                            key={g.id}
+                                                            className="rounded-md bg-blue-50 px-2 py-0.5 text-[11px] font-bold text-blue-700 dark:bg-blue-950/40 dark:text-blue-300"
+                                                        >
+                                                            {g.standard}{g.division && g.division !== "__none" ? `-${g.division}` : ""}
+                                                        </span>
+                                                    ))}
+                                                </div>
+                                            )}
+                                        </Link>
+                                    )
+                                })}
+                            </div>
+                        ) : rosters.length === 0 ? (
                             <div className="rounded-xl border border-dashed p-8 text-center text-sm text-slate-500">
                                 No School rosters configured yet.{" "}
                                 <Link href="/controller/rosters" className="font-semibold text-emerald-700 underline">

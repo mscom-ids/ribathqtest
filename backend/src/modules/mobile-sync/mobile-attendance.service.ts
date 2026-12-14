@@ -111,10 +111,14 @@ async function loadUnavailableStudents(
 async function loadRoster(client: PoolClient, schedule: any, staffId: string, date: string) {
   const cancellation = schedule.attendance_cancellation || null;
   const cancelledStandards = new Set(cancellationStandards(cancellation));
-  const standards = parseList(schedule.standards)
-    .map(normalizeStandard)
-    .filter(standard => !cancelledStandards.has(standard));
   const groups = Array.isArray(schedule.attendance_groups) ? schedule.attendance_groups : parseList(schedule.attendance_groups);
+  const groupStandards = Array.from(new Set(
+    (groups as any[]).map((group: any) => String(group?.standard || '')).filter(Boolean).map(normalizeStandard)
+  ));
+  const baseStandards = groupStandards.length > 0
+    ? groupStandards
+    : parseList(schedule.standards).map(normalizeStandard);
+  const standards = baseStandards.filter(standard => !cancelledStandards.has(standard));
   const linkedGroups = (groups as any[]).filter(group => !group.mentor_id || String(group.mentor_id) === staffId);
   let students: any[] = [];
 
@@ -286,7 +290,7 @@ export async function saveMobileAttendance(options: {
                 WHERE cancellation.schedule_id = schedule.id AND cancellation.date = $2::date LIMIT 1
               ) AS attendance_cancellation,
               COALESCE((
-                SELECT jsonb_agg(jsonb_build_object('id', group_row.id, 'mentor_id', group_row.mentor_id))
+                SELECT jsonb_agg(jsonb_build_object('id', group_row.id, 'mentor_id', group_row.mentor_id, 'standard', group_row.standard))
                 FROM attendance_schedule_groups link
                 JOIN attendance_groups group_row ON group_row.id = link.group_id
                 WHERE link.schedule_id = schedule.id
