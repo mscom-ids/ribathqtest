@@ -115,19 +115,21 @@ function normalizeStandardList(values: any[] = []) {
 }
 
 function cancellationStandards(row: any): string[] {
+    if (row?.is_restored) return [];
     return normalizeStandardList(parseStandardList(row?.cancelled_standards));
 }
 
 function cancellationStudents(row: any): string[] {
+    if (row?.is_restored) return [];
     return parseStandardList(row?.cancelled_students).map(String).filter(Boolean);
 }
 
 function isFullCancellation(row: any) {
-    return !!row && cancellationStandards(row).length === 0 && cancellationStudents(row).length === 0;
+    return !!row && !row.is_restored && cancellationStandards(row).length === 0 && cancellationStudents(row).length === 0;
 }
 
 function isStandardCancelled(row: any, standard: string) {
-    if (!row) return false;
+    if (!row || row.is_restored) return false;
     const standards = cancellationStandards(row);
     // Empty standards means a whole session only when there are no individual
     // exemptions. A selected-student leave must keep every standard available.
@@ -135,21 +137,38 @@ function isStandardCancelled(row: any, standard: string) {
     return standards.includes(normalizeScheduleStandard(standard));
 }
 
+const APP_TIME_ZONE = 'Asia/Kolkata';
+
 function toDateKey(value: string | Date): string {
-    if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value)) return value.slice(0, 10);
-    const d = new Date(value);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())) return value.trim();
+    const d = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(d.getTime())) return String(value || '').slice(0, 10);
+    const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: APP_TIME_ZONE,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+    }).formatToParts(d);
+    const part = (type: string) => parts.find(p => p.type === type)?.value || '';
+    return `${part('year')}-${part('month')}-${part('day')}`;
 }
 
 function dateKeysBetween(start: string, end: string): string[] {
+    const startKey = toDateKey(start);
+    const endKey = toDateKey(end);
     const dates: string[] = [];
-    const cursor = new Date(`${start}T00:00:00+05:30`);
-    const last = new Date(`${end}T00:00:00+05:30`);
-    while (cursor <= last) {
-        dates.push(toDateKey(cursor));
-        cursor.setDate(cursor.getDate() + 1);
+    const cursor = new Date(`${startKey}T00:00:00.000Z`);
+    const last = new Date(`${endKey}T00:00:00.000Z`);
+    while (!Number.isNaN(cursor.getTime()) && !Number.isNaN(last.getTime()) && cursor <= last) {
+        dates.push(cursor.toISOString().slice(0, 10));
+        cursor.setUTCDate(cursor.getUTCDate() + 1);
     }
     return dates;
+}
+
+function dayOfWeekFromDateKey(dateKey: string): number {
+    const key = toDateKey(dateKey);
+    return new Date(`${key}T12:00:00.000Z`).getUTCDay();
 }
 
 function scheduleDateTime(dateKey: string, timeValue: string) {
@@ -912,8 +931,7 @@ export const getSchedulesForDate = async (req: Request, res: Response) => {
             isMentor ? getStaffId(req) : Promise.resolve(null),
         ]);
         const effectiveAcademicYearId = yearContext.academicYearId;
-        const targetDate = new Date(date as string);
-        const dayOfWeek = targetDate.getDay(); // 0=Sun,1=Mon...6=Sat
+        const dayOfWeek = dayOfWeekFromDateKey(String(date)); // 0=Sun,1=Mon...6=Sat
         if (isMentor && !mentorId) return res.json({ success: true, data: [] });
 
         const cacheKey = makeCacheKey('attendance:schedules-for-date', {
@@ -1873,13 +1891,15 @@ export const getDashboardData = async (req: Request, res: Response) => {
         const virtualCancellations: any[] = [];
 
         for (const dateKey of dateKeysBetween(String(start_date), String(end_date))) {
-            const dayOfWeek = new Date(`${dateKey}T12:00:00+05:30`).getDay();
+            const dayOfWeek = dayOfWeekFromDateKey(dateKey);
             for (const schedule of schedulesQuery.rows) {
                 if (Number(schedule.day_of_week) !== dayOfWeek) continue;
                 const slotKey = `${schedule.id}:${dateKey}`;
-                const cancellation = cancellationBySlot.get(slotKey)
-                    || institutionalLeaveCancellationForSlot(schedule, dateKey, institutionalLeavesQuery.rows);
-                if (cancellation && !cancellationBySlot.has(slotKey)) {
+                const persistedRow = cancellationBySlot.get(slotKey);
+                const cancellation = persistedRow?.is_restored
+                    ? null
+                    : persistedRow || institutionalLeaveCancellationForSlot(schedule, dateKey, institutionalLeavesQuery.rows);
+                if (cancellation && !persistedRow) {
                     virtualCancellations.push(cancellation);
                 }
                 const linkedGroups = parseLinkedGroups(schedule.attendance_groups);
@@ -1928,7 +1948,7 @@ export const getDashboardData = async (req: Request, res: Response) => {
         });
 
         const dashboardPayload = {
-            cancellations: [...cancels.rows, ...virtualCancellations],
+            cancellations: [...cancels.rows.filter((row: any) => !row.is_restored), ...virtualCancellations],
             marks: marksQuery.rows,
             group_marks: groupMarksQuery.rows,
             class_statuses: classStatuses,
@@ -2113,9 +2133,12 @@ export const getStudentsForSchedule = async (req: Request, res: Response) => {
 
         // Normalize schedule pill-labels → actual student DB values
             const dbStds = deriveScheduleDbStandards(schedule, rawStds, req.query?.group_id);
-        const cancellation = schedule.attendance_cancellation || (date
-            ? await loadInstitutionalLeaveCancellationForSlot(db, schedule, String(date).slice(0, 10))
-            : null);
+        const persistedCancellation = schedule.attendance_cancellation;
+        const cancellation = persistedCancellation?.is_restored
+            ? null
+            : persistedCancellation || (date
+                ? await loadInstitutionalLeaveCancellationForSlot(db, schedule, String(date).slice(0, 10))
+                : null);
         const savedMarks = Array.isArray(schedule.saved_marks) ? schedule.saved_marks : [];
         const activeDbStds = cancellation
             ? dbStds.filter(std => !isStandardCancelled(cancellation, std))
@@ -2135,6 +2158,7 @@ export const getStudentsForSchedule = async (req: Request, res: Response) => {
                     is_cancelled: true,
                     cancelled_standards: cancellationStandards(cancellation),
                     reason: cancellation.reason,
+                    resolved_reason: cancellation.resolved_reason || null,
                 },
             });
         }
@@ -2432,7 +2456,10 @@ export const markAttendance = async (req: Request, res: Response) => {
             ),
             loadInstitutionalLeaveCancellationForSlot(db, schedule, String(date).slice(0, 10)),
         ]);
-        const cancellation = cancelCheck.rows[0] || institutionalCancellation || null;
+        const persistedCheck = cancelCheck.rows[0];
+        const cancellation = persistedCheck?.is_restored
+            ? null
+            : persistedCheck || institutionalCancellation || null;
         if (isFullCancellation(cancellation)) {
             return res.status(400).json({ success: false, error: "Cannot mark attendance for a cancelled class" });
         }
@@ -2636,7 +2663,8 @@ export const markAttendance = async (req: Request, res: Response) => {
                         a.is_deleted, a.day_of_week, a.effective_from, a.effective_until,
                         ${SCHEDULE_GROUPS_SELECT},
                         c.schedule_id AS cancellation_schedule_id,
-                        c.cancelled_standards, c.cancelled_students, c.reason
+                        c.cancelled_standards, c.cancelled_students, c.reason,
+                        c.is_restored AS cancellation_is_restored
                  FROM attendance_schedules a
                  LEFT JOIN attendance_cancellations c
                    ON c.schedule_id = a.id AND c.date = $2::date
@@ -2663,7 +2691,7 @@ export const markAttendance = async (req: Request, res: Response) => {
             // cancellation (whose standards/students arrays are intentionally
             // empty) and every normal web save is rejected with HTTP 409.
             const currentCancellation = currentSchedule.cancellation_schedule_id
-                ? currentSchedule
+                ? (currentSchedule.cancellation_is_restored ? null : currentSchedule)
                 : await loadInstitutionalLeaveCancellationForSlot(
                     client,
                     currentSchedule,
@@ -2802,13 +2830,14 @@ export const cancelSession = async (req: Request, res: Response) => {
                 : null;
 
         const result = await client.query(
-            `INSERT INTO attendance_cancellations (schedule_id, date, reason, cancelled_by, cancelled_standards)
-             VALUES ($1, $2, $3, $4, $5::jsonb)
+            `INSERT INTO attendance_cancellations (schedule_id, date, reason, cancelled_by, cancelled_standards, is_restored)
+             VALUES ($1, $2, $3, $4, $5::jsonb, false)
              ON CONFLICT (schedule_id, date)
              DO UPDATE SET
                 reason = EXCLUDED.reason,
                 cancelled_by = EXCLUDED.cancelled_by,
-                cancelled_standards = EXCLUDED.cancelled_standards
+                cancelled_standards = EXCLUDED.cancelled_standards,
+                is_restored = false
              RETURNING *`,
             [schedule_id, date, reason, userId, cancelledStandards]
         );
@@ -2839,7 +2868,12 @@ export const restoreSession = async (req: Request, res: Response) => {
         }
 
         await client.query('BEGIN');
-        const schedRes = await client.query('SELECT id, class_type FROM attendance_schedules WHERE id = $1 FOR UPDATE', [schedule_id]);
+        const schedRes = await client.query(
+            `SELECT a.id, a.class_type, a.standards, a.start_time, a.end_time, ${SCHEDULE_GROUPS_SELECT}
+             FROM attendance_schedules a
+             WHERE a.id = $1 FOR UPDATE OF a`,
+            [schedule_id],
+        );
         if (schedRes.rows.length === 0) {
             await client.query('ROLLBACK');
             return res.status(404).json({ success: false, error: "Schedule not found" });
@@ -2849,11 +2883,29 @@ export const restoreSession = async (req: Request, res: Response) => {
             return res.status(403).json({ success: false, error: 'School Controller can only restore School sessions.' });
         }
         await lockAttendanceSessions(client, [{ scheduleId: String(schedule_id), date: String(date) }]);
-        await client.query(
-            `DELETE FROM attendance_cancellations
-             WHERE schedule_id = $1 AND date = $2`,
-            [schedule_id, date]
-        );
+        const dateKey = toDateKey(String(date));
+        const userId = (req as any).user?.id || null;
+        const overlappingLeave = await loadInstitutionalLeaveCancellationForSlot(client, schedRes.rows[0], dateKey);
+        if (overlappingLeave && cancellationStudents(overlappingLeave).length === 0) {
+            await client.query(
+                `INSERT INTO attendance_cancellations
+                    (schedule_id, date, reason, cancelled_by, cancelled_standards, cancelled_students, is_restored)
+                 VALUES ($1, $2::date, 'Restored', $3, '[]'::jsonb, '[]'::jsonb, true)
+                 ON CONFLICT (schedule_id, date) DO UPDATE SET
+                    reason = 'Restored',
+                    cancelled_by = COALESCE(EXCLUDED.cancelled_by, attendance_cancellations.cancelled_by),
+                    cancelled_standards = '[]'::jsonb,
+                    cancelled_students = '[]'::jsonb,
+                    is_restored = true`,
+                [schedule_id, dateKey, userId],
+            );
+        } else {
+            await client.query(
+                `DELETE FROM attendance_cancellations
+                 WHERE schedule_id = $1 AND date = $2`,
+                [schedule_id, date],
+            );
+        }
         await client.query('COMMIT');
 
         invalidateCacheByPrefix('attendance:');
@@ -3085,7 +3137,7 @@ export const ensureSchoolRosterSession = async (req: Request, res: Response) => 
             return res.status(400).json({ success: false, error: 'group_id and a valid date (YYYY-MM-DD) are required.' });
         }
 
-        const dayOfWeek = new Date(`${dateKey}T12:00:00+05:30`).getDay();
+        const dayOfWeek = dayOfWeekFromDateKey(dateKey);
         await client.query('BEGIN');
 
         const groupRes = await client.query(

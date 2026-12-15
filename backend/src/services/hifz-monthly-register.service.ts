@@ -350,7 +350,7 @@ export async function resolveHifzEntryEligibility(options: {
     const [marks, cancellations, institutionalLeaves] = await Promise.all([
         Promise.resolve({ rows: dayMarks.rows.filter((mark) => String(mark.schedule_id) === String(schedule.id)) }),
         options.db.query(
-            `SELECT cancelled_standards, cancelled_students
+            `SELECT cancelled_standards, cancelled_students, COALESCE(is_restored, false) AS is_restored
              FROM attendance_cancellations
              WHERE schedule_id = $1 AND date = $2::date
              LIMIT 1`,
@@ -365,8 +365,8 @@ export async function resolveHifzEntryEligibility(options: {
             [entryDate],
         ),
     ]);
-    if (isCancellationForStudent(cancellations.rows[0], student)
-        || institutionalLeaveCancelsStudent(schedule, student, entryDate, institutionalLeaves.rows)) {
+    if (!cancellations.rows[0]?.is_restored && (isCancellationForStudent(cancellations.rows[0], student)
+        || institutionalLeaveCancelsStudent(schedule, student, entryDate, institutionalLeaves.rows))) {
         return { allowed: false, reason: 'No Hifz session is available for this date.', sessionId: schedule.id, attendanceStatus: 'CANCELLED', sessionStart: schedule.start_time, sessionEnd: schedule.end_time };
     }
 
@@ -477,7 +477,7 @@ export async function getHifzStudentMonthRegister(options: {
             [options.studentId, start, end],
         ),
         options.db.query(
-            `SELECT schedule_id, date, cancelled_standards, cancelled_students
+            `SELECT schedule_id, date, cancelled_standards, cancelled_students, COALESCE(is_restored, false) AS is_restored
              FROM attendance_cancellations
              WHERE date BETWEEN $1::date AND $2::date`,
             [start, end],
@@ -554,8 +554,8 @@ export async function getHifzStudentMonthRegister(options: {
         const cancellation = schedule ? cancellations.get(`${schedule.id}|${date}`) : null;
         const attendanceMark = schedule ? marks.get(`${schedule.id}|${date}`) : null;
         const rawStatus = attendanceMark?.status;
-        const attendanceStatus = isCancellationForStudent(cancellation, student)
-            || (schedule && institutionalLeaveCancelsStudent(schedule, student, date, institutionalLeavesResult.rows))
+        const attendanceStatus = (!cancellation?.is_restored && (isCancellationForStudent(cancellation, student)
+            || (schedule && institutionalLeaveCancelsStudent(schedule, student, date, institutionalLeavesResult.rows))))
             ? 'CANCELLED'
             : rawStatus ? String(rawStatus).toUpperCase() : null;
 

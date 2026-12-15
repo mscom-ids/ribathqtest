@@ -109,7 +109,8 @@ async function loadUnavailableStudents(
 }
 
 async function loadRoster(client: PoolClient, schedule: any, staffId: string, date: string) {
-  const cancellation = schedule.attendance_cancellation || null;
+  const rawCancellation = schedule.attendance_cancellation || null;
+  const cancellation = rawCancellation?.is_restored ? null : rawCancellation;
   const cancelledStandards = new Set(cancellationStandards(cancellation));
   const groups = Array.isArray(schedule.attendance_groups) ? schedule.attendance_groups : parseList(schedule.attendance_groups);
   const groupStandards = Array.from(new Set(
@@ -316,8 +317,9 @@ export async function saveMobileAttendance(options: {
     if (academicYear.academicYearId && String(schedule.academic_year_id) !== academicYear.academicYearId) {
       return reject(409, 'SESSION_CHANGED', 'This class belongs to a previous academic year.');
     }
-    if (isFullCancellation(schedule.attendance_cancellation)) {
-      return reject(409, 'SESSION_CANCELLED', schedule.attendance_cancellation.reason || 'This class was cancelled.');
+    const activeCancellation = schedule.attendance_cancellation?.is_restored ? null : schedule.attendance_cancellation;
+    if (isFullCancellation(activeCancellation)) {
+      return reject(409, 'SESSION_CANCELLED', activeCancellation.reason || 'This class was cancelled.');
     }
     if (Number(schedule.mobile_revision || 1) !== input.scheduleRevision
       || Number(schedule.session_revision || 0) !== input.sessionRevision) {
@@ -347,7 +349,7 @@ export async function saveMobileAttendance(options: {
     }
 
     const submittedByStudent = new Map(input.marks.map(mark => [mark.studentId, mark.status]));
-    const cancelledIds = new Set(cancellationStudents(schedule.attendance_cancellation));
+    const cancelledIds = new Set(cancellationStudents(activeCancellation));
     const marks = roster.map(student => {
       const studentId = String(student.adm_no);
       const leaveType = String(student.leave_type || '').toLowerCase();

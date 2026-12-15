@@ -351,7 +351,7 @@ async function readAttendanceData(
             [studentIds, academicYearId || null, endDate, startDate]
         ),
         db.query(
-            `SELECT schedule_id, date, cancelled_standards, cancelled_students
+            `SELECT schedule_id, date, cancelled_standards, cancelled_students, COALESCE(is_restored, false) AS is_restored
              FROM attendance_cancellations
              WHERE date >= $1::date AND date <= $2::date`,
             [startDate, endDate]
@@ -533,9 +533,11 @@ function summarizeAttendance(
                 // A cancellation for another student/class must not mask a
                 // matching cancellation or the institution's holiday.
                 const standard = student.attendance_standard || student.standard || '';
-                const explicitlyCancelled = (cancellationsByScheduleDate.get(`${schedule.id}|${dateStr}`) || [])
+                const slotCancellations = cancellationsByScheduleDate.get(`${schedule.id}|${dateStr}`) || [];
+                const restoredSlot = slotCancellations.some(row => Boolean(row?.is_restored));
+                const explicitlyCancelled = !restoredSlot && slotCancellations
                     .some(row => isStandardCancelled(row, standard, student.adm_no));
-                const institutionalCancellation = explicitlyCancelled ? null
+                const institutionalCancellation = (explicitlyCancelled || restoredSlot) ? null
                     : institutionalLeaveCancellationForStudent(schedule, student, dateStr, data.institutionalLeaves);
                 const dailyDay = getOrCreateDailyDay(studentId, dateStr);
                 if (explicitlyCancelled || isStandardCancelled(institutionalCancellation, standard, student.adm_no)) {

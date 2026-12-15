@@ -343,7 +343,7 @@ export const getManagementAttendanceReport = async (req: Request, res: Response)
                 loadFilters(options.academicYearId),
                 loadRoster(options),
                 db.query(scheduleSql, [options.academicYearId, options.department, options.startDate, options.endDate]),
-                db.query('SELECT schedule_id, date, cancelled_standards, cancelled_students FROM attendance_cancellations WHERE date BETWEEN $1::date AND $2::date', [options.startDate, options.endDate]),
+                db.query('SELECT schedule_id, date, cancelled_standards, cancelled_students, COALESCE(is_restored, false) AS is_restored FROM attendance_cancellations WHERE date BETWEEN $1::date AND $2::date', [options.startDate, options.endDate]),
                 db.query('SELECT start_datetime, end_datetime, target_classes, is_entire_institution FROM institutional_leaves WHERE start_datetime < ($2::date + 1) AND end_datetime >= $1::date', [options.startDate, options.endDate]),
                 db.query('SELECT schedule_id, date FROM attendance_marks WHERE date BETWEEN $1::date AND $2::date', [options.startDate, options.endDate]),
                 db.query(`SELECT student_id, start_datetime, COALESCE(actual_return_datetime, end_datetime, 'infinity'::timestamptz) as effective_end_datetime 
@@ -452,10 +452,12 @@ export const getManagementAttendanceReport = async (req: Request, res: Response)
                         for (const day of scheduleDates) {
                             summary.total_classes += 1;
                             const cancellation = cancellations.get(schedule.id + '|' + day);
-                            const fullyCancelled = applicableStandards.every(standard =>
-                                cancellationApplies(cancellation, standard)
-                                || leavesResult.rows.some((leave: any) => leaveApplies(leave, schedule, day, standard))
-                            );
+                            const fullyCancelled = cancellation?.is_restored
+                                ? false
+                                : applicableStandards.every(standard =>
+                                    cancellationApplies(cancellation, standard)
+                                    || leavesResult.rows.some((leave: any) => leaveApplies(leave, schedule, day, standard))
+                                );
                             if (fullyCancelled) summary.cancelled += 1;
                             else if (classMarks.has(schedule.id + '|' + day)) summary.completed += 1;
                             else summary.pending += 1;
@@ -481,8 +483,11 @@ export const getManagementAttendanceReport = async (req: Request, res: Response)
                             
                             const dayCodes: string[] = [];
                             for (const schedule of studentSchedules) {
-                                const cancelled = cancellationApplies(cancellations.get(schedule.id + '|' + day), student.standard, student.adm_no)
-                                    || leavesResult.rows.some((leave: any) => leaveApplies(leave, schedule, day, student.standard));
+                                const slotCancel = cancellations.get(schedule.id + '|' + day);
+                                const cancelled = slotCancel?.is_restored
+                                    ? false
+                                    : (cancellationApplies(slotCancel, student.standard, student.adm_no)
+                                        || leavesResult.rows.some((leave: any) => leaveApplies(leave, schedule, day, student.standard)));
                                 if (cancelled) {
                                     dayCodes.push('C');
                                     continue;

@@ -404,7 +404,7 @@ export const getMentorReports = async (req: Request, res: Response) => {
             COALESCE((
               SELECT jsonb_agg(to_jsonb(cancellation_row))
               FROM (
-                SELECT schedule_id, date, cancelled_standards, cancelled_students
+                SELECT schedule_id, date, cancelled_standards, cancelled_students, COALESCE(is_restored, false) AS is_restored
                 FROM attendance_cancellations
                 WHERE date >= $1::date AND date <= $2::date
               ) cancellation_row
@@ -524,12 +524,14 @@ export const getMentorReports = async (req: Request, res: Response) => {
            if (!stat) continue;
 
            stat.planned_classes += 1;
-           const cancellation = persistedCancellation || institutionalLeaveCancellationForMentor(
-             schedule,
-             standards,
-             date,
-             institutionalLeavesRes.rows
-           );
+           const cancellation = persistedCancellation?.is_restored
+             ? null
+             : (persistedCancellation || institutionalLeaveCancellationForMentor(
+               schedule,
+               standards,
+               date,
+               institutionalLeavesRes.rows
+             ));
            const cancelledStandards = cancellationStandards(cancellation);
 
            const fullyCancelledForMentor = isFullCancellation(cancellation)

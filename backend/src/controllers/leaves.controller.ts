@@ -215,12 +215,16 @@ export async function applyInstitutionalAttendanceCancellations(client: any, lea
          )
          ON CONFLICT (schedule_id, date) DO UPDATE SET
              reason = CASE
+                 WHEN attendance_cancellations.is_restored = true
+                     THEN EXCLUDED.reason
                  WHEN attendance_cancellations.reason LIKE '${institutionalCancellationPrefix}%'
                      THEN EXCLUDED.reason
                  ELSE attendance_cancellations.reason
              END,
              cancelled_by = EXCLUDED.cancelled_by,
              cancelled_standards = CASE
+                 WHEN attendance_cancellations.is_restored = true
+                     THEN EXCLUDED.cancelled_standards
                  WHEN attendance_cancellations.cancelled_standards IS NULL OR EXCLUDED.cancelled_standards IS NULL
                      THEN NULL
                  ELSE (
@@ -239,7 +243,8 @@ export async function applyInstitutionalAttendanceCancellations(client: any, lea
                      UNION
                      SELECT jsonb_array_elements_text(COALESCE(EXCLUDED.cancelled_students, '[]'::jsonb)) AS value
                  ) merged_students
-             ), '[]'::jsonb)`,
+             ), '[]'::jsonb),
+             is_restored = false`,
         [JSON.stringify(rows)]
     );
 

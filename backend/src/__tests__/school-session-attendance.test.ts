@@ -3,7 +3,7 @@ import { db } from '../config/db';
 import * as staffUtils from '../utils/staff.utils';
 import * as academicYear from '../utils/academic-year';
 import { applyInstitutionalAttendanceCancellations } from '../controllers/leaves.controller';
-import { getDashboardData, markAttendance } from '../controllers/attendance_dashboard.controller';
+import { getDashboardData, getStudentsForSchedule, markAttendance, restoreSession } from '../controllers/attendance_dashboard.controller';
 
 const YEAR_ID = '00000000-0000-4000-8000-000000000010';
 const SCHED_FN = '00000000-0000-4000-8000-000000000011';
@@ -258,10 +258,215 @@ async function testMarkAttendanceGroupScoping() {
     }
 }
 
+async function testDashboardVirtualLeaveDoesNotShiftDate() {
+    let status = 200;
+    let body: any;
+    const savedQuery = db.query;
+    const savedStaff = staffUtils.getStaffId;
+    const savedYear = academicYear.getAcademicYearContext;
+
+    try {
+        (staffUtils as any).getStaffId = async () => 'controller-staff';
+        (academicYear as any).getAcademicYearContext = async () => ({ academicYearId: YEAR_ID });
+        (db as any).query = async (sql: string) => {
+            if (sql.includes('FROM attendance_cancellations')) return { rows: [] };
+            if (sql.includes('FROM attendance_marks')) return { rows: [] };
+            if (sql.includes('FROM student_attendance_marks sam')) return { rows: [] };
+            if (sql.includes('FROM attendance_schedules a')) {
+                return {
+                    rows: [
+                        {
+                            id: SCHED_FN,
+                            class_type: 'school',
+                            standards: ['10th', '8th', '9th'],
+                            day_of_week: 1, // Monday 2026-12-14
+                            start_time: '09:30:00',
+                            end_time: '12:45:00',
+                            attendance_groups: [
+                                { id: GRP_10, standard: '10th' },
+                                { id: GRP_8, standard: '8th' },
+                                { id: GRP_9, standard: '9th' },
+                            ],
+                        },
+                    ],
+                };
+            }
+            if (sql.includes('FROM institutional_leaves')) {
+                return {
+                    rows: [{
+                        id: 'leave-sslc',
+                        name: 'SSLC STUDY LEAVE',
+                        start_datetime: '2026-12-06T23:30:00.000Z',
+                        end_datetime: '2026-12-17T12:00:00.000Z',
+                        target_classes: ['10th'],
+                        target_student_ids: [],
+                        is_entire_institution: false,
+                    }],
+                };
+            }
+            throw new Error(`Unexpected virtual leave SQL: ${sql}`);
+        };
+
+        // Use a fresh date string not previously cached in earlier test assertions
+        await getDashboardData(
+            { user: { id: 'ctrl-1', role: 'controller' }, query: { start_date: '2026-12-21', end_date: '2026-12-21', academic_year_id: YEAR_ID } } as any,
+            { status(c: number) { status = c; return this; }, json(v: any) { body = v; return this; } } as any,
+        );
+        // On 2026-12-21 leave doesn't apply; check 2026-12-07 (Monday within SSLC leave, uncached date)
+        await getDashboardData(
+            { user: { id: 'ctrl-1', role: 'controller' }, query: { start_date: '2026-12-07', end_date: '2026-12-07', academic_year_id: YEAR_ID } } as any,
+            { status(c: number) { status = c; return this; }, json(v: any) { body = v; return this; } } as any,
+        );
+
+        assert.equal(status, 200, JSON.stringify(body));
+        assert.equal(body.cancellations.length, 1, 'Virtual cancellation must still emit under UTC or IST server time');
+        assert.equal(body.cancellations[0].date, '2026-12-07');
+        assert.deepEqual(body.cancellations[0].cancelled_standards, ['10th']);
+        assert.equal(body.class_statuses.length, 1);
+        assert.equal(body.class_statuses[0].status, 'partial_cancelled');
+    } finally {
+        db.query = savedQuery;
+        (staffUtils as any).getStaffId = savedStaff;
+        (academicYear as any).getAcademicYearContext = savedYear;
+    }
+}
+
+async function testRestoredSessionOverridesInstitutionalLeave() {
+    const savedQuery = db.query;
+    const savedClient = db.getClient;
+    const savedStaff = staffUtils.getStaffId;
+    const savedYear = academicYear.getAcademicYearContext;
+
+    const sslcLeave = {
+        id: 'leave-sslc',
+        name: 'SSLC STUDY LEAVE',
+        start_datetime: '2026-12-06T23:30:00.000Z',
+        end_datetime: '2026-12-17T12:00:00.000Z',
+        target_classes: ['10th'],
+        target_student_ids: [],
+        is_entire_institution: false,
+    };
+
+    let restoredUpsertSql = '';
+    try {
+        (staffUtils as any).getStaffId = async () => 'controller-staff';
+        (academicYear as any).getAcademicYearContext = async () => ({ academicYearId: YEAR_ID });
+
+        const client = {
+            async query(sql: string) {
+                if (sql.includes('FROM attendance_schedules a')) {
+                    return {
+                        rows: [{
+                            id: SCHED_FN,
+                            class_type: 'school',
+                            standards: ['10th', '8th', '9th'],
+                            start_time: '09:30:00',
+                            end_time: '12:45:00',
+                            attendance_groups: [{ id: GRP_10, standard: '10th' }, { id: GRP_8, standard: '8th' }, { id: GRP_9, standard: '9th' }],
+                        }],
+                    };
+                }
+                if (sql.includes('FROM institutional_leaves')) return { rows: [sslcLeave] };
+                if (sql.includes('INSERT INTO attendance_cancellations')) {
+                    restoredUpsertSql = sql;
+                    return { rows: [] };
+                }
+                if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql) || sql.includes('pg_advisory_xact_lock')) {
+                    return { rows: [] };
+                }
+                throw new Error(`Unexpected restore TX SQL: ${sql}`);
+            },
+            release() {},
+        };
+        (db as any).getClient = async () => client;
+
+        let status = 200;
+        let body: any;
+        await restoreSession(
+            { user: { id: 'ctrl-1', role: 'controller' }, body: { schedule_id: SCHED_FN, date: '2026-12-15' } } as any,
+            { status(c: number) { status = c; return this; }, json(v: any) { body = v; return this; } } as any,
+        );
+        assert.equal(status, 200, JSON.stringify(body));
+        assert.ok(restoredUpsertSql.includes('is_restored'), 'Restoring during institutional leave must persist an override row');
+
+        const restoredRow = {
+            schedule_id: SCHED_FN,
+            date: '2026-12-15',
+            reason: 'Restored',
+            cancelled_standards: [],
+            cancelled_students: [],
+            is_restored: true,
+        };
+        (db as any).query = async (sql: string) => {
+            if (sql.includes('FROM attendance_schedules a') && sql.includes('WHERE a.id = $1')) {
+                return {
+                    rows: [{
+                        id: SCHED_FN,
+                        academic_year_id: YEAR_ID,
+                        class_type: 'school',
+                        standards: ['10th', '8th', '9th'],
+                        start_time: '09:30:00',
+                        end_time: '12:45:00',
+                        attendance_groups: [{ id: GRP_10, standard: '10th' }],
+                        saved_marks: [],
+                        attendance_cancellation: restoredRow,
+                    }],
+                };
+            }
+            if (sql.includes('FROM attendance_schedules a')) {
+                return {
+                    rows: [{
+                        id: SCHED_FN,
+                        class_type: 'school',
+                        standards: ['10th', '8th', '9th'],
+                        day_of_week: 2,
+                        start_time: '09:30:00',
+                        end_time: '12:45:00',
+                        attendance_groups: [{ id: GRP_10, standard: '10th' }, { id: GRP_8, standard: '8th' }, { id: GRP_9, standard: '9th' }],
+                    }],
+                };
+            }
+            if (sql.includes('FROM attendance_cancellations')) return { rows: [restoredRow] };
+            if (sql.includes('FROM attendance_marks')) return { rows: [] };
+            if (sql.includes('FROM student_attendance_marks sam')) return { rows: [] };
+            if (sql.includes('FROM institutional_leaves')) return { rows: [sslcLeave] };
+            if (sql.includes('WITH configured AS')) {
+                return { rows: [{ configured: true, students: [{ adm_no: '1001', name: 'Student Ten', standard: '10th', photo_url: null }] }] };
+            }
+            if (sql.includes('to_regclass')) return { rows: [{ table_name: null }] };
+            if (sql.includes('FROM student_leaves')) return { rows: [] };
+            throw new Error(`Unexpected restored SQL: ${sql}`);
+        };
+
+        await getDashboardData(
+            { user: { id: 'ctrl-1', role: 'controller' }, query: { start_date: '2026-12-15', end_date: '2026-12-15', academic_year_id: YEAR_ID } } as any,
+            { status(c: number) { status = c; return this; }, json(v: any) { body = v; return this; } } as any,
+        );
+        assert.equal(status, 200);
+        assert.equal(body.cancellations.length, 0, 'Restored session must stay uncancelled in dashboard');
+        assert.equal(body.class_statuses[0].isCancelled, false);
+
+        await getStudentsForSchedule(
+            { user: { role: 'controller' }, query: { schedule_id: SCHED_FN, group_id: GRP_10, date: '2026-12-15', academic_year_id: YEAR_ID } } as any,
+            { status(c: number) { status = c; return this; }, json(v: any) { body = v; return this; } } as any,
+        );
+        assert.equal(status, 200);
+        assert.equal(body.students.length, 1, 'Restored session must return 10th students even when institutional leave exists');
+        assert.equal(body.cancellation, undefined);
+    } finally {
+        db.query = savedQuery;
+        db.getClient = savedClient;
+        (staffUtils as any).getStaffId = savedStaff;
+        (academicYear as any).getAcademicYearContext = savedYear;
+    }
+}
+
 async function main() {
     await testInstitutionalLeaveUsesGroupStandards();
     await testDashboardPerRosterProgress();
     await testMarkAttendanceGroupScoping();
+    await testDashboardVirtualLeaveDoesNotShiftDate();
+    await testRestoredSessionOverridesInstitutionalLeave();
     console.log('School multi-roster session attendance tests passed.');
 }
 

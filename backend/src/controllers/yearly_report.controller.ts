@@ -110,7 +110,7 @@ async function fetchStudentYearlyData(
     ),
     // Cancellations in window
     db.query(
-      `SELECT schedule_id, date, cancelled_standards, cancelled_students
+      `SELECT schedule_id, date, cancelled_standards, cancelled_students, COALESCE(is_restored, false) AS is_restored
        FROM attendance_cancellations
        WHERE date >= $1 AND date <= $2`,
       [reportStart, reportEnd]
@@ -302,6 +302,7 @@ function computeAttendanceBreakdowns(
       const cancelKey = `${schedule.id}|${day}`;
       const persistedCancellation = cancellationMap.get(cancelKey);
       const isCancelled = (() => {
+        if (persistedCancellation?.is_restored) return false;
         if (!persistedCancellation && !isInstLeaveCancellation(schedule, day)) return false;
         if (persistedCancellation) {
           const cs = parseJsonArray(persistedCancellation.cancelled_standards).map(normalizeStd);

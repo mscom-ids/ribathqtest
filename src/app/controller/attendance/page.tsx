@@ -178,6 +178,7 @@ export default function ControllerAttendancePage() {
         useGroupScope: boolean
         dateStr: string
         students: RosterStudent[]
+        cancelReason?: string | null
     } | null>(null)
 
     const viewDateStr = toLocalDateStr(viewDate)
@@ -411,12 +412,21 @@ export default function ControllerAttendancePage() {
                     is_locked_outside: locked !== null,
                 }
             })
+            const apiCancellation = studRes.data?.cancellation as { is_cancelled?: boolean; resolved_reason?: string | null; reason?: string | null } | undefined
+            const cancelNotice = apiCancellation?.is_cancelled
+                ? (apiCancellation.resolved_reason || apiCancellation.reason || "Cancelled")
+                : null
+            if (cancelNotice) {
+                invalidateCache("/attendance/dashboard")
+                void loadAttendanceData()
+            }
             setModalState({
                 schedule,
                 roster,
                 useGroupScope: hasLinkedGroups,
                 dateStr: viewDateStr,
                 students: rosterStudents,
+                cancelReason: cancelNotice,
             })
         } catch (err: unknown) {
             alert(readErrorMessage(err, "Could not open School session attendance."))
@@ -863,9 +873,20 @@ export default function ControllerAttendancePage() {
 
                         <div className="flex-1 divide-y divide-slate-100 overflow-y-auto px-5 py-2 dark:divide-slate-800">
                             {modalState.students.length === 0 ? (
-                                <p className="py-12 text-center text-sm text-slate-500">
-                                    No active placed students found in this School roster for the selected academic year.
-                                </p>
+                                modalState.cancelReason ? (
+                                    <div className="my-6 rounded-xl border border-rose-200 bg-rose-50 px-5 py-6 text-center dark:border-rose-900/50 dark:bg-rose-950/30">
+                                        <p className="text-sm font-bold text-rose-700 dark:text-rose-300">
+                                            Attendance cancelled for {modalState.roster.standard} on {modalState.dateStr}
+                                        </p>
+                                        <p className="mt-1 text-xs font-medium text-rose-600 dark:text-rose-400">
+                                            Reason: {modalState.cancelReason}
+                                        </p>
+                                    </div>
+                                ) : (
+                                    <p className="py-12 text-center text-sm text-slate-500">
+                                        No active placed students found in this School roster for the selected academic year.
+                                    </p>
+                                )
                             ) : (
                                 modalState.students.map((student, idx) => {
                                     const isLocked = !!student.is_locked_outside
